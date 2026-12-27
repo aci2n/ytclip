@@ -114,11 +114,15 @@
     quick.title = `Clip the last ${length} seconds`;
     return quick;
   });
-  const submit = element("button", {
-    type: "submit",
-    textContent: "Clip",
-    className: "primary",
-  });
+  const submit = element(
+    "button",
+    {
+      type: "submit",
+      className: "primary",
+      title: "Clip the selected range (C, or Enter in a time field)",
+    },
+    ...hinted("Clip"),
+  );
   const setupReason = element("div");
   const setup = element(
     "div",
@@ -230,6 +234,8 @@
       s: () => setNow(start),
       e: () => setNow(end),
       p: preview,
+      // Like Enter, this lets the browser check the fields first.
+      c: () => form.requestSubmit(),
       r: () => (history.open = !history.open),
     };
     const action = actions[event.key.toLowerCase()];

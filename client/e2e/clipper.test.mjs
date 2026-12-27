@@ -169,6 +169,23 @@ test("a clip can be made with the keyboard alone", async () => {
   assert.deepEqual(firefox.errors, []);
 });
 
+test("C clips once the times are complete", async () => {
+  await firefox.run(() => {
+    storage.key = "secret";
+    video.currentTime = 40;
+  });
+  await firefox.press("Alt", "c");
+  await control("start");
+  await firefox.press("c");
+  assert.equal(posted("/api/jobs").length, 0);
+  await firefox.run(() => (video.currentTime = 45));
+  await firefox.press("e");
+  await firefox.press("c");
+  await control("Clipping 42%");
+  const [{ body }] = posted("/api/jobs");
+  assert.deepEqual([body.start_ms, body.end_ms], [40000, 45000]);
+});
+
 test("Tab goes straight from the start to the end time", async () => {
   await firefox.press("Alt", "c");
   await control("start");
