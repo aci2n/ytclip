@@ -98,7 +98,8 @@ test("a clip can be created, followed and shared", async () => {
   await click("Set API key");
   await firefox.wait(() => storage.key === "secret");
 
-  // Firefox itself rejects the empty end time.
+  // A new start clears the suggested end, and Firefox rejects the empty field.
+  await click("Now");
   await click("Clip");
   await click("end");
   await firefox.type("0:12");
@@ -131,14 +132,14 @@ test("a clip can be created, followed and shared", async () => {
   assert.deepEqual(firefox.errors, []);
 });
 
-test("one click clips the last seconds", async () => {
+test("the last 30 seconds are ready to clip", async () => {
   await firefox.run(() => {
     storage.key = "secret";
     video.currentTime = 40;
   });
   await openPanel();
   await click("Audio");
-  await click("30s");
+  await click("Clip");
   await control("Clipping 42%");
   const [{ body }] = posted("/api/jobs");
   assert.deepEqual(
@@ -155,6 +156,7 @@ test("a clip can be made with the keyboard alone", async () => {
   });
   await firefox.press("Alt", "c");
   await control("start");
+  await firefox.press("s");
   await firefox.press("ArrowDown");
   await firefox.press("Shift", "ArrowDown");
   await firefox.wait(() => video.currentTime === 38.9);
@@ -176,6 +178,7 @@ test("C clips once the times are complete", async () => {
   });
   await firefox.press("Alt", "c");
   await control("start");
+  await firefox.press("s");
   await firefox.press("c");
   assert.equal(posted("/api/jobs").length, 0);
   await firefox.run(() => (video.currentTime = 45));
@@ -232,6 +235,7 @@ test("nudging to the end does not finish the video", async () => {
   });
   await firefox.press("Alt", "c");
   await control("start");
+  await firefox.press("s");
   await firefox.press("ArrowUp");
   await firefox.press("ArrowUp");
   await firefox.press("ArrowUp");

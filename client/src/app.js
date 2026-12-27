@@ -1,6 +1,6 @@
 (() => {
-  // Lengths in seconds of the clips that a single click creates.
-  const QUICK_CLIPS = [15, 30, 60];
+  // The panel opens with this many seconds before the playback position.
+  const PREFILL = 30;
   // How far the arrow keys move a time, in milliseconds.
   const STEP = 1000;
   const FINE_STEP = 100;
@@ -109,11 +109,6 @@
   );
   mode.setAttribute("role", "radiogroup");
   mode.setAttribute("aria-label", "Clip type");
-  const quickButtons = QUICK_CLIPS.map((length) => {
-    const quick = button(`${length}s`, () => clipLast(length));
-    quick.title = `Clip the last ${length} seconds`;
-    return quick;
-  });
   const submit = element(
     "button",
     {
@@ -153,10 +148,9 @@
 
   const form = element(
     "form",
-    { className: "panel", onsubmit: clipSelection },
+    { className: "panel", onsubmit: submitClip },
     element("div", { className: "header" }, "Clip this video", collapseButton),
     setup,
-    element("div", { className: "quick" }, "Last", ...quickButtons),
     element(
       "div",
       { className: "times" },
@@ -201,6 +195,7 @@
 
   const rows = new Map();
   let expanded = false;
+  // Whether the user has not chosen any time yet, so opening prefills them.
   let startFresh = true;
   // The last result: "ready", "copied" or "failed".
   let result = "";
@@ -298,6 +293,31 @@
     }
   }
 
+  // Suggest what the user has just watched.
+  function prefill() {
+    start.value = "";
+    end.value = "";
+    try {
+      const { currentTime, duration } = currentVideo();
+      const range = ClipCore.lastSeconds(PREFILL, currentTime, duration);
+      start.value = ClipCore.formatTime(range.start);
+      if (range.end > 0) end.value = ClipCore.formatTime(range.end);
+      timeError.textContent = "";
+    } catch (error) {
+      timeError.textContent = error.message;
+    }
+  }
+
+  // A new start needs a new end, unless the user chose a later one.
+  function clearOldEnd() {
+    try {
+      const later = ClipCore.time(end.value) > ClipCore.time(start.value);
+      if (startFresh || !later) end.value = "";
+    } catch {
+      // Keep an end that the user is still typing.
+    }
+  }
+
   // Use whole seconds, and keep the current moment within the clip.
   function capture(field) {
     try {
@@ -305,6 +325,7 @@
       const round = field === end ? Math.ceil : Math.floor;
       const seconds = ClipCore.wholeSeconds(currentTime, round, duration);
       field.value = ClipCore.formatTime(seconds);
+      if (field === start) clearOldEnd();
       startFresh = false;
       timeError.textContent = "";
     } catch (error) {
@@ -314,6 +335,7 @@
 
   function selectedRange() {
     const duration = YouTube.adPlaying() ? undefined : YouTube.video()?.duration;
+    if (duration === Infinity) throw Error("Livestreams cannot be clipped");
     return ClipCore.range(start.value, end.value, duration);
   }
 
@@ -377,12 +399,7 @@
     if (opening) history.open = clips.hasPending() || Boolean(result);
     expanded = true;
     result = "";
-    if (opening && startFresh) {
-      end.value = "";
-      capture(start);
-      // The user has not chosen this time, so replace it when opening again.
-      startFresh = true;
-    }
+    if (opening && startFresh) prefill();
     render();
     clips.refresh();
   }
@@ -564,35 +581,17 @@
     renderJobs();
   }
 
-  async function clipSelection(event) {
+  async function submitClip(event) {
     event.preventDefault();
-    // Prefill new times next. Quick clips keep the ones the user chose.
-    if (await submitClip(selectedRange)) startFresh = true;
-  }
-
-  function clipLast(length) {
-    return submitClip(() => {
-      const { currentTime, duration } = currentVideo();
-      if (duration === Infinity) throw Error("Livestreams cannot be clipped");
-      return ClipCore.lastRange(length, currentTime);
-    });
-  }
-
-  function setSubmitting(submitting) {
-    for (const node of [submit, ...quickButtons]) node.disabled = submitting;
-  }
-
-  // Returns whether the clip was accepted while its video is still open.
-  async function submitClip(chooseRange) {
-    if (submit.disabled) return false;
+    if (submit.disabled) return;
     if (YouTube.page() !== page) {
       handleNavigation();
-      return false;
+      return;
     }
-    setSubmitting(true);
+    submit.disabled = true;
     const submittedPage = page;
     try {
-      const range = chooseRange();
+      const range = selectedRange();
       status.textContent = "Submitting";
       // Accepted clips are tracked even if the user has moved on.
       const id = await clips.create({
@@ -603,10 +602,11 @@
       });
       submitted.add(id);
       render();
-      const samePage = page === submittedPage;
-      if (samePage) collapse();
+      if (page === submittedPage) {
+        startFresh = true;
+        collapse();
+      }
       clips.refresh();
-      return samePage;
     } catch (error) {
       if (page === submittedPage) {
         status.textContent = error.message;
@@ -616,9 +616,8 @@
       }
       // The key can have been rejected.
       render();
-      return false;
     } finally {
-      setSubmitting(false);
+      submit.disabled = false;
     }
   }
 

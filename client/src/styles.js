@@ -138,17 +138,6 @@ const ClipStyles = `
     text-underline-offset: 2px;
   }
 
-  .quick {
-    display: grid;
-    grid-template-columns: auto 1fr 1fr 1fr;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .quick button {
-    color: #f1f1f1;
-  }
-
   .mode {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -187,7 +176,6 @@ const ClipStyles = `
   }
 
   label,
-  .quick,
   .details,
   .history > summary {
     color: #aaa;

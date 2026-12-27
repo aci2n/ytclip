@@ -56,10 +56,11 @@ test("ranges are ordered and end within the video", () => {
   assert.equal(core.range("0:01", "0:11", Infinity).end_ms, 11000);
 });
 
-test("the last seconds end at the playback position", () => {
-  assert.deepEqual(core.lastRange(30, 42.8), { start_ms: 12800, end_ms: 42800 });
-  assert.deepEqual(core.lastRange(30, 5), { start_ms: 0, end_ms: 5000 });
-  assert.throws(() => core.lastRange(30, 0.9), /Play the video/);
+test("the last seconds before a position stay within the video", () => {
+  assert.deepEqual(core.lastSeconds(30, 42.8, 60), { start: 13, end: 43 });
+  assert.deepEqual(core.lastSeconds(30, 5, 60), { start: 0, end: 5 });
+  assert.deepEqual(core.lastSeconds(30, 60.4, 60.5), { start: 30, end: 60.5 });
+  assert.deepEqual(core.lastSeconds(30, 0, NaN), { start: 0, end: 0 });
 });
 
 test("captured times are whole seconds within the video", () => {

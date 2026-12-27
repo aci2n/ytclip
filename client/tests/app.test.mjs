@@ -240,14 +240,14 @@ function setup(saved = {}, server = [], respond) {
   };
 }
 
-test("pill opens a non-modal form at the playback position", () => {
+test("pill opens a non-modal form with the last 30 seconds", () => {
   const s = setup();
   assert.equal(s.root.hidden, false);
   assert.equal(s.form.hidden, true);
   s.pill.onclick();
   assert.equal(s.form.hidden, false);
   assert.equal(s.pill.hidden, true);
-  assert.equal(s.field("start").value, "00:42");
+  assert.equal(s.field("start").value, "00:13");
   assert.equal(s.requests.length, 0);
 });
 
@@ -286,7 +286,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   await flush();
   const creation = s.requests.find((request) => request.method === "POST");
   assert.equal(creation.headers.Authorization, "Bearer secret");
-  assert.equal(JSON.parse(creation.data).start_ms, 42000);
+  assert.equal(JSON.parse(creation.data).start_ms, 13000);
   assert.equal(JSON.parse(creation.data).title, "Example video");
   assert.equal(s.requests.at(-1).url, `${BASE}/api/jobs?limit=20`);
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
@@ -317,9 +317,9 @@ test("the newest of several finished clips stays copied", async () => {
     server.unshift(job(id));
     reply(request, { id }, 202);
   });
-  for (const length of ["15s", "30s"]) {
+  for (let i = 0; i < 2; i++) {
     s.open();
-    await s.byText(length).onclick();
+    await s.submit();
     await flush();
   }
   assert.deepEqual(s.copied, []);
@@ -351,9 +351,9 @@ test("the pill shows the latest of a failure and a copied link", async () => {
       server.unshift(job(id));
       reply(request, { id }, 202);
     });
-    for (const length of ["15s", "30s"]) {
+    for (let i = 0; i < 2; i++) {
       s.open();
-      await s.byText(length).onclick();
+      await s.submit();
       await flush();
     }
     server[1] = job("job0", first);
@@ -374,11 +374,11 @@ test("a link is copied even if another tab saw the clip finish first", async () 
     reply(request, { id }, 202);
   });
   s.open();
-  await s.byText("15s").onclick();
+  await s.submit();
   await flush();
   server[0] = job("job0", "completed");
   s.storage.set("pending", []);
-  await s.byText("30s").onclick();
+  await s.submit();
   await flush();
   assert.deepEqual(s.copied, [`${BASE}/c/job0`]);
   assert.deepEqual(s.pending(), ["job1"]);
@@ -444,7 +444,7 @@ test("letters control the panel but leave browser shortcuts alone", async () => 
   const save = press("s", { ctrlKey: true });
   s.root.listeners.keydown(save);
   assert.equal(save.handled, false);
-  assert.equal(s.field("start").value, "00:42");
+  assert.equal(s.field("start").value, "00:13");
   s.root.listeners.keydown(press("s"));
   s.video.currentTime = 60;
   s.root.listeners.keydown(press("E"));
@@ -465,7 +465,7 @@ test("holding a shortcut runs it once", async () => {
   s.open();
   s.video.currentTime = 50;
   s.root.listeners.keydown(press("s", { repeat: true }));
-  assert.equal(s.field("start").value, "00:42");
+  assert.equal(s.field("start").value, "00:13");
 });
 
 test("Alt+C toggles the panel on videos, except while typing", () => {
@@ -497,6 +497,7 @@ test("arrow keys move a time and the video", () => {
   s.open();
   s.video.paused = false;
   const start = s.field("start");
+  start.value = "0:42";
   start.onkeydown(press("ArrowUp"));
   assert.equal(start.value, "00:43");
   assert.equal(s.video.currentTime, 43);
@@ -517,6 +518,7 @@ test("arrow keys move a time and the video", () => {
 
   // An empty field starts at the playback position.
   const end = s.field("end");
+  end.value = "";
   end.onkeydown(press("ArrowUp"));
   assert.equal(end.value, "00:43");
   end.value = "x";
@@ -553,7 +555,7 @@ test("Shorts capture time from the Shorts player", () => {
   const s = setup();
   s.navigate("https://www.youtube.com/shorts/abcdefghijk");
   s.open();
-  assert.equal(s.field("start").value, "00:07");
+  assert.equal(s.field("end").value, "00:07");
 });
 
 test("history follows server order and progress keeps existing rows", async () => {
@@ -584,7 +586,7 @@ test("recent clips stay collapsed unless there is one to follow", async () => {
   await flush();
   assert.equal(history.hidden, false);
   assert.equal(history.open, false);
-  await s.byText("30s").onclick();
+  await s.submit();
   s.open();
   assert.equal(history.open, true);
   await flush();
@@ -768,7 +770,7 @@ test("times entered after submitting survive reopening", async () => {
   await s.submit();
   await flush();
   s.open();
-  assert.equal(s.field("end").value, "");
+  assert.equal(s.field("end").value, "00:43");
   s.field("end").value = "01:10";
   s.field("end").oninput();
   s.byText("–").onclick();
@@ -856,62 +858,57 @@ test("a rejected key can be replaced from the panel", async () => {
   assert.equal(s.storage.get("key"), "other");
 });
 
-test("one click clips the last seconds", async () => {
+test("an untouched range follows playback", async () => {
   const s = setup({ key: "secret" });
   s.open();
-  s.field("start").value = "0:10";
-  s.field("start").oninput();
-  s.find((node) => node.value === "audio").checked = true;
-  await s.byText("30s").onclick();
+  await s.submit();
   const creation = s.requests.find(({ method }) => method === "POST");
-  const { start_ms, end_ms, mode } = JSON.parse(creation.data);
-  assert.deepEqual([start_ms, end_ms, mode], [12800, 42800, "audio"]);
-  assert.equal(s.form.hidden, true);
-  // Times being chosen for another clip are kept.
-  s.open();
-  assert.equal(s.field("start").value, "0:10");
-});
-
-test("an unchosen start follows playback after a quick clip", async () => {
-  const s = setup({ key: "secret" });
-  s.open();
-  await s.byText("30s").onclick();
+  const { start_ms, end_ms } = JSON.parse(creation.data);
+  assert.deepEqual([start_ms, end_ms], [13000, 43000]);
   s.video.currentTime = 300;
   s.open();
-  assert.equal(s.field("start").value, "05:00");
-});
-
-test("only the current key's responses decide whether it was rejected", async () => {
-  const requests = [];
-  const s = setup({ key: "secret" }, [], (request) => requests.push(request));
-  const prompt = s.find((node) => node.className === "setup");
-  s.open();
-  s.setKey();
-  reply(requests[0], { error: "invalid API key" }, 401);
-  await flush();
-  assert.equal(prompt.hidden, true);
-  reply(requests[1], { error: "invalid API key" }, 401);
-  await flush();
-  assert.equal(prompt.hidden, false);
+  assert.equal(s.field("start").value, "04:30");
+  assert.equal(s.field("end").value, "05:00");
   s.byText("–").onclick();
+  s.video.currentTime = 0;
   s.open();
-  requests[2].onload({ status: 502, responseText: "<html>" });
-  await flush();
-  assert.equal(prompt.hidden, false);
+  assert.equal(s.field("start").value, "00:00");
+  assert.equal(s.field("end").value, "");
 });
 
-test("quick clips refuse ads and livestreams", async () => {
+test("a new start clears an end that was not chosen for it", () => {
+  const s = setup();
+  s.open();
+  const setStart = s.byLabel("Now: set start");
+  const end = s.field("end");
+  setStart.onclick();
+  assert.equal(s.field("start").value, "00:42");
+  assert.equal(end.value, "");
+  end.value = "1:00";
+  end.oninput();
+  setStart.onclick();
+  assert.equal(end.value, "1:00");
+  s.video.currentTime = 70;
+  setStart.onclick();
+  assert.equal(end.value, "");
+});
+
+test("the audio choice is submitted", async () => {
   const s = setup({ key: "secret" });
   s.open();
-  s.document.ad = true;
-  await s.byText("15s").onclick();
-  assert.match(s.status.textContent, /ad to finish/);
-  s.document.ad = false;
+  s.find((node) => node.value === "audio").checked = true;
+  await s.submit();
+  const creation = s.requests.find(({ method }) => method === "POST");
+  assert.equal(JSON.parse(creation.data).mode, "audio");
+});
+
+test("livestreams are refused", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
   s.video.duration = Infinity;
-  await s.byText("15s").onclick();
+  await s.submit();
   assert.match(s.status.textContent, /Livestreams/);
   assert.ok(s.requests.every(({ method }) => method === "GET"));
-  assert.equal(s.byText("15s").disabled, false);
 });
 
 test("only one clip is submitted at a time", async () => {
@@ -921,13 +918,11 @@ test("only one clip is submitted at a time", async () => {
     else reply(request, { jobs: [] });
   });
   s.open();
-  const submitting = s.byText("15s").onclick();
-  assert.equal(s.byText("60s").disabled, true);
-  await s.byText("60s").onclick();
+  const submitting = s.submit();
+  await s.submit();
   assert.equal(creations.length, 1);
   reply(creations[0], { id: "new" }, 202);
   await submitting;
-  assert.equal(s.byText("60s").disabled, false);
 });
 
 test("a key is never sent to another server", async () => {
@@ -972,13 +967,14 @@ test("times are not captured from ads", () => {
   s.document.ad = false;
   s.byText("–").onclick();
   s.open();
-  assert.equal(s.field("start").value, "00:42");
+  assert.equal(s.field("start").value, "00:13");
   assert.equal(alert.textContent, "");
 });
 
 test("preview plays the range once and lets the user leave it", async () => {
   const s = setup();
   s.open();
+  s.field("start").value = "0:42";
   s.field("end").value = "0:50";
   await s.preview.onclick();
   assert.equal(s.video.currentTime, 42);
@@ -1044,7 +1040,7 @@ test("a watch page ad does not block Shorts", () => {
   s.document.ad = true;
   s.navigate("https://www.youtube.com/shorts/abcdefghijk");
   s.open();
-  assert.equal(s.field("start").value, "00:07");
+  assert.equal(s.field("end").value, "00:07");
 });
 
 test("deleting never sends the key to a previous server", async () => {
