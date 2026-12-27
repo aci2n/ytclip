@@ -3,7 +3,7 @@ use crate::{
     config::Config,
     downloads::Downloads,
     media::Format,
-    model,
+    model, share,
     worker::CHUNK_BYTES,
 };
 use axum::{
@@ -74,7 +74,9 @@ async fn create(
 fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     let id: Uuid = row.get("id");
     let state: String = row.get("state");
-    let download_url = (state == "completed").then(|| format!("/api/jobs/{id}/clip"));
+    let completed = state == "completed";
+    let download_url = completed.then(|| format!("/api/jobs/{id}/clip"));
+    let share_url = completed.then(|| format!("/c/{id}"));
     json!({
         "id": id,
         "state": state,
@@ -86,6 +88,7 @@ fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
         "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
         "download_url": download_url,
+        "share_url": share_url,
     })
 }
 
@@ -302,6 +305,7 @@ pub fn router(app: App) -> Router {
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
             }),
         )
+        .route("/c/{id}", get(share::page))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", get(status).delete(delete))
         .route("/api/jobs/{id}/clip", get(clip))

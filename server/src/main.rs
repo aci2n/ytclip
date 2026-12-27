@@ -7,6 +7,7 @@ mod failure;
 mod media;
 mod model;
 mod network;
+mod share;
 mod subprocess;
 mod worker;
 

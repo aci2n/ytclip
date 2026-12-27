@@ -14,6 +14,8 @@ pub struct Config {
     pub max_pending_jobs: i64,
     pub storage_bytes: i64,
     pub youtube_cookies: Option<PathBuf>,
+    /// Origin for absolute URLs in link previews.
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -43,6 +45,7 @@ impl Config {
             key_daily_ms: number("KEY_DAILY_SECONDS", 1800, 86_400_000)? as i64 * 1000,
             max_pending_jobs: number("MAX_PENDING_JOBS", 100, 100_000)? as i64,
             storage_bytes: number("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000)? as i64,
+            public_url: variable("PUBLIC_URL").map(|url| url.trim_end_matches('/').to_string()),
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
         })
     }

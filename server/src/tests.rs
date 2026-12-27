@@ -387,9 +387,35 @@ async fn check_api(pool: PgPool) {
             "mode",
             "phase",
             "progress",
+            "share_url",
             "state",
         ]
     );
+    // The share page shows the title only if the creator chose to.
+    let page = |id: Uuid| {
+        let request = Request::get(format!("/c/{id}"))
+            .body(Body::empty())
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            assert!(response.headers().contains_key("content-security-policy"));
+            let body = to_bytes(response.into_body(), 16384).await.unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+    };
+    let (status, html) = page(id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Shared clip") && !html.contains("Example"));
+    assert!(!html.contains("abcdefghijk"));
+    sqlx::query("UPDATE jobs SET share_title = true WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(page(id).await.1.contains("<h1>Example</h1>"));
+    assert_eq!(page(Uuid::new_v4()).await.0, StatusCode::NOT_FOUND);
     let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
     let results = futures_util::future::join_all(futures).await;
     assert_eq!(
