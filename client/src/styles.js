@@ -75,7 +75,8 @@ const ClipStyles = `
     border-color: #3ea6ff;
   }
 
-  .pill.ready {
+  .pill.ready,
+  .pill.copied {
     border-color: #2ba640;
   }
 

@@ -110,9 +110,12 @@ test("a clip can be created, followed and shared", async () => {
   ]);
 
   jobs = [{ ...jobs[0], state: "completed", share_url: "/c/new", views: 0 }];
-  await click("Clip ready");
+  const link = `${origin}/c/new`;
+  await control("Link copied");
+  assert.deepEqual(await firefox.run(() => copied), [link]);
+  await click("Link copied");
   await click("Copy link");
-  assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/new`]);
+  assert.deepEqual(await firefox.run(() => copied), [link, link]);
   assert.deepEqual(firefox.errors, []);
 });
 

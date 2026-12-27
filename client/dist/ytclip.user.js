@@ -251,7 +251,8 @@ function createClips({ onChange, onFinished }) {
     const list = await request(`/api/jobs?limit=${limit}`);
     if (usedKey !== key() || base !== server()) return;
     jobs = list.jobs.map((job) => ({ ...job, base }));
-    for (const job of jobs) {
+    // Oldest first, so that the newest clip has the last word.
+    for (const job of [...jobs].reverse()) {
       if (pendingIds.has(job.id) && !ClipCore.isPending(job)) onFinished(job);
     }
     // The list can predate clips accepted while it was loading.
@@ -288,12 +289,15 @@ function createClips({ onChange, onFinished }) {
     }
   }
 
+  const shareLink = (job) => job.base + job.share_url;
+
   return {
     key,
     server,
     setKey,
     setServer,
     refresh,
+    shareLink,
     jobs: () => jobs,
     error: () => error,
     keyRejected: () => keyRejected,
@@ -402,7 +406,8 @@ const ClipStyles = `
     border-color: #3ea6ff;
   }
 
-  .pill.ready {
+  .pill.ready,
+  .pill.copied {
     border-color: #2ba640;
   }
 
@@ -657,7 +662,7 @@ const ClipStyles = `
 
   const clips = createClips({
     onChange: () => render(),
-    onFinished: (job) => announce(job.state === "completed" ? "ready" : "failed"),
+    onFinished: finish,
   });
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -830,7 +835,10 @@ const ClipStyles = `
   const rows = new Map();
   let expanded = false;
   let startFresh = true;
+  // The last result: "ready", "copied" or "failed".
   let result = "";
+  // Clips made since this page loaded. Only their own tab copies their links.
+  const submitted = new Set();
   let page = YouTube.page();
   // The page whose video the server was last told to look up.
   let prepared = "";
@@ -997,6 +1005,15 @@ const ClipStyles = `
     clips.refresh();
   }
 
+  // Copy the link only now: before, chat apps would preview a missing page.
+  function finish(job) {
+    if (job.state !== "completed") return announce("failed");
+    if (!submitted.has(job.id)) return announce("ready");
+    GM_setClipboard(clips.shareLink(job));
+    announce("copied");
+    if (expanded) status.textContent = "Clip ready, link copied";
+  }
+
   // Shown by the pill until the panel is opened. A failure outranks a success.
   function announce(outcome) {
     if (!expanded && result !== "failed") result = outcome;
@@ -1004,6 +1021,7 @@ const ClipStyles = `
 
   function collapse() {
     expanded = false;
+    status.textContent = "";
     render();
   }
 
@@ -1035,7 +1053,7 @@ const ClipStyles = `
     const share = button(
       "Copy link",
       () => {
-        GM_setClipboard(job.base + job.share_url);
+        GM_setClipboard(clips.shareLink(job));
         status.textContent = "Share link copied";
       },
       "link",
@@ -1089,7 +1107,7 @@ const ClipStyles = `
         openClip.hidden = !completed;
         share.hidden = !completed;
         remove.textContent = ClipCore.isPending(job) ? "Cancel" : "Delete";
-        if (completed) openClip.href = job.base + job.share_url;
+        if (completed) openClip.href = clips.shareLink(job);
       },
     };
   }
@@ -1144,7 +1162,8 @@ const ClipStyles = `
       (job) => ClipCore.isPending(job) && job.progress != null,
     );
     const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
-    pill.textContent = clipping ? `Clipping${progress}` : `Clip ${result}`.trim();
+    const idle = result === "copied" ? "Link copied" : `Clip ${result}`.trim();
+    pill.textContent = clipping ? `Clipping${progress}` : idle;
     pill.className = `pill ${clipping ? "busy" : result}`;
     pill.hidden = expanded;
     form.hidden = !expanded;
@@ -1189,18 +1208,16 @@ const ClipStyles = `
       const range = chooseRange();
       status.textContent = "Submitting";
       // Accepted clips are tracked even if the user has moved on.
-      await clips.create({
+      const id = await clips.create({
         url: location.href,
         ...range,
         mode: audio.checked ? "audio" : "video",
         title: YouTube.title(),
       });
+      submitted.add(id);
       render();
       const samePage = page === submittedPage;
-      if (samePage) {
-        status.textContent = "";
-        collapse();
-      }
+      if (samePage) collapse();
       clips.refresh();
       return samePage;
     } catch (error) {

@@ -98,7 +98,8 @@ function createClips({ onChange, onFinished }) {
     const list = await request(`/api/jobs?limit=${limit}`);
     if (usedKey !== key() || base !== server()) return;
     jobs = list.jobs.map((job) => ({ ...job, base }));
-    for (const job of jobs) {
+    // Oldest first, so that the newest clip has the last word.
+    for (const job of [...jobs].reverse()) {
       if (pendingIds.has(job.id) && !ClipCore.isPending(job)) onFinished(job);
     }
     // The list can predate clips accepted while it was loading.
@@ -135,12 +136,15 @@ function createClips({ onChange, onFinished }) {
     }
   }
 
+  const shareLink = (job) => job.base + job.share_url;
+
   return {
     key,
     server,
     setKey,
     setServer,
     refresh,
+    shareLink,
     jobs: () => jobs,
     error: () => error,
     keyRejected: () => keyRejected,

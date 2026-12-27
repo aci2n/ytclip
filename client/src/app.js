@@ -7,7 +7,7 @@
 
   const clips = createClips({
     onChange: () => render(),
-    onFinished: (job) => announce(job.state === "completed" ? "ready" : "failed"),
+    onFinished: finish,
   });
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -180,7 +180,10 @@
   const rows = new Map();
   let expanded = false;
   let startFresh = true;
+  // The last result: "ready", "copied" or "failed".
   let result = "";
+  // Clips made since this page loaded. Only their own tab copies their links.
+  const submitted = new Set();
   let page = YouTube.page();
   // The page whose video the server was last told to look up.
   let prepared = "";
@@ -347,6 +350,15 @@
     clips.refresh();
   }
 
+  // Copy the link only now: before, chat apps would preview a missing page.
+  function finish(job) {
+    if (job.state !== "completed") return announce("failed");
+    if (!submitted.has(job.id)) return announce("ready");
+    GM_setClipboard(clips.shareLink(job));
+    announce("copied");
+    if (expanded) status.textContent = "Clip ready, link copied";
+  }
+
   // Shown by the pill until the panel is opened. A failure outranks a success.
   function announce(outcome) {
     if (!expanded && result !== "failed") result = outcome;
@@ -354,6 +366,7 @@
 
   function collapse() {
     expanded = false;
+    status.textContent = "";
     render();
   }
 
@@ -385,7 +398,7 @@
     const share = button(
       "Copy link",
       () => {
-        GM_setClipboard(job.base + job.share_url);
+        GM_setClipboard(clips.shareLink(job));
         status.textContent = "Share link copied";
       },
       "link",
@@ -439,7 +452,7 @@
         openClip.hidden = !completed;
         share.hidden = !completed;
         remove.textContent = ClipCore.isPending(job) ? "Cancel" : "Delete";
-        if (completed) openClip.href = job.base + job.share_url;
+        if (completed) openClip.href = clips.shareLink(job);
       },
     };
   }
@@ -494,7 +507,8 @@
       (job) => ClipCore.isPending(job) && job.progress != null,
     );
     const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
-    pill.textContent = clipping ? `Clipping${progress}` : `Clip ${result}`.trim();
+    const idle = result === "copied" ? "Link copied" : `Clip ${result}`.trim();
+    pill.textContent = clipping ? `Clipping${progress}` : idle;
     pill.className = `pill ${clipping ? "busy" : result}`;
     pill.hidden = expanded;
     form.hidden = !expanded;
@@ -539,18 +553,16 @@
       const range = chooseRange();
       status.textContent = "Submitting";
       // Accepted clips are tracked even if the user has moved on.
-      await clips.create({
+      const id = await clips.create({
         url: location.href,
         ...range,
         mode: audio.checked ? "audio" : "video",
         title: YouTube.title(),
       });
+      submitted.add(id);
       render();
       const samePage = page === submittedPage;
-      if (samePage) {
-        status.textContent = "";
-        collapse();
-      }
+      if (samePage) collapse();
       clips.refresh();
       return samePage;
     } catch (error) {

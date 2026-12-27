@@ -296,12 +296,43 @@ test("completed clip can be opened, shared and traced to its video", async () =>
     "https://www.youtube.com/watch?v=abcdefghijk&t=42s",
   );
   assert.ok(s.byText("00:42–00:50"));
+  assert.deepEqual(s.copied, [link.href]);
   s.byText("Copy link").onclick();
-  assert.equal(s.copied[0], link.href);
+  assert.deepEqual(s.copied, [link.href, link.href]);
   assert.equal(s.timers.size, 0);
   // The panel closed when the clip was accepted.
   assert.equal(s.pill.hidden, false);
-  assert.equal(s.pill.textContent, "Clip ready");
+  assert.equal(s.pill.textContent, "Link copied");
+});
+
+test("the newest of several finished clips stays copied", async () => {
+  const server = [];
+  const s = setup({ key: "secret" }, server, (request) => {
+    if (request.method !== "POST") return reply(request, { jobs: server });
+    const id = `job${server.length}`;
+    server.unshift(job(id));
+    reply(request, { id }, 202);
+  });
+  for (const length of ["15s", "30s"]) {
+    s.open();
+    await s.byText(length).onclick();
+    await flush();
+  }
+  assert.deepEqual(s.copied, []);
+  server[0] = job("job1", "completed");
+  server[1] = job("job0", "completed");
+  s.open();
+  await flush();
+  assert.equal(s.copied.at(-1), `${BASE}/c/job1`);
+  assert.match(s.status.textContent, /link copied/);
+  assert.equal(s.pending().length, 0);
+  // Later lists do not copy again.
+  const copies = s.copied.length;
+  s.byText("–").onclick();
+  s.open();
+  await flush();
+  assert.equal(s.copied.length, copies);
+  assert.equal(s.status.textContent, "");
 });
 
 test("invalid input and missing keys send no request", async () => {
@@ -589,7 +620,7 @@ test("a clip created while the list loads is fetched right after", async () => {
   reply(lists[2], { jobs: [job("new", "completed")] });
   await flush();
   assert.deepEqual(s.titles(), ["new"]);
-  assert.equal(s.pill.textContent, "Clip ready");
+  assert.equal(s.pill.textContent, "Link copied");
 });
 
 test("rejected keys and unsupported servers stop polling", async () => {
