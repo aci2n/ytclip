@@ -5,9 +5,6 @@ pub struct Request {
     pub start_ms: i64,
     pub end_ms: i64,
     pub mode: String,
-    /// Accepted from older clients and ignored: every cut is exact.
-    #[serde(default)]
-    pub precise: bool,
 }
 impl Request {
     pub fn validate(&mut self, max_ms: i64) -> Result<(), String> {
@@ -94,13 +91,23 @@ mod tests {
         }
     }
     #[test]
+    fn ignores_fields_from_older_clients() {
+        let request = r#"{
+            "url": "https://youtu.be/abcdefghijk",
+            "start_ms": 0,
+            "end_ms": 1000,
+            "mode": "video",
+            "precise": true
+        }"#;
+        assert!(serde_json::from_str::<Request>(request).is_ok());
+    }
+    #[test]
     fn validation() {
         let mut r = Request {
             url: "https://youtu.be/abcdefghijk".into(),
             start_ms: 0,
             end_ms: 120000,
             mode: "audio".into(),
-            precise: false,
         };
         assert!(r.validate(120000).is_ok());
         r.url = "https://youtube.com.evil/watch?v=abcdefghijk".into();

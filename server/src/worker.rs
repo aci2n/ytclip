@@ -639,8 +639,8 @@ esac
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,state)
-        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', false, 'running')
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state)
+        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running')
         "#,
     )
     .bind(stale)
@@ -655,8 +655,8 @@ esac
     for mode in ["video", "audio"] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
-            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2, false)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode)
+            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2)
             "#,
         )
         .bind(Uuid::new_v4())
@@ -667,8 +667,8 @@ esac
     }
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
-        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video', false)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode)
+        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video')
         "#,
     )
     .bind(Uuid::new_v4())
@@ -678,8 +678,8 @@ esac
     let rejected = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
-        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video', false)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode)
+        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video')
         "#,
     )
     .bind(rejected)

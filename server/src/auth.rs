@@ -143,15 +143,15 @@ pub async fn submit(
             .into_response());
     }
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,key_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id)
         .bind(&request.url)
         .bind(request.start_ms)
         .bind(request.end_ms)
         .bind(&request.mode)
-        .bind(request.precise)
         .bind(key)
-        .execute(&mut *tx).await
+        .execute(&mut *tx)
+        .await
         .map_err(internal)?;
     sqlx::query("INSERT INTO submissions(id,key_id,duration_ms) VALUES ($1,$2,$3)")
         .bind(id)
