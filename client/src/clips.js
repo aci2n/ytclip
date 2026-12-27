@@ -9,6 +9,7 @@ function createClips({ onChange, onFinished }) {
 
   let jobs = [];
   let error = "";
+  let keyRejected = false;
   let limit = 20;
   // Remembered across page loads to resume polling and announce results.
   let pendingIds = new Set(storedPending());
@@ -40,6 +41,8 @@ function createClips({ onChange, onFinished }) {
           } catch {
             // Proxies and routing errors do not always return JSON.
           }
+          // The key can have changed since.
+          if (authorization === key()) keyRejected = r.status === 401;
           if (r.status < 400 && body) return resolve(body);
           const message = body?.error || `Server error (HTTP ${r.status})`;
           reject(Object.assign(Error(message), { status: r.status }));
@@ -63,6 +66,7 @@ function createClips({ onChange, onFinished }) {
   // Clips belong to the previous key or server.
   function reset() {
     jobs = [];
+    keyRejected = false;
     setPending([]);
     onChange();
     refresh();
@@ -137,6 +141,7 @@ function createClips({ onChange, onFinished }) {
     refresh,
     jobs: () => jobs,
     error: () => error,
+    keyRejected: () => keyRejected,
     hasPending: () => pendingIds.size > 0,
 
     // Let the server look up a video before it is clipped. Clips work without

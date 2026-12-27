@@ -172,6 +172,7 @@ function setup(saved = {}, server = [], respond) {
 
   const find = (match) => host.shadow.descendants().find(match);
   const byText = (text) => find((node) => node.textContent === text);
+  const byLabel = (label) => find((node) => node["aria-label"] === label);
   return {
     root: find((node) => node.className === "root"),
     document,
@@ -186,6 +187,7 @@ function setup(saved = {}, server = [], respond) {
     listeners,
     find,
     byText,
+    byLabel,
     form: find((node) => node.tag === "form"),
     pill: find((node) => node.className?.startsWith("pill")),
     status: find((node) => node.className === "status"),
@@ -235,9 +237,9 @@ test("set buttons capture times that survive collapsing", () => {
   const s = setup();
   s.open();
   s.video.currentTime = 25.9;
-  s.byText("Set start").onclick();
+  s.byLabel("Set start").onclick();
   s.video.currentTime = 3723.9;
-  s.byText("Set end").onclick();
+  s.byLabel("Set end").onclick();
   s.byText("–").onclick();
   assert.equal(s.form.hidden, true);
   s.open();
@@ -388,7 +390,7 @@ test("the server looks up a video once its times are being chosen", async () => 
   assert.equal(s.lookups.length, 0);
   s.field("end").oninput();
   s.field("end").oninput();
-  s.byText("Set start").onclick();
+  s.byLabel("Set start").onclick();
   await flush();
   assert.equal(s.lookups.length, 1);
   const [{ url, data, headers }] = s.lookups;
@@ -601,7 +603,6 @@ test("a missing key is requested in the panel", async () => {
   s.open();
   const prompt = s.find((node) => node.className === "setup");
   assert.equal(prompt.hidden, false);
-  assert.equal(s.byText("API key").hidden, true);
   s.byText("Set API key").onclick();
   await flush();
   assert.equal(prompt.hidden, true);
@@ -609,14 +610,68 @@ test("a missing key is requested in the panel", async () => {
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer other");
 });
 
-test("a saved key can be replaced from the panel", async () => {
+test("a rejected key can be replaced from the panel", async () => {
+  const s = setup({ key: "secret" }, [], (request) =>
+    request.headers.Authorization === "Bearer secret"
+      ? reply(request, { error: "invalid API key" }, 401)
+      : reply(request, { jobs: [] }),
+  );
+  s.open();
+  const prompt = s.find((node) => node.className === "setup");
+  assert.equal(prompt.hidden, true);
+  await flush();
+  assert.equal(prompt.hidden, false);
+  assert.ok(s.byText("The server did not accept your API key."));
+  s.byText("Set API key").onclick();
+  await flush();
+  assert.equal(prompt.hidden, true);
+  assert.equal(s.storage.get("key"), "other");
+});
+
+test("one click clips the last seconds", async () => {
   const s = setup({ key: "secret" });
   s.open();
-  const change = s.byText("API key");
-  assert.equal(change.hidden, false);
-  change.onclick();
-  await flush();
-  assert.equal(s.storage.get("key"), "other");
+  s.field("start").value = "0:10";
+  s.field("start").oninput();
+  s.find((node) => node.value === "audio").checked = true;
+  await s.byText("30s").onclick();
+  const creation = s.requests.find(({ method }) => method === "POST");
+  const { start_ms, end_ms, mode } = JSON.parse(creation.data);
+  assert.deepEqual([start_ms, end_ms, mode], [12800, 42800, "audio"]);
+  assert.equal(s.form.hidden, true);
+  // Times being chosen for another clip are kept.
+  s.open();
+  assert.equal(s.field("start").value, "0:10");
+});
+
+test("quick clips refuse ads and livestreams", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  s.document.ad = true;
+  await s.byText("15s").onclick();
+  assert.match(s.status.textContent, /ad to finish/);
+  s.document.ad = false;
+  s.video.duration = Infinity;
+  await s.byText("15s").onclick();
+  assert.match(s.status.textContent, /Livestreams/);
+  assert.ok(s.requests.every(({ method }) => method === "GET"));
+  assert.equal(s.byText("15s").disabled, false);
+});
+
+test("only one clip is submitted at a time", async () => {
+  const creations = [];
+  const s = setup({ key: "secret" }, [], (request) => {
+    if (request.method === "POST") creations.push(request);
+    else reply(request, { jobs: [] });
+  });
+  s.open();
+  const submitting = s.byText("15s").onclick();
+  assert.equal(s.byText("60s").disabled, true);
+  await s.byText("60s").onclick();
+  assert.equal(creations.length, 1);
+  reply(creations[0], { id: "new" }, 202);
+  await submitting;
+  assert.equal(s.byText("60s").disabled, false);
 });
 
 test("a key is never sent to another server", async () => {

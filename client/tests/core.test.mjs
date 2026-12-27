@@ -56,6 +56,12 @@ test("ranges are ordered and end within the video", () => {
   assert.equal(core.range("0:01", "0:11", Infinity).end_ms, 11000);
 });
 
+test("the last seconds end at the playback position", () => {
+  assert.deepEqual(core.lastRange(30, 42.8), { start_ms: 12800, end_ms: 42800 });
+  assert.deepEqual(core.lastRange(30, 5), { start_ms: 0, end_ms: 5000 });
+  assert.throws(() => core.lastRange(30, 0.9), /Play the video/);
+});
+
 test("trusted server origins", () => {
   assert.equal(core.server("https://clips.example/"), "https://clips.example");
   assert.equal(core.server("http://127.0.0.1:8080"), "http://127.0.0.1:8080");

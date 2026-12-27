@@ -75,6 +75,12 @@ const ClipCore = {
     }
     return { start_ms, end_ms };
   },
+  // The last `length` seconds before `now`, or fewer near the start of a video.
+  lastRange(length, now) {
+    const end_ms = Math.round(now * 1000);
+    if (end_ms < 1000) throw Error("Play the video first");
+    return { start_ms: Math.max(0, end_ms - length * 1000), end_ms };
+  },
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";
   },
@@ -149,6 +155,7 @@ function createClips({ onChange, onFinished }) {
 
   let jobs = [];
   let error = "";
+  let keyRejected = false;
   let limit = 20;
   // Remembered across page loads to resume polling and announce results.
   let pendingIds = new Set(storedPending());
@@ -180,6 +187,8 @@ function createClips({ onChange, onFinished }) {
           } catch {
             // Proxies and routing errors do not always return JSON.
           }
+          // The key can have changed since.
+          if (authorization === key()) keyRejected = r.status === 401;
           if (r.status < 400 && body) return resolve(body);
           const message = body?.error || `Server error (HTTP ${r.status})`;
           reject(Object.assign(Error(message), { status: r.status }));
@@ -203,6 +212,7 @@ function createClips({ onChange, onFinished }) {
   // Clips belong to the previous key or server.
   function reset() {
     jobs = [];
+    keyRejected = false;
     setPending([]);
     onChange();
     refresh();
@@ -277,6 +287,7 @@ function createClips({ onChange, onFinished }) {
     refresh,
     jobs: () => jobs,
     error: () => error,
+    keyRejected: () => keyRejected,
     hasPending: () => pendingIds.size > 0,
 
     // Let the server look up a video before it is clipped. Clips work without
@@ -329,8 +340,7 @@ const ClipStyles = `
   }
 
   button,
-  input,
-  select {
+  input {
     height: 32px;
     padding: 0 12px;
     border: 1px solid transparent;
@@ -407,11 +417,6 @@ const ClipStyles = `
     font-weight: 500;
   }
 
-  .header .link {
-    margin: 0 12px 0 auto;
-    font-size: 12px;
-  }
-
   .icon {
     flex: none;
     width: 28px;
@@ -424,17 +429,81 @@ const ClipStyles = `
   .times {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px 12px;
+    gap: 12px;
+  }
+
+  .time {
+    position: relative;
+  }
+
+  .time input {
+    padding: 0 44px 0 8px;
+  }
+
+  /* Inside the end of the field. */
+  .time button {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 11px;
+  }
+
+  .quick {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr 1fr;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mode {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 2px;
+    border-radius: 8px;
+    background: #121212;
+  }
+
+  .mode label {
+    position: relative;
+    text-align: center;
+  }
+
+  .mode input {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .mode span {
+    display: block;
+    padding: 5px;
+    border-radius: 6px;
+  }
+
+  .mode input:checked + span {
+    background: #3a3a3a;
+    color: #f1f1f1;
+  }
+
+  .mode input:focus-visible + span {
+    outline: 2px solid #3ea6ff;
   }
 
   label,
+  .quick,
   .details,
   .heading {
     color: #aaa;
     font-size: 12px;
   }
 
-  label input {
+  .time input {
     margin-top: 4px;
     color: #f1f1f1;
     font-size: 14px;
@@ -567,6 +636,9 @@ const ClipStyles = `
   }
 `;
 (() => {
+  // Lengths in seconds of the clips that a single click creates.
+  const QUICK_CLIPS = [15, 30, 60];
+
   const clips = createClips({
     onChange: () => render(),
     onFinished: (job) => announce(job.state === "completed" ? "ready" : "failed"),
@@ -634,22 +706,51 @@ const ClipStyles = `
     });
   const start = timeField("start");
   const end = timeField("end");
+
+  // A time with a button that replaces it with the playback position.
+  function timeControl(label, field) {
+    const now = button("Now", () => {
+      capture(field);
+      prepare();
+    });
+    now.title = `Set ${label.toLowerCase()} to the playback position`;
+    now.setAttribute("aria-label", `Set ${label.toLowerCase()}`);
+    return element(
+      "div",
+      { className: "time" },
+      element("label", {}, label, field),
+      now,
+    );
+  }
+
+  const modeOption = (value) =>
+    element("input", { type: "radio", name: "mode", value });
+  const video = modeOption("video");
+  const audio = modeOption("audio");
+  video.checked = true;
   const mode = element(
-    "select",
-    { name: "mode" },
-    element("option", { value: "video", textContent: "Video" }),
-    element("option", { value: "audio", textContent: "Audio only" }),
+    "div",
+    { className: "mode" },
+    element("label", {}, video, element("span", { textContent: "Video" })),
+    element("label", {}, audio, element("span", { textContent: "Audio only" })),
   );
+  mode.setAttribute("role", "radiogroup");
   mode.setAttribute("aria-label", "Clip type");
+  const quickButtons = QUICK_CLIPS.map((length) => {
+    const quick = button(`${length}s`, () => clipLast(length));
+    quick.title = `Clip the last ${length} seconds`;
+    return quick;
+  });
   const submit = element("button", {
     type: "submit",
     textContent: "Clip",
     className: "primary",
   });
+  const setupReason = element("div");
   const setup = element(
     "div",
     { className: "setup" },
-    "An API key is required to create clips.",
+    setupReason,
     button("Set API key", setKey, "primary"),
   );
   const status = element("div", { className: "status" });
@@ -664,28 +765,20 @@ const ClipStyles = `
   const recent = element("div", { className: "recent" });
   const recentError = element("div", { className: "error" });
   const showMore = button("Show more", clips.showMore);
-  const changeKey = button("API key", setKey, "link");
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
 
   const form = element(
     "form",
-    { className: "panel", onsubmit: submitClip },
-    element("div", { className: "header" }, "YouTube clipper", changeKey, collapseButton),
+    { className: "panel", onsubmit: clipSelection },
+    element("div", { className: "header" }, "Clip this video", collapseButton),
     setup,
+    element("div", { className: "quick" }, "Last", ...quickButtons),
     element(
       "div",
       { className: "times" },
-      element("label", {}, "Start", start),
-      element("label", {}, "End", end),
-      button("Set start", () => {
-        capture(start);
-        prepare();
-      }),
-      button("Set end", () => {
-        capture(end);
-        prepare();
-      }),
+      timeControl("Start", start),
+      timeControl("End", end),
     ),
     timeError,
     mode,
@@ -968,51 +1061,73 @@ const ClipStyles = `
     pill.className = `pill ${clipping ? "busy" : result}`;
     pill.hidden = expanded;
     form.hidden = !expanded;
-    const hasKey = Boolean(clips.key());
-    setup.hidden = hasKey;
-    changeKey.hidden = !hasKey;
+    setup.hidden = Boolean(clips.key()) && !clips.keyRejected();
+    setupReason.textContent = clips.keyRejected()
+      ? "The server did not accept your API key."
+      : "An API key is required to create clips.";
     root.hidden =
       Boolean(document.fullscreenElement) ||
       !(page || expanded || clipping || result);
     renderJobs();
   }
 
-  async function submitClip(event) {
+  async function clipSelection(event) {
     event.preventDefault();
-    if (submit.disabled) return;
+    // Prefill new times next, but keep any that a quick clip did not use.
+    if (await submitClip(selectedRange)) startFresh = true;
+  }
+
+  function clipLast(length) {
+    return submitClip(() => {
+      const { currentTime, duration } = currentVideo();
+      if (duration === Infinity) throw Error("Livestreams cannot be clipped");
+      return ClipCore.lastRange(length, currentTime);
+    });
+  }
+
+  function setSubmitting(submitting) {
+    for (const node of [submit, ...quickButtons]) node.disabled = submitting;
+  }
+
+  // Returns whether the clip was accepted while its video is still open.
+  async function submitClip(chooseRange) {
+    if (submit.disabled) return false;
     if (YouTube.page() !== page) {
       handleNavigation();
-      return;
+      return false;
     }
-    submit.disabled = true;
+    setSubmitting(true);
     const submittedPage = page;
     try {
-      const range = selectedRange();
+      const range = chooseRange();
       status.textContent = "Submitting";
       // Accepted clips are tracked even if the user has moved on.
       await clips.create({
         url: location.href,
         ...range,
-        mode: mode.value,
+        mode: audio.checked ? "audio" : "video",
         title: YouTube.title(),
       });
       render();
-      if (page === submittedPage) {
-        startFresh = true;
+      const samePage = page === submittedPage;
+      if (samePage) {
         status.textContent = "";
         collapse();
       }
       clips.refresh();
+      return samePage;
     } catch (error) {
       if (page === submittedPage) {
         status.textContent = error.message;
       } else {
         status.textContent = `Previous clip: ${error.message}`;
         announce("failed");
-        render();
       }
+      // The key can have been rejected.
+      render();
+      return false;
     } finally {
-      submit.disabled = false;
+      setSubmitting(false);
     }
   }
 

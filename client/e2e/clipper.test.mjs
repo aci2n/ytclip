@@ -67,7 +67,7 @@ beforeEach(async () => {
 const control = (name) =>
   firefox.wait((name) => {
     const { shadowRoot } = document.body.lastElementChild;
-    return [...shadowRoot.querySelectorAll("button, a, input")].find(
+    return [...shadowRoot.querySelectorAll("button, a, input, span")].find(
       (node) =>
         node.checkVisibility() &&
         (node.textContent === name || node.name === name),
@@ -113,6 +113,23 @@ test("a clip can be created, followed and shared", async () => {
   await click("Clip ready");
   await click("Copy link");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/new`]);
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("one click clips the last seconds", async () => {
+  await firefox.run(() => {
+    storage.key = "secret";
+    video.currentTime = 40;
+  });
+  await click("Clip");
+  await click("Audio only");
+  await click("30s");
+  await control("Clipping 42%");
+  const [{ body }] = posted("/api/jobs");
+  assert.deepEqual(
+    [body.start_ms, body.end_ms, body.mode],
+    [10000, 40000, "audio"],
+  );
   assert.deepEqual(firefox.errors, []);
 });
 

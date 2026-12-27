@@ -22,8 +22,7 @@ const ClipStyles = `
   }
 
   button,
-  input,
-  select {
+  input {
     height: 32px;
     padding: 0 12px;
     border: 1px solid transparent;
@@ -100,11 +99,6 @@ const ClipStyles = `
     font-weight: 500;
   }
 
-  .header .link {
-    margin: 0 12px 0 auto;
-    font-size: 12px;
-  }
-
   .icon {
     flex: none;
     width: 28px;
@@ -117,17 +111,81 @@ const ClipStyles = `
   .times {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px 12px;
+    gap: 12px;
+  }
+
+  .time {
+    position: relative;
+  }
+
+  .time input {
+    padding: 0 44px 0 8px;
+  }
+
+  /* Inside the end of the field. */
+  .time button {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 11px;
+  }
+
+  .quick {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr 1fr;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mode {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 2px;
+    border-radius: 8px;
+    background: #121212;
+  }
+
+  .mode label {
+    position: relative;
+    text-align: center;
+  }
+
+  .mode input {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .mode span {
+    display: block;
+    padding: 5px;
+    border-radius: 6px;
+  }
+
+  .mode input:checked + span {
+    background: #3a3a3a;
+    color: #f1f1f1;
+  }
+
+  .mode input:focus-visible + span {
+    outline: 2px solid #3ea6ff;
   }
 
   label,
+  .quick,
   .details,
   .heading {
     color: #aaa;
     font-size: 12px;
   }
 
-  label input {
+  .time input {
     margin-top: 4px;
     color: #f1f1f1;
     font-size: 14px;

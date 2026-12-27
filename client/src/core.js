@@ -54,6 +54,12 @@ const ClipCore = {
     }
     return { start_ms, end_ms };
   },
+  // The last `length` seconds before `now`, or fewer near the start of a video.
+  lastRange(length, now) {
+    const end_ms = Math.round(now * 1000);
+    if (end_ms < 1000) throw Error("Play the video first");
+    return { start_ms: Math.max(0, end_ms - length * 1000), end_ms };
+  },
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";
   },
