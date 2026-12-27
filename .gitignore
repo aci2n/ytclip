@@ -7,3 +7,4 @@
 /server/logs/
 **/cookies.txt
 **/youtube-cookies.txt
+/target/
