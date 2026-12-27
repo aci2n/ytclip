@@ -233,7 +233,10 @@ fn number(name: &str, default: u64) -> u64 {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("ytclip=info")),
+        )
         .init();
     let url = if let Ok(file) = std::env::var("DATABASE_URL_FILE") {
         std::fs::read_to_string(file)?.trim().to_string()

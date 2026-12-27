@@ -78,3 +78,7 @@ Quadlets, PostgreSQL initialization, Caddy routing, secrets and pyinfra provisio
 are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application and
 database configuration follow the existing i2nclip separation. No production deploy
 is performed by this repository's build/push targets.
+
+## Debugging deployed jobs
+
+Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status, job ID and a bounded, URL-redacted stderr excerpt at warning level. Public job status reports the failing stage and subprocess exit status. Collect these diagnostics after updating the server image and reproducing the error.

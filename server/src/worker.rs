@@ -1,5 +1,5 @@
 use sqlx::{PgPool, Row};
-use std::{path::Path, time::Duration};
+use std::{collections::VecDeque, path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -44,6 +44,7 @@ async fn command(
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
     let mut stderr_open = true;
+    let mut diagnostics = VecDeque::new();
     let mut output = String::new();
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     let mut open = true;
@@ -85,14 +86,18 @@ async fn command(
                                 .execute(pool)
                                 .await
                                 .map_err(|e| e.to_string())?;
+                        } else {
+                            remember_diagnostic(&mut diagnostics, &line);
                         }
                     }
                     None => stderr_open = false,
                 }
             }
             status = child.wait(), if !open && !stderr_open => {
-                if !status.map_err(|e| e.to_string())?.success() {
-                    return Err("media subprocess failed; source may be unavailable or rate limited".into());
+                let status = status.map_err(|e| e.to_string())?;
+                if !status.success() {
+                    tracing::warn!(job_id = %id, program, %status, stderr = ?diagnostics, "media subprocess failed");
+                    return Err(format!("{program} failed ({status})"));
                 }
                 break;
             }
@@ -111,6 +116,30 @@ async fn command(
         }
     }
     Ok(output)
+}
+
+// Keep a small diagnostic tail for operator logs. Ignore FFmpeg progress records
+// and redact URL tokens, which can contain signed media URLs or credentials.
+fn remember_diagnostic(tail: &mut VecDeque<String>, line: &str) {
+    if line.is_empty()
+        || line.split_once('=').is_some_and(|(key, _)| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+    {
+        return;
+    }
+    let redacted = line
+        .split_whitespace()
+        .map(|word| if word.contains("://") { "[URL]" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if tail.len() == 16 {
+        tail.pop_front();
+    }
+    tail.push_back(redacted.chars().take(512).collect());
 }
 
 // FFmpeg's machine-readable progress reports output time in microseconds.
@@ -145,7 +174,9 @@ async fn process(
         "--skip-download".into(),
         url.clone(),
     ]);
-    let meta = command(downloader, &args, dir, pool, id, limit, None).await?;
+    let meta = command(downloader, &args, dir, pool, id, limit, None)
+        .await
+        .map_err(|error| format!("Source extraction: {error}"))?;
     let meta: serde_json::Value =
         serde_json::from_str(&meta).map_err(|_| "invalid source metadata")?;
     let end = row.get::<i64, _>("end_ms") as f64 / 1000.;
@@ -189,7 +220,9 @@ async fn process(
         args.push("--force-keyframes-at-cuts".into());
     }
     args.push(url);
-    command(downloader, &args, dir, pool, id, limit, Some(duration)).await?;
+    command(downloader, &args, dir, pool, id, limit, Some(duration))
+        .await
+        .map_err(|error| format!("Clip download: {error}"))?;
     let path = dir.join(format!("clip.{ext}"));
     let size = tokio::fs::metadata(&path)
         .await
@@ -218,7 +251,8 @@ async fn process(
         limit,
         None,
     )
-    .await?;
+    .await
+    .map_err(|error| format!("Clip verification: {error}"))?;
     verify(&probe, audio, duration, row.get("precise"))?;
     phase(pool, id, "storing")
         .await
@@ -352,6 +386,7 @@ async fn run_inner(
                 .await;
 
                 if let Err(error) = result {
+                    tracing::warn!(job_id = %id, %error, "job failed");
                     mark_failed(&pool, id, &error).await?;
                 }
                 let _ = tokio::fs::remove_dir_all(dir).await;
@@ -595,6 +630,23 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn diagnostic_tail_is_bounded_and_redacts_urls() {
+        let mut tail = VecDeque::new();
+        for _ in 0..20 {
+            remember_diagnostic(&mut tail, "old warning");
+        }
+        remember_diagnostic(&mut tail, "out_time_us=1234");
+        remember_diagnostic(
+            &mut tail,
+            "ERROR: HTTP 403 https://example.test/signed-token",
+        );
+        assert_eq!(tail.len(), 16);
+        assert_eq!(tail.back().unwrap(), "ERROR: HTTP 403 [URL]");
+        remember_diagnostic(&mut tail, &"x".repeat(1000));
+        assert_eq!(tail.back().unwrap().len(), 512);
+    }
+
+    #[test]
     fn ffmpeg_progress_uses_output_time() {
         assert_eq!(ffmpeg_progress("out_time_us=500000", 2.0), Some(25.0));
         assert_eq!(ffmpeg_progress("out_time_us=-1000", 2.0), Some(0.0));
@@ -653,7 +705,10 @@ mod tests {
         tokio::fs::create_dir(&dir).await.unwrap();
         let result = command(
             "/bin/sh",
-            &["-c".into(), "exit 7".into()],
+            &[
+                "-c".into(),
+                "echo 'ERROR: private https://example.test/secret' >&2; exit 7".into(),
+            ],
             &dir,
             &pool(),
             Uuid::new_v4(),
@@ -662,7 +717,7 @@ mod tests {
         )
         .await;
         tokio::fs::remove_dir_all(dir).await.unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err(), "/bin/sh failed (exit status: 7)");
     }
     #[tokio::test]
     async fn timeout_kills_process_group() {
