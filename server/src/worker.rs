@@ -1,7 +1,9 @@
+use crate::config::Config;
 use sqlx::{PgPool, Row};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -195,10 +197,11 @@ async fn process(
     row: &sqlx::postgres::PgRow,
     dir: &Path,
     downloader: &str,
+    config: &Config,
 ) -> Result<(), String> {
     let id: Uuid = row.get("id");
     let url: String = row.get("url");
-    let limit = super::number("MAX_CLIP_BYTES", 100_000_000);
+    let limit = config.clip_bytes;
     let start = row.get::<i64, _>("start_ms") as f64 / 1000.0;
     let end = row.get::<i64, _>("end_ms") as f64 / 1000.0;
     let duration = end - start;
@@ -207,8 +210,8 @@ async fn process(
     phase(pool, id, "extracting")
         .await
         .map_err(|e| e.to_string())?;
-    let session = match std::env::var_os("YOUTUBE_COOKIES_FILE") {
-        Some(path) => crate::cookies::prepare(Path::new(&path), dir).await?,
+    let session = match &config.youtube_cookies {
+        Some(path) => crate::cookies::prepare(path, dir).await?,
         None => None,
     };
     let authenticated = session.is_some();
@@ -357,12 +360,12 @@ async fn process(
     Ok(())
 }
 
-pub async fn run(pool: PgPool) {
+pub async fn run(pool: PgPool, config: Arc<Config>) {
     if let Err(e) = run_inner(
         pool,
         std::env::temp_dir().join("ytclip-jobs"),
         "yt-dlp".into(),
-        super::number("ACTIVE_DOWNLOADS", 1),
+        config,
     )
     .await
     {
@@ -374,7 +377,7 @@ async fn run_inner(
     pool: PgPool,
     base: std::path::PathBuf,
     downloader: String,
-    concurrency: u64,
+    config: Arc<Config>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut lock = pool.acquire().await?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(789631)")
@@ -400,7 +403,6 @@ async fn run_inner(
         tokio::fs::remove_dir_all(&base).await?;
     }
     tokio::fs::create_dir_all(&base).await?;
-    assert!(concurrency > 0);
     let mut tasks = tokio::task::JoinSet::new();
     let mut gc = tokio::time::interval(Duration::from_secs(3600));
     loop {
@@ -419,7 +421,7 @@ async fn run_inner(
         while let Some(result) = tasks.try_join_next() {
             result??;
         }
-        if tasks.len() >= concurrency as usize {
+        if tasks.len() >= config.active_downloads {
             continue;
         }
         let row = sqlx::query(
@@ -442,6 +444,7 @@ async fn run_inner(
         if let Some(row) = row {
             let pool = pool.clone();
             let downloader = downloader.clone();
+            let config = config.clone();
             let id: Uuid = row.get("id");
             let dir = base.join(id.to_string());
             tasks.spawn(async move {
@@ -450,8 +453,8 @@ async fn run_inner(
                         .await
                         .map_err(|e| e.to_string())?;
                     tokio::time::timeout(
-                        Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS", 900)),
-                        process(&pool, &row, &dir, &downloader),
+                        config.job_timeout,
+                        process(&pool, &row, &dir, &downloader, &config),
                     )
                     .await
                     .map_err(|_| "job timed out".to_string())?
@@ -701,7 +704,7 @@ esac
         pool.clone(),
         root.join("jobs"),
         script.to_string_lossy().into_owned(),
-        1,
+        Arc::new(Config::default()),
     ));
     struct AbortWorker(tokio::task::AbortHandle);
     impl Drop for AbortWorker {

@@ -1,4 +1,5 @@
 mod auth;
+mod config;
 mod cookies;
 mod model;
 mod network;
@@ -18,10 +19,9 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct App {
     pool: PgPool,
-    max_ms: i64,
+    config: Arc<config::Config>,
     downloads: Arc<Semaphore>,
     admissions: Arc<Semaphore>,
-    limits: Limits,
 }
 type ApiError = (StatusCode, Json<serde_json::Value>);
 type ApiResult = Result<Response, ApiError>;
@@ -37,35 +37,13 @@ fn internal(e: sqlx::Error) -> ApiError {
     )
 }
 
-#[derive(Clone)]
-struct Limits {
-    per_minute: i64,
-    pending: i64,
-    daily_ms: i64,
-    queue: i64,
-    storage: i64,
-    clip_bytes: i64,
-}
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            per_minute: number("KEY_JOBS_PER_MINUTE", 5) as i64,
-            pending: number("KEY_PENDING_JOBS", 20) as i64,
-            daily_ms: number("KEY_DAILY_SECONDS", 1800) as i64 * 1000,
-            queue: number("MAX_PENDING_JOBS", 100) as i64,
-            storage: number("MAX_STORAGE_BYTES", 10_000_000_000) as i64,
-            clip_bytes: number("MAX_CLIP_BYTES", 100_000_000) as i64,
-        }
-    }
-}
-
 async fn create(
     State(app): State<App>,
     headers: HeaderMap,
     Json(mut request): Json<model::Request>,
 ) -> ApiResult {
     request
-        .validate(app.max_ms)
+        .validate(app.config.max_clip_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
     auth::submit(&app, &headers, &request).await
 }
@@ -270,12 +248,6 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     Ok(response)
 }
 
-fn number(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .map(|v| v.parse::<u64>().expect("invalid positive integer setting"))
-        .unwrap_or(default)
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -295,24 +267,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "key") {
         return auth::admin(&pool, &args[1..]).await;
     }
-    let max_ms = number("MAX_CLIP_SECONDS", 120)
-        .checked_mul(1000)
-        .filter(|n| *n > 0 && *n <= i64::MAX as u64)
-        .expect("invalid clip duration") as i64;
-    for (name, default, max) in [
-        ("ACTIVE_DOWNLOADS", 1, 32),
-        ("MAX_DOWNLOADS", 4, 128),
-        ("MAX_CLIP_BYTES", 100_000_000, 1_000_000_000),
-        ("JOB_TIMEOUT_SECONDS", 900, 86400),
-        ("KEY_JOBS_PER_MINUTE", 5, 10000),
-        ("KEY_PENDING_JOBS", 20, 10000),
-        ("KEY_DAILY_SECONDS", 1800, 86400000),
-        ("MAX_PENDING_JOBS", 100, 100000),
-        ("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000),
-    ] {
-        let value = number(name, default);
-        assert!(value > 0 && value <= max, "invalid {name}");
-    }
+    let config = Arc::new(config::Config::from_env()?);
     for program in ["yt-dlp", "ffmpeg", "ffprobe", "node"] {
         let flag = if program == "ffmpeg" || program == "ffprobe" {
             "-version"
@@ -332,12 +287,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let app = App {
         pool: pool.clone(),
-        max_ms,
-        downloads: Arc::new(Semaphore::new(number("MAX_DOWNLOADS", 4) as usize)),
+        config: config.clone(),
+        downloads: Arc::new(Semaphore::new(config.max_downloads)),
         admissions: Arc::new(Semaphore::new(4)),
-        limits: Limits::default(),
     };
-    let mut worker = tokio::spawn(worker::run(pool));
+    let mut worker = tokio::spawn(worker::run(pool, config));
     let router = router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),

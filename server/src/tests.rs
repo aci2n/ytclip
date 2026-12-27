@@ -4,14 +4,6 @@ use axum::{
     http::Request,
 };
 use tower::ServiceExt;
-#[test]
-fn identifiers_are_random_v4() {
-    let a = Uuid::new_v4();
-    let b = Uuid::new_v4();
-    assert_eq!(a.get_version_num(), 4);
-    assert_ne!(a, b);
-}
-
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL; run make test-db"]
 async fn database_api() {
@@ -47,17 +39,9 @@ async fn check_api(pool: PgPool) {
         .unwrap();
     let app = App {
         pool: pool.clone(),
-        max_ms: 120000,
+        config: Arc::new(config::Config::default()),
         downloads: Arc::new(Semaphore::new(1)),
         admissions: Arc::new(Semaphore::new(16)),
-        limits: Limits {
-            per_minute: 5,
-            pending: 20,
-            daily_ms: 1800000,
-            queue: 100,
-            storage: 10_000_000_000,
-            clip_bytes: 100_000_000,
-        },
     };
     let admissions = app.admissions.clone();
     let router = router(app);

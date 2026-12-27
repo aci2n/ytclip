@@ -120,9 +120,9 @@ pub async fn submit(
     .await
     .map_err(internal)?;
     let duration = request.end_ms - request.start_ms;
-    if usage.get::<i64, _>("recent") >= app.limits.per_minute
-        || pending >= app.limits.pending
-        || usage.get::<i64, _>("duration") + duration > app.limits.daily_ms
+    if usage.get::<i64, _>("recent") >= app.config.key_jobs_per_minute
+        || pending >= app.config.key_pending_jobs
+        || usage.get::<i64, _>("duration") + duration > app.config.key_daily_ms
     {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
@@ -142,9 +142,9 @@ pub async fn submit(
             .await
             .map_err(internal)?;
     // Reserve a maximum-sized output for every admitted job.
-    if queued >= app.limits.queue
-        || used.saturating_add((queued + 1).saturating_mul(app.limits.clip_bytes))
-            > app.limits.storage
+    if queued >= app.config.max_pending_jobs
+        || used.saturating_add((queued + 1).saturating_mul(app.config.clip_bytes as i64))
+            > app.config.storage_bytes
     {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
