@@ -533,6 +533,10 @@ const ClipStyles = `
     font-size: 11px;
   }
 
+  u {
+    text-underline-offset: 2px;
+  }
+
   .quick {
     display: grid;
     grid-template-columns: auto 1fr 1fr 1fr;
@@ -797,6 +801,12 @@ const ClipStyles = `
     });
   }
 
+  // Underline the first letter, which is also the shortcut.
+  const hinted = (text) => [
+    element("u", { textContent: text[0] }),
+    text.slice(1),
+  ];
+
   const timeField = (name) =>
     element("input", {
       name,
@@ -819,7 +829,7 @@ const ClipStyles = `
     return element(
       "div",
       { className: "time" },
-      element("label", {}, label, field),
+      element("label", {}, ...hinted(label), field),
       now,
     );
   }
@@ -864,14 +874,15 @@ const ClipStyles = `
   const history = element(
     "details",
     { className: "history", hidden: true },
-    element("summary", { textContent: "Recent" }),
+    element("summary", { title: "Show or hide your clips (R)" }, ...hinted("Recent")),
     recent,
     showMore,
   );
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
   collapseButton.title = "Collapse (Esc or Alt+C)";
-  const previewButton = button("Preview", preview);
+  const previewButton = button("", preview);
+  previewButton.append(...hinted("Preview"));
   previewButton.title = "Play the selected range (P)";
 
   const form = element(
@@ -957,6 +968,7 @@ const ClipStyles = `
       s: () => setNow(start),
       e: () => setNow(end),
       p: preview,
+      r: () => (history.open = !history.open),
     };
     const action = actions[event.key.toLowerCase()];
     if (!action) return;

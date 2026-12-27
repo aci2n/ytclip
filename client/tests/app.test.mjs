@@ -208,6 +208,7 @@ function setup(saved = {}, server = [], respond) {
     form: find((node) => node.tag === "form"),
     pill: find((node) => node.className?.startsWith("pill")),
     status: find((node) => node.className === "status"),
+    preview: find((node) => node.title?.startsWith("Play the selected")),
     field: (name) => find((node) => node.name === name),
     links: (text) =>
       host.shadow
@@ -535,7 +536,7 @@ test("nudging takes over from a preview", async () => {
   const s = setup();
   s.open();
   s.field("end").value = "0:50";
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   s.field("end").onkeydown(press("ArrowUp"));
   assert.equal(s.video.listeners.size, 0);
   assert.equal(s.video.currentTime, 51);
@@ -544,7 +545,7 @@ test("nudging takes over from a preview", async () => {
   s.video.play = async () => {
     throw Object.assign(Error("Aborted by the browser"), { name: "AbortError" });
   };
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   assert.equal(s.find((node) => node.role === "alert").textContent, "");
 });
 
@@ -590,6 +591,10 @@ test("recent clips stay collapsed unless there is one to follow", async () => {
   s.byText("–").onclick();
   s.open();
   assert.equal(history.open, false);
+  s.root.listeners.keydown(press("r"));
+  assert.equal(history.open, true);
+  s.root.listeners.keydown(press("r"));
+  assert.equal(history.open, false);
 });
 
 test("a full page of clips can be extended", async () => {
@@ -624,7 +629,7 @@ test("the server looks up a video once its times are being chosen", async () => 
   assert.equal(headers.Authorization, "Bearer secret");
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
   s.open();
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   assert.equal(s.lookups.length, 2);
 
   const keyless = setup();
@@ -975,7 +980,7 @@ test("preview plays the range once and lets the user leave it", async () => {
   const s = setup();
   s.open();
   s.field("end").value = "0:50";
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   assert.equal(s.video.currentTime, 42);
   s.video.playTo(49.9);
   assert.equal(s.video.paused, false);
@@ -983,13 +988,13 @@ test("preview plays the range once and lets the user leave it", async () => {
   assert.equal(s.video.paused, true);
   assert.equal(s.video.listeners.size, 0);
 
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   s.video.playTo(300);
   assert.equal(s.video.paused, false);
   assert.equal(s.video.listeners.size, 0);
 
   // An ad's own times must not end the preview.
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   s.document.ad = true;
   s.video.playTo(0);
   s.document.ad = false;
@@ -997,7 +1002,7 @@ test("preview plays the range once and lets the user leave it", async () => {
   s.video.playTo(50);
   assert.equal(s.video.paused, true);
 
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
   assert.equal(s.video.listeners.size, 0);
 });
@@ -1026,7 +1031,7 @@ test("previewing a whole looping video plays it once", async () => {
   s.open();
   s.field("start").value = "0:00";
   s.field("end").value = "0:10";
-  await s.byText("Preview").onclick();
+  await s.preview.onclick();
   s.video.playTo(5);
   s.video.playTo(9.9);
   assert.equal(s.video.paused, false);

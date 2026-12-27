@@ -134,6 +134,10 @@ const ClipStyles = `
     font-size: 11px;
   }
 
+  u {
+    text-underline-offset: 2px;
+  }
+
   .quick {
     display: grid;
     grid-template-columns: auto 1fr 1fr 1fr;
