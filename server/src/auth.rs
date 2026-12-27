@@ -1,10 +1,12 @@
-use crate::api::{error, internal, too_many, ApiError, ApiResult};
+use crate::api::{error, internal, too_many, ApiError, ApiResult, App};
 use axum::{
-    http::{HeaderMap, StatusCode},
+    extract::FromRequestParts,
+    http::{request::Parts, StatusCode},
     response::IntoResponse,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use std::time::Duration;
 use uuid::Uuid;
 pub fn digest(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
@@ -39,43 +41,37 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-fn bearer(headers: &HeaderMap) -> Result<&str, ApiError> {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))
+/// The ID of the active API key that authorizes a request. As an extractor, it
+/// rejects a request before its body is read.
+pub struct ApiKey(pub Uuid);
+
+impl FromRequestParts<App> for ApiKey {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ApiError> {
+        let token = parts
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
+        sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
+            .bind(digest(token))
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(internal)?
+            .map(Self)
+            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))
+    }
 }
 
-async fn find_key(pool: &PgPool, token: &str) -> Result<Uuid, ApiError> {
-    sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
-        .bind(digest(token))
-        .fetch_optional(pool)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))
-}
-
-/// Return the ID of the active API key that authorizes a request.
-pub async fn authenticate(pool: &PgPool, headers: &HeaderMap) -> Result<Uuid, ApiError> {
-    find_key(pool, bearer(headers)?).await
-}
-
-pub async fn submit(
-    app: &crate::api::App,
-    headers: &HeaderMap,
-    request: &crate::model::Request,
-) -> ApiResult {
-    let token = bearer(headers)?;
-    // Limit admission requests before they can occupy database connections.
-    let _permit = match app.admissions.try_acquire() {
-        Ok(permit) => permit,
-        Err(_) => {
-            return Ok(too_many(1, "submission capacity reached"));
-        }
+pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> ApiResult {
+    // Limit admissions before they can occupy database connections.
+    let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
+    let Ok(_permit) = wait.await else {
+        return Ok(too_many(1, "submission capacity reached"));
     };
-    let key = find_key(&app.pool, token).await?;
 
     let mut tx = app.pool.begin().await.map_err(internal)?;
     // Serialize admissions globally: queue/storage limits must hold across keys.

@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod config;
 mod cookies;
+mod downloads;
 mod failure;
 mod media;
 mod model;
@@ -9,8 +10,8 @@ mod network;
 mod subprocess;
 mod worker;
 
-use sqlx::PgPool;
-use std::sync::Arc;
+use sqlx::postgres::PgPoolOptions;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 #[tokio::main]
@@ -26,7 +27,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         std::env::var("DATABASE_URL")?
     };
-    let pool = PgPool::connect(&url).await?;
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&url)
+        .await?;
     sqlx::migrate!().run(&pool).await?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "key") {
@@ -51,19 +55,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let app = api::App {
-        pool: pool.clone(),
+        pool,
         config: config.clone(),
-        downloads: Arc::new(Semaphore::new(config.max_downloads)),
+        downloads: downloads::Downloads::new(config.max_downloads),
         admissions: Arc::new(Semaphore::new(4)),
+        requests: Arc::new(Semaphore::new(64)),
     };
-    let mut worker = tokio::spawn(worker::run(pool, config));
+    // Public requests must not starve the worker of connections. It needs one for
+    // its lock, one for the queue and one per job.
+    let worker_pool = PgPoolOptions::new()
+        .max_connections(config.active_downloads as u32 + 2)
+        .connect(&url)
+        .await?;
+    let mut worker = tokio::spawn(worker::run(worker_pool, config));
     let router = api::router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
     )
     .await?;
     let server = axum::serve(
-        network::TimedListener::new(listener, std::time::Duration::from_secs(30)),
+        network::TimedListener::new(listener, Duration::from_secs(30)),
         router,
     )
     .with_graceful_shutdown(async {

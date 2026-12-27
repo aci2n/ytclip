@@ -1,6 +1,11 @@
-use crate::{auth, config::Config, model};
+use crate::{
+    auth::{self, ApiKey},
+    config::Config,
+    downloads::Downloads,
+    model,
+};
 use axum::{
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, FromRequest, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -8,16 +13,21 @@ use axum::{
 };
 use serde_json::json;
 use sqlx::{PgPool, Row};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
+
+const BODY_LIMIT: usize = 16 * 1024;
+const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct App {
     pub pool: PgPool,
     pub config: Arc<Config>,
-    pub downloads: Arc<Semaphore>,
+    pub downloads: Downloads,
     pub admissions: Arc<Semaphore>,
+    /// Requests waiting for a response. Streaming bodies count as downloads.
+    pub requests: Arc<Semaphore>,
 }
 pub type ApiError = (StatusCode, Json<serde_json::Value>);
 pub type ApiResult = Result<Response, ApiError>;
@@ -44,13 +54,18 @@ pub fn internal(e: sqlx::Error) -> ApiError {
 
 async fn create(
     State(app): State<App>,
-    headers: HeaderMap,
-    Json(mut request): Json<model::Request>,
+    ApiKey(key): ApiKey,
+    request: axum::extract::Request,
 ) -> ApiResult {
+    let body = Json::<model::Request>::from_request(request, &());
+    let Json(mut request) = tokio::time::timeout(BODY_TIMEOUT, body)
+        .await
+        .map_err(|_| error(StatusCode::REQUEST_TIMEOUT, "request body timed out"))?
+        .map_err(|e| error(e.status(), &e.body_text()))?;
     request
         .validate(app.config.max_clip_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
-    auth::submit(&app, &headers, &request).await
+    auth::submit(&app, key, &request).await
 }
 
 /// Public job details. Never add the source, title or key here.
@@ -80,10 +95,9 @@ struct ListOptions {
 /// List the unexpired jobs created with the caller's API key, newest first.
 async fn list(
     State(app): State<App>,
+    ApiKey(key): ApiKey,
     Query(options): Query<ListOptions>,
-    headers: HeaderMap,
 ) -> ApiResult {
-    let key = auth::authenticate(&app.pool, &headers).await?;
     let rows = sqlx::query(
         r#"
         SELECT id, state, mode, phase, progress, error,
@@ -134,11 +148,6 @@ async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
 }
 
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
-    let permit = app
-        .downloads
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| error(StatusCode::TOO_MANY_REQUESTS, "download capacity reached"))?;
     let row = sqlx::query(
         r#"
         SELECT j.state, j.mode, octet_length(c.content)::bigint AS size
@@ -157,6 +166,9 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
         return Err(error(StatusCode::CONFLICT, "clip is not ready"));
     }
     let size = row.get::<i64, _>("size") as u64;
+    let Some(slot) = app.downloads.acquire(id) else {
+        return Ok(too_many(5, "download capacity reached"));
+    };
     let range = headers.get("range");
     let (start, end) = if let Some(range) = range {
         match range
@@ -181,7 +193,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     };
     let pool = app.pool.clone();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
-    let stream = futures_util::stream::try_unfold((start, permit), move |(offset, permit)| {
+    let stream = futures_util::stream::try_unfold((start, slot), move |(offset, slot)| {
         let pool = pool.clone();
         async move {
             if offset > end {
@@ -210,7 +222,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
             if bytes.len() != count as usize {
                 return Err(std::io::Error::other("clip expired during download"));
             }
-            Ok(Some((bytes, (offset + count, permit))))
+            Ok(Some((bytes, (offset + count, slot))))
         }
     });
     let audio = row.get::<String, _>("mode") == "audio";
@@ -253,6 +265,19 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     Ok(response)
 }
 
+/// Shed load instead of queueing requests without bound.
+async fn limit_requests(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let Ok(_permit) = app.requests.try_acquire() else {
+        let (status, body) = error(StatusCode::SERVICE_UNAVAILABLE, "server is busy");
+        return (status, [("retry-after", "1")], body).into_response();
+    };
+    next.run(request).await
+}
+
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -269,6 +294,11 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", get(status))
         .route("/api/jobs/{id}/clip", get(clip))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            limit_requests,
+        ))
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response

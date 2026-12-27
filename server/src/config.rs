@@ -34,7 +34,7 @@ impl Config {
         };
         Ok(Self {
             active_downloads: number("ACTIVE_DOWNLOADS", 1, 32)? as usize,
-            max_downloads: number("MAX_DOWNLOADS", 4, 128)? as usize,
+            max_downloads: number("MAX_DOWNLOADS", 16, 128)? as usize,
             max_clip_ms: number("MAX_CLIP_SECONDS", 120, 86_400)? as i64 * 1000,
             clip_bytes: number("MAX_CLIP_BYTES", 100_000_000, 1_000_000_000)?,
             job_timeout: Duration::from_secs(number("JOB_TIMEOUT_SECONDS", 900, 86_400)?),

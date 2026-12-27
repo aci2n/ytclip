@@ -2,6 +2,7 @@ use crate::{
     api::{router, App},
     auth,
     config::Config,
+    downloads::Downloads,
     worker,
 };
 use axum::{
@@ -9,7 +10,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -50,10 +51,12 @@ async fn check_api(pool: PgPool) {
     let app = App {
         pool: pool.clone(),
         config: Arc::new(Config::default()),
-        downloads: Arc::new(Semaphore::new(1)),
+        downloads: Downloads::new(1),
         admissions: Arc::new(Semaphore::new(16)),
+        requests: Arc::new(Semaphore::new(64)),
     };
     let admissions = app.admissions.clone();
+    let requests = app.requests.clone();
     let router = router(app);
     let body = r#"{
         "url": "https://youtu.be/abcdefghijk",
@@ -84,6 +87,23 @@ async fn check_api(pool: PgPool) {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    // Invalid keys are rejected without waiting for the body.
+    let mut stalled = submit(false);
+    *stalled.body_mut() =
+        Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
+    let response = tokio::time::timeout(Duration::from_secs(2), router.clone().oneshot(stalled))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let mut large = submit(true);
+    *large.body_mut() = Body::from(format!("{body}{}", " ".repeat(16 * 1024)));
+    let response = router.clone().oneshot(large).await.unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let slots = requests.acquire_many_owned(64).await.unwrap();
+    let busy = router.clone().oneshot(submit(true)).await.unwrap();
+    assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(slots);
     let slots = admissions.clone().acquire_many_owned(16).await.unwrap();
     let busy = router.clone().oneshot(submit(true)).await.unwrap();
     assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -101,13 +121,10 @@ async fn check_api(pool: PgPool) {
         .header("authorization", format!("Bearer {}", "b".repeat(64)))
         .body(Body::from(body))
         .unwrap();
-    let response = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        router.clone().oneshot(invalid),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(2), router.clone().oneshot(invalid))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     lock.rollback().await.unwrap();
 
