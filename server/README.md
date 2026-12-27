@@ -91,7 +91,7 @@ is performed by this repository's build/push targets.
 
 ### Wiping the deployed database
 
-The migrations before version 0.4.0 of the userscript were combined into one, so older databases must be wiped once. After pushing the new image, this deletes all clips, history and API keys, and starts it with empty tables:
+All earlier migrations were combined into one, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history and API keys, and starts it with empty tables:
 
 ```
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
@@ -101,7 +101,7 @@ Issue new API keys afterwards with `make key-issue NAME=personal`. The key is sh
 
 ## Debugging deployed jobs
 
-Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status and job ID at warning level. Unauthenticated jobs include a bounded, URL-redacted stderr excerpt. Authenticated jobs log only safe error categories to avoid revealing cookie values. Public job status reports only a fixed message for known causes. Collect these diagnostics after updating the server image and reproducing the error.
+Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status and job ID at warning level. Unauthenticated jobs include a bounded, URL-redacted stderr excerpt. Authenticated jobs log only safe error categories to avoid revealing cookie values. The job list reports only a fixed message for known causes. Collect these diagnostics after updating the server image and reproducing the error.
 
 ## Optional YouTube session
 

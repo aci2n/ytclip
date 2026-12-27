@@ -1,5 +1,5 @@
-/// Why a job failed: a message anyone with the link may read, and a detail for
-/// operator logs only.
+/// Why a job failed: a message for the clip's creator, and a detail for operator
+/// logs only.
 #[derive(Debug)]
 pub struct Failure {
     pub message: String,

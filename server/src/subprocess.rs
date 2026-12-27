@@ -134,7 +134,7 @@ pub async fn run(
     }
 }
 
-/// Explain common failures. These fixed messages are public.
+/// Explain common failures. Users see these fixed messages.
 fn known_reason(line: &str) -> Option<&'static str> {
     let line = line.to_ascii_lowercase();
     let has = |texts: &[&str]| texts.iter().any(|text| line.contains(text));
