@@ -406,6 +406,11 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
+  /* "Copied" is wider than "Copy". */
+  .ytclip-clip button {
+    min-width: 66px;
+  }
+
   /* The handles are outside of the selection, so leave space at both ends. */
   #ytclip-bar {
     position: relative;
@@ -558,6 +563,17 @@ function keepFocus(event) {
 function action(textContent, properties) {
   return element("button", {
     type: "button",
+    textContent,
+    onmousedown: keepFocus,
+    ...properties,
+  });
+}
+
+function link(textContent, href, properties) {
+  return element("a", {
+    href,
+    target: "_blank",
+    rel: "noopener noreferrer",
     textContent,
     onmousedown: keepFocus,
     ...properties,
@@ -839,23 +855,19 @@ function createRecent() {
   }
 
   function describe({ id, title, start_ms, end_ms, views, share_url }) {
-    const link = ClipServer.origin() + share_url;
+    const url = ClipServer.origin() + share_url;
     const name = title || "Untitled video";
     const range = [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000));
     return element(
       "div",
       { className: "ytclip-clip" },
-      element("a", {
-        href: link,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        textContent: name,
+      link(name, url, {
         title: `${name} (${views === 1 ? "1 view" : `${views} views`})`,
       }),
       element("span", { textContent: range.join("–") }),
       action("Copy", {
         onclick({ target }) {
-          GM_setClipboard(link);
+          GM_setClipboard(url);
           target.textContent = "Copied";
           setTimeout(() => (target.textContent = "Copy"), 2000);
         },
@@ -909,7 +921,7 @@ function createRecent() {
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
-      onclick: () => finish(),
+      onclick: clip,
     }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
@@ -1009,16 +1021,10 @@ function createRecent() {
   async function follow(id) {
     const row = addRow("Clipping…");
     try {
-      const link = await ClipServer.finish(id, (progress) =>
+      const url = await ClipServer.finish(id, (progress) =>
         row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
-      const anchor = element("a", {
-        href: link,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        textContent: "Open",
-      });
-      row.replaceChildren("Link copied", anchor);
+      row.replaceChildren("Link copied", link("Open", url));
       // Another clip may have finished before its link was pasted.
       const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));

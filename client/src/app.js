@@ -31,7 +31,7 @@
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
-      onclick: () => finish(),
+      onclick: clip,
     }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
@@ -131,16 +131,10 @@
   async function follow(id) {
     const row = addRow("Clipping…");
     try {
-      const link = await ClipServer.finish(id, (progress) =>
+      const url = await ClipServer.finish(id, (progress) =>
         row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
-      const anchor = element("a", {
-        href: link,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        textContent: "Open",
-      });
-      row.replaceChildren("Link copied", anchor);
+      row.replaceChildren("Link copied", link("Open", url));
       // Another clip may have finished before its link was pasted.
       const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));

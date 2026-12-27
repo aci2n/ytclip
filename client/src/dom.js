@@ -24,3 +24,14 @@ function action(textContent, properties) {
     ...properties,
   });
 }
+
+function link(textContent, href, properties) {
+  return element("a", {
+    href,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    textContent,
+    onmousedown: keepFocus,
+    ...properties,
+  });
+}

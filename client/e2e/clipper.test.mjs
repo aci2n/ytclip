@@ -469,6 +469,14 @@ test("recent clips are in a list that starts closed", async () => {
     `${origin}/c/clip2`,
     `${origin}/c/clip1`,
   ]);
+  // YouTube's shortcuts would not work on a link or button with the focus.
+  const focusable = () => {
+    const press = () => new MouseEvent("mousedown", { cancelable: true });
+    return [...document.querySelectorAll("#ytclip-bubble :is(a, button)")]
+      .filter((node) => node.dispatchEvent(press()))
+      .map((node) => node.textContent);
+  };
+  assert.deepEqual(await firefox.run(focusable), []);
 
   // Deleting needs a confirmation.
   await click("Delete");
@@ -497,6 +505,10 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await shows("Clipping 42%");
   await firefox.press("x");
   await selects("0:12", "0:42", "30 s");
+  // The address changes before the video, whose times are not for the new one.
+  await firefox.run(() => history.pushState(null, "", "/watch?v=zyxwvutsrqp"));
+  await click("Clip");
+  await selects("0:12", "0:42", "30 s");
   // Leave a time half typed, which has no effect afterwards.
   await firefox.click(await find("#ytclip-times input"));
   await firefox.type("5");
@@ -515,6 +527,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await firefox.wait(() => document.querySelector("#ytclip-button").hidden);
   complete("clip1");
   await shows("Link copiedOpen");
+  assert.equal(ranges().length, 1);
 });
 
 test("ads and livestreams cannot be clipped", async () => {

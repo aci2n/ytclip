@@ -144,6 +144,11 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
+  /* "Copied" is wider than "Copy". */
+  .ytclip-clip button {
+    min-width: 66px;
+  }
+
   /* The handles are outside of the selection, so leave space at both ends. */
   #ytclip-bar {
     position: relative;

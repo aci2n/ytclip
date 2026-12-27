@@ -27,23 +27,19 @@ function createRecent() {
   }
 
   function describe({ id, title, start_ms, end_ms, views, share_url }) {
-    const link = ClipServer.origin() + share_url;
+    const url = ClipServer.origin() + share_url;
     const name = title || "Untitled video";
     const range = [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000));
     return element(
       "div",
       { className: "ytclip-clip" },
-      element("a", {
-        href: link,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        textContent: name,
+      link(name, url, {
         title: `${name} (${views === 1 ? "1 view" : `${views} views`})`,
       }),
       element("span", { textContent: range.join("–") }),
       action("Copy", {
         onclick({ target }) {
-          GM_setClipboard(link);
+          GM_setClipboard(url);
           target.textContent = "Copied";
           setTimeout(() => (target.textContent = "Copy"), 2000);
         },
