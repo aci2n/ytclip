@@ -166,7 +166,12 @@ function setup(saved = {}, server = [], respond) {
 
   const find = (match) => host.shadow.descendants().find(match);
   const byText = (text) => find((node) => node.textContent === text);
+  const rowButton = (text) =>
+    find((node) => node.className === "recent")
+      .descendants()
+      .find((node) => node.textContent === text);
   return {
+    rowButton,
     root: find((node) => node.className === "root"),
     document,
     location,
@@ -180,6 +185,7 @@ function setup(saved = {}, server = [], respond) {
     byText,
     form: find((node) => node.tag === "form"),
     pill: find((node) => node.className?.startsWith("pill")),
+    pillLabel: find((node) => node.className === "label"),
     status: find((node) => node.role === "status"),
     field: (name) => find((node) => node.name === name),
     links: (text) =>
@@ -216,7 +222,7 @@ test("pill opens a non-modal form at the playback position", () => {
   const s = setup();
   assert.equal(s.root.hidden, false);
   assert.equal(s.form.hidden, true);
-  s.pill.onclick();
+  s.pillLabel.onclick();
   assert.equal(s.form.hidden, false);
   assert.equal(s.pill.hidden, true);
   assert.equal(s.field("start").value, "00:42.8");
@@ -272,11 +278,11 @@ test("completed clip can be opened, shared and traced to its video", async () =>
     "https://www.youtube.com/watch?v=abcdefghijk&t=42s",
   );
   assert.ok(s.byText("00:42–00:50"));
-  s.byText("Copy link").onclick();
+  s.rowButton("Copy link").onclick();
   assert.equal(s.copied[0], link.href);
   assert.equal(s.timers.size, 0);
   s.byText("–").onclick();
-  assert.equal(s.pill.textContent, "Clip ready: copy link");
+  assert.equal(s.pillLabel.textContent, "Clip ready");
 });
 
 test("invalid input and missing keys send no request", async () => {
@@ -354,7 +360,7 @@ test("history follows server order and progress keeps existing rows", async () =
   assert.ok(s.links("Open")[1] === before[0]);
   assert.ok(s.byText("running 42%"));
   assert.ok(s.byText("Broken"));
-  assert.equal(s.pill.textContent, "Clipping 42%");
+  assert.equal(s.pillLabel.textContent, "Clipping 42%");
   assert.equal(s.timers.size, 1);
 });
 
@@ -376,14 +382,17 @@ test("the pill copies the link of a finished clip", async () => {
     job("done", "completed"),
   ]);
   await flush();
-  s.pill.onclick();
+  const copy = s.pill.children.at(-1);
+  assert.equal(copy.hidden, false);
+  copy.onclick();
   assert.deepEqual(s.copied, [`${BASE}/c/done`]);
-  assert.equal(s.pill.textContent, "Link copied");
+  assert.equal(s.pillLabel.textContent, "Link copied");
+  assert.equal(copy.hidden, true);
   assert.equal(s.pill.hidden, false);
   const [{ callback }] = s.timers.values();
   callback();
-  assert.equal(s.pill.textContent, "Clip");
-  s.pill.onclick();
+  assert.equal(s.pillLabel.textContent, "Clip");
+  s.pillLabel.onclick();
   await flush();
   assert.equal(s.pill.hidden, true);
   assert.ok(s.byText("3 views"));
@@ -399,7 +408,7 @@ test("a page load contacts the server only while clips are pending", async () =>
   ]);
   await flush();
   assert.equal(s.requests.length, 1);
-  assert.equal(s.pill.textContent, "Clip ready: copy link");
+  assert.equal(s.pillLabel.textContent, "Clip ready");
   assert.deepEqual(s.pending(), []);
   assert.equal(s.timers.size, 0);
 });
@@ -435,7 +444,7 @@ test("a job accepted after navigation is tracked", async () => {
   await submitting;
   await flush();
   assert.deepEqual(s.pending(), ["accepted"]);
-  assert.equal(s.pill.textContent, "Clipping…");
+  assert.equal(s.pillLabel.textContent, "Clipping…");
 });
 
 test("a clip created while the list loads is fetched right after", async () => {
@@ -460,7 +469,7 @@ test("a clip created while the list loads is fetched right after", async () => {
   await flush();
   assert.deepEqual(s.titles(), ["new"]);
   s.byText("–").onclick();
-  assert.equal(s.pill.textContent, "Clip ready: copy link");
+  assert.equal(s.pillLabel.textContent, "Clip ready");
 });
 
 test("rejected keys and unsupported servers stop polling", async () => {
@@ -520,7 +529,7 @@ test("a submission rejected after navigation is reported", async () => {
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
   reply(creation, { error: "API key quota exceeded" }, 429);
   await submitting;
-  assert.equal(s.pill.textContent, "Clip failed");
+  assert.equal(s.pillLabel.textContent, "Clip failed");
   s.open();
   assert.match(s.status.textContent, /quota exceeded/);
 });

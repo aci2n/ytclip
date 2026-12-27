@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.5.0
+// @version      0.5.1
 // @description  Export short YouTube video or audio clips
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -148,10 +148,25 @@ const ClipStyles = `
   }
 
   .pill {
-    height: 36px;
-    padding: 0 16px;
+    display: flex;
+    align-items: center;
     border-radius: 18px;
     font-weight: 500;
+  }
+
+  .pill .label {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 17px;
+    background: none;
+  }
+
+  .pill .label:hover {
+    background: #3a3a3a;
+  }
+
+  .pill .link {
+    margin: 0 16px 0 -4px;
   }
 
   .pill.busy {
@@ -503,7 +518,9 @@ const ClipStyles = `
     recent,
     showMore,
   );
-  const pill = button("Clip", clickPill, "pill");
+  const pillLabel = button("Clip", expand, "label");
+  const copyReady = button("Copy link", copyReadyLink, "link");
+  const pill = element("div", { className: "pill" }, pillLabel, copyReady);
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
   host
@@ -638,11 +655,7 @@ const ClipStyles = `
   }
 
   // Copy the link of a finished clip without opening the panel.
-  function clickPill() {
-    if (notice !== "Clip ready") {
-      expand();
-      return;
-    }
+  function copyReadyLink() {
     GM_setClipboard(readyLink);
     notice = "Link copied";
     render();
@@ -807,16 +820,16 @@ const ClipStyles = `
       const active = jobs.find(
         (job) => ClipCore.isPending(job) && job.progress != null,
       );
-      pill.textContent = active
+      pillLabel.textContent = active
         ? `Clipping ${active.progress.toFixed(0)}%`
         : "Clipping…";
       pill.className = "pill busy";
     } else {
-      const ready = notice === "Clip ready";
-      pill.textContent = ready ? "Clip ready: copy link" : notice || "Clip";
+      pillLabel.textContent = notice || "Clip";
       const result = { "Clip ready": "ready", "Clip failed": "failed" }[notice];
       pill.className = `pill ${result ?? ""}`;
     }
+    copyReady.hidden = pendingIds.size > 0 || notice !== "Clip ready";
     pill.hidden = expanded;
     form.hidden = !expanded;
     const hasKey = Boolean(GM_getValue("key", ""));

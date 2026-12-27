@@ -66,10 +66,25 @@ const ClipStyles = `
   }
 
   .pill {
-    height: 36px;
-    padding: 0 16px;
+    display: flex;
+    align-items: center;
     border-radius: 18px;
     font-weight: 500;
+  }
+
+  .pill .label {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 17px;
+    background: none;
+  }
+
+  .pill .label:hover {
+    background: #3a3a3a;
+  }
+
+  .pill .link {
+    margin: 0 16px 0 -4px;
   }
 
   .pill.busy {

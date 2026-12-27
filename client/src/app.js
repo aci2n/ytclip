@@ -161,7 +161,9 @@
     recent,
     showMore,
   );
-  const pill = button("Clip", clickPill, "pill");
+  const pillLabel = button("Clip", expand, "label");
+  const copyReady = button("Copy link", copyReadyLink, "link");
+  const pill = element("div", { className: "pill" }, pillLabel, copyReady);
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
   host
@@ -296,11 +298,7 @@
   }
 
   // Copy the link of a finished clip without opening the panel.
-  function clickPill() {
-    if (notice !== "Clip ready") {
-      expand();
-      return;
-    }
+  function copyReadyLink() {
     GM_setClipboard(readyLink);
     notice = "Link copied";
     render();
@@ -465,16 +463,16 @@
       const active = jobs.find(
         (job) => ClipCore.isPending(job) && job.progress != null,
       );
-      pill.textContent = active
+      pillLabel.textContent = active
         ? `Clipping ${active.progress.toFixed(0)}%`
         : "Clipping…";
       pill.className = "pill busy";
     } else {
-      const ready = notice === "Clip ready";
-      pill.textContent = ready ? "Clip ready: copy link" : notice || "Clip";
+      pillLabel.textContent = notice || "Clip";
       const result = { "Clip ready": "ready", "Clip failed": "failed" }[notice];
       pill.className = `pill ${result ?? ""}`;
     }
+    copyReady.hidden = pendingIds.size > 0 || notice !== "Clip ready";
     pill.hidden = expanded;
     form.hidden = !expanded;
     const hasKey = Boolean(GM_getValue("key", ""));
