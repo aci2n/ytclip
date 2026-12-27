@@ -6,7 +6,8 @@ const YouTube = {
   },
   adClass: "ad-showing",
   // Groups of buttons in the watch player's control bar, best first.
-  controls: [".ytp-right-controls-left", ".ytp-right-controls"],
+  buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
+  progressBar: ".ytp-progress-bar",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -49,70 +50,28 @@ const YouTube = {
       .replace(/ - YouTube$/, "");
   },
 
-  // A button that looks like the player's own, with scissors as its icon.
-  createButton(label, onclick) {
-    const svg = (tag, attributes, ...children) => {
-      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-      for (const [name, value] of Object.entries(attributes)) {
-        node.setAttribute(name, value);
-      }
-      node.append(...children);
-      return node;
-    };
-    const icon = svg(
-      "svg",
-      {
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        "stroke-width": "2",
-        "stroke-linecap": "round",
-      },
-      svg("circle", { cx: "6", cy: "6", r: "3" }),
-      svg("circle", { cx: "6", cy: "18", r: "3" }),
-      svg("path", { d: "M8.5 8.5 20 20M8.5 15.5 20 4" }),
+  // The place for a button in the watch player's control bar, if it is visible.
+  controls() {
+    if (!this.page().startsWith("watch:")) return null;
+    const groups = this.buttonGroups.map((group) =>
+      document.querySelector(`${this.player.watch} ${group}`),
     );
-    Object.assign(icon.style, { width: "24px", height: "24px", flex: "none" });
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "ytp-button";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.onclick = onclick;
-    Object.assign(button.style, {
-      alignItems: "center",
-      justifyContent: "center",
-      verticalAlign: "top",
-    });
-    button.append(icon);
-    return button;
+    return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // Keep the button in the watch player's control bar. Returns whether it is
-  // there and can be seen, so that the caller can offer another way.
-  mountButton(button) {
-    const watching = this.page().startsWith("watch:");
-    const find = (group) =>
-      document.querySelector(`${this.player.watch} ${group}`);
-    const controls = watching && this.controls.map(find).find(Boolean);
-    if (!controls) {
-      button.remove();
-      return false;
-    }
-    if (button.parentElement !== controls) controls.prepend(button);
-    // Only fullscreen hides it: the panel is not available there. YouTube's
-    // styles would override the hidden attribute.
-    const fullscreen = Boolean(document.fullscreenElement);
-    button.style.display = fullscreen ? "none" : "inline-flex";
-    return button.getClientRects().length > 0;
+  // The bar under the watch player's video that shows the playback position.
+  timeline() {
+    return document.querySelector(`${this.player.watch} ${this.progressBar}`);
   },
 
-  // YouTube changes pages without loading them. It also reports navigation on
-  // initial load and for the same video. A new video loading is a second sign,
-  // in case YouTube's own event goes away; media events do not bubble.
-  onNavigate(callback) {
+  // YouTube changes videos without loading the page. A new video loading is a
+  // second sign, in case YouTube's own event goes away. Media events do not
+  // bubble, so capture them.
+  onChange(callback) {
     document.addEventListener("yt-navigate-finish", callback);
-    document.addEventListener("loadedmetadata", callback, true);
+    for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
+      document.addEventListener(type, callback, true);
+    }
   },
 };
 if (typeof module !== "undefined") module.exports = YouTube;

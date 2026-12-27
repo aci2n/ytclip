@@ -55,34 +55,20 @@ test("without a known player, the largest visible video is used", () => {
   assert.equal(YouTube.video(), largest);
 });
 
-test("the player button prefers the best group of controls", () => {
-  const group = () => ({
-    prepend(button) {
-      button.parentElement = this;
-    },
-  });
-  const button = {
-    style: {},
-    remove() {
-      this.parentElement = null;
-    },
-    getClientRects: () => (button.style.display === "none" ? [] : [{}]),
+test("buttons go in the best visible group of controls", () => {
+  const group = (visible) => ({ getClientRects: () => (visible ? [{}] : []) });
+  assert.equal(YouTube.controls(), null);
+  const outer = group(true);
+  found = {
+    "#movie_player .ytp-right-controls-left": group(false),
+    "#movie_player .ytp-right-controls": outer,
   };
-  assert.equal(YouTube.mountButton(button), false);
-  const outer = group();
-  found = { "#movie_player .ytp-right-controls": outer };
-  assert.equal(YouTube.mountButton(button), true);
-  assert.equal(button.parentElement, outer);
-  const inner = group();
+  assert.equal(YouTube.controls(), outer);
+  const inner = group(true);
   found["#movie_player .ytp-right-controls-left"] = inner;
-  assert.equal(YouTube.mountButton(button), true);
-  assert.equal(button.parentElement, inner);
-  document.fullscreenElement = {};
-  assert.equal(YouTube.mountButton(button), false);
-  document.fullscreenElement = null;
+  assert.equal(YouTube.controls(), inner);
   visit("/shorts/abcdefghijk");
-  assert.equal(YouTube.mountButton(button), false);
-  assert.equal(button.parentElement, null);
+  assert.equal(YouTube.controls(), null);
 });
 
 test("ads are recognized in the page's own player", () => {

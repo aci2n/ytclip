@@ -1,634 +1,223 @@
+// One button in YouTube's player. The first click starts a clip at the playback
+// position and the second one ends it, so YouTube's own controls choose the times.
 (() => {
-  // The panel opens with this many seconds before the playback position.
-  const PREFILL = 30;
-  // How far the arrow keys move a time, in milliseconds.
-  const STEP = 1000;
-  const FINE_STEP = 100;
+  // The longest clip that the server accepts, in seconds.
+  const MAX_LENGTH = 120;
+  // How long results stay on screen, in milliseconds.
+  const RESULT_TIME = 8000;
 
-  const clips = createClips({
-    onChange: () => render(),
-    onFinished: finish,
-  });
+  // The clip that has started but not ended, with its times in seconds.
+  let selection = null;
 
-  // Credentials use native dialogs, which YouTube's page cannot read.
-  function setKey() {
-    const key = prompt(
-      "API key (stored privately by your userscript manager)",
-      clips.key(),
-    );
-    if (key === null) return;
-    status.textContent = "";
-    forgetResults();
-    clips.setKey(key.trim());
-  }
-
-  // Results and lookups belong to the previous key or server.
-  function forgetResults() {
-    result = "";
-    prepared = "";
-  }
-
-  function setServer() {
-    const server = prompt(
-      "Clip server URL (HTTPS, or loopback HTTP)",
-      clips.server(),
-    );
-    if (server === null) return;
-    try {
-      const base = ClipCore.server(server);
-      if (base === clips.server()) return;
-      forgetResults();
-      clips.setServer(base);
-    } catch (error) {
-      alert(error.message);
-      return;
-    }
-    setKey();
-  }
-
-  // Construct the form using DOM APIs so it works with Trusted Types enforced.
-  function element(tag, properties = {}, ...children) {
+  function element(tag, properties, ...children) {
     const node = document.createElement(tag);
     Object.assign(node, properties);
     node.append(...children);
     return node;
   }
 
-  function button(textContent, onclick, className = "") {
+  function action(textContent, onclick) {
     return element("button", {
       type: "button",
       textContent,
       onclick,
-      className,
+      // Without the focus, the space bar still plays and pauses the video.
+      onmousedown: (event) => event.preventDefault(),
     });
   }
 
-  // Underline the first letter, which is also the shortcut.
-  const hinted = (text) => [
-    element("u", { textContent: text[0] }),
-    text.slice(1),
-  ];
-
-  const timeField = (name) =>
-    element("input", {
-      name,
-      required: true,
-      placeholder: "M:SS",
-      title:
-        "M:SS or H:MM:SS, with optional decimals. " +
-        "Up and Down move it by 1 second, with Shift by 0.1",
-    });
-  const start = timeField("start");
-  const end = timeField("end");
-
-  // A time with a button that replaces it with the playback position.
-  function timeControl(label, field, key) {
-    const now = button("Now", () => setNow(field));
-    now.title = `Set ${label.toLowerCase()} to the playback position (${key})`;
-    // Tab goes from one time to the next. S and E do the same as these buttons.
-    now.tabIndex = -1;
-    now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
-    return element(
-      "div",
-      { className: "time" },
-      element("label", {}, ...hinted(label), field),
-      now,
-    );
+  function scissors() {
+    const svg = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(svg, "svg");
+    const path = document.createElementNS(svg, "path");
+    const handles =
+      "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
+    const blades = "M8.5 8.5 20 20M8.5 15.5 20 4";
+    icon.setAttribute("viewBox", "0 0 24 24");
+    path.setAttribute("d", handles + blades);
+    icon.append(path);
+    return icon;
   }
 
-  const modeOption = (value) =>
-    element("input", { type: "radio", name: "mode", value });
-  const video = modeOption("video");
-  const audio = modeOption("audio");
-  video.checked = true;
-  const mode = element(
-    "div",
-    { className: "mode" },
-    element("label", {}, video, element("span", { textContent: "Video" })),
-    element("label", {}, audio, element("span", { textContent: "Audio" })),
-  );
-  mode.setAttribute("role", "radiogroup");
-  mode.setAttribute("aria-label", "Clip type");
-  const submit = element(
-    "button",
-    {
-      type: "submit",
-      className: "primary",
-      title: "Clip the selected range (C, or Enter in a time field)",
-    },
-    ...hinted("Clip"),
-  );
-  const setupReason = element("div");
-  const setup = element(
-    "div",
-    { className: "setup" },
-    setupReason,
-    button("Set API key", setKey, "primary"),
-  );
-  const status = element("div", { className: "status" });
-  status.setAttribute("role", "status");
-  const timeError = element("div", { className: "error" });
-  timeError.setAttribute("role", "alert");
-  const recent = element("div", { className: "recent" });
-  const recentError = element("div", { className: "error" });
-  const showMore = button("Show more", clips.showMore);
-  const history = element(
-    "details",
-    { className: "history", hidden: true },
-    element("summary", { title: "Show or hide your clips (R)" }, ...hinted("Recent")),
-    recent,
-    showMore,
-  );
-  const collapseButton = button("–", collapse, "icon");
-  collapseButton.setAttribute("aria-label", "Collapse");
-  collapseButton.title = "Collapse (Esc or Alt+C)";
-  const previewButton = button("", preview);
-  previewButton.append(...hinted("Preview"));
-  previewButton.title = "Play the selected range (P)";
+  const button = action("", () => clip("video"));
+  button.id = "ytclip-button";
+  button.className = "ytp-button";
+  button.title = "Clip (x)";
+  button.append(scissors());
+  // Shows the selection on YouTube's timeline.
+  const range = element("div", { id: "ytclip-range", hidden: true });
+  // Shows the selection and the clips being made, with a row for each.
+  const rows = element("div", { id: "ytclip-rows", role: "status" });
 
-  const form = element(
-    "form",
-    { className: "panel", onsubmit: submitClip },
-    element("div", { className: "header" }, "Clip this video", collapseButton),
-    setup,
-    element(
-      "div",
-      { className: "times" },
-      timeControl("Start", start, "S"),
-      timeControl("End", end, "E"),
-    ),
-    timeError,
-    mode,
-    element(
-      "div",
-      { className: "actions" },
-      previewButton,
-      submit,
-    ),
-    status,
-    recentError,
-    history,
-  );
-  const pill = button("Clip", expand, "pill");
-  pill.title = "Clip this video (Alt+C)";
-  const playerButton = YouTube.createButton(
-    "Clip with ytclip (Alt+C)",
-    (event) => {
-      if (expanded) return collapse();
-      expand();
-      // After a click, leave the keyboard to YouTube's own shortcuts.
-      if (event.detail === 0) start.focus();
-    },
-  );
-  const root = element("div", { className: "root" }, pill, form);
-  const host = element("div");
-  host
-    .attachShadow({ mode: "open" })
-    .append(element("style", { textContent: ClipStyles }), root);
-  // Keep typing in the form from triggering YouTube's keyboard shortcuts.
-  for (const type of ["keydown", "keypress", "keyup"]) {
-    root.addEventListener(type, (event) => {
-      event.stopPropagation();
-      if (type === "keydown") panelShortcut(event);
+  function addRow(...children) {
+    const row = element("div", { className: "ytclip-row" }, ...children);
+    rows.append(row);
+    return row;
+  }
+
+  // Remove a result or an error once the user has had time to see it.
+  function expire(row) {
+    if (document.hidden) {
+      const seen = () => expire(row);
+      document.addEventListener("visibilitychange", seen, { once: true });
+    } else {
+      setTimeout(() => row.remove(), RESULT_TIME);
+    }
+  }
+
+  function formatLength(seconds) {
+    const rest = String(Math.floor(seconds % 60)).padStart(2, "0");
+    return `${Math.floor(seconds / 60)}:${rest}`;
+  }
+
+  // Moving a node that is already in place would interrupt clicks on it.
+  function place(node, parent, method) {
+    if (parent && node.parentElement !== parent) parent[method](node);
+  }
+
+  // Follow the page and the playback position.
+  function update() {
+    const page = YouTube.page();
+    const video = page && YouTube.video();
+    // Neither ads nor livestreams can be clipped.
+    const playable = Number.isFinite(video?.duration) && !YouTube.adPlaying();
+    // Only this element and its children are visible in fullscreen.
+    place(rows, document.fullscreenElement ?? document.body, "append");
+    place(button, YouTube.controls() ?? rows, "prepend");
+    place(range, YouTube.timeline(), "append");
+    button.hidden = !video;
+    button.disabled = !playable;
+    if (selection && selection.page !== page) cancel();
+    if (!selection || !playable) return;
+
+    const { start, timer } = selection;
+    const { currentTime, duration } = video;
+    const length = Math.max(0, Math.min(currentTime - start, MAX_LENGTH));
+    const full = length === MAX_LENGTH ? " max" : "";
+    selection.length = length;
+    timer.textContent = formatLength(length) + full;
+    range.style.left = `${(100 * start) / duration}%`;
+    range.style.width = `${(100 * length) / duration}%`;
+  }
+
+  function clip(mode) {
+    update();
+    if (selection?.length >= 1) finish(mode);
+    // There is nothing to clip yet, so start here instead.
+    else if (!button.disabled) begin();
+  }
+
+  function begin() {
+    const { currentTime, duration } = YouTube.video();
+    if (!hasKey()) return;
+    cancel();
+    const timer = element("span", { role: "timer" });
+    const row = addRow(
+      timer,
+      action("Clip", () => clip("video")),
+      action("Audio only", () => clip("audio")),
+      action("Cancel", cancel),
+    );
+    selection = {
+      page: YouTube.page(),
+      start: currentTime,
+      length: 0,
+      duration,
+      timer,
+      row,
+    };
+    range.hidden = false;
+    update();
+    ClipServer.prepare(location.href).catch(({ message }) => {
+      expire(addRow(message));
     });
   }
 
-  const rows = new Map();
-  let expanded = false;
-  // Whether the user has not chosen any time yet, so opening prefills them.
-  let startFresh = true;
-  // The last result: "ready", "copied" or "failed".
-  let result = "";
-  // Clips made since this page loaded. Only their own tab copies their links.
-  const submitted = new Set();
-  let page = YouTube.page();
-  // The page whose video the server was last told to look up.
-  let prepared = "";
-  let stopPreview = () => {};
-
-  function currentVideo() {
-    if (YouTube.adPlaying()) throw Error("Wait for the ad to finish");
-    const video = YouTube.video();
-    if (!video) throw Error("No video playing");
-    return video;
+  function cancel() {
+    selection?.row.remove();
+    selection = null;
+    range.hidden = true;
   }
 
-  // Look the video up while the user chooses the times, so the clip starts faster.
-  function prepare() {
-    if (!clips.key() || !page || prepared === page) return;
-    if (YouTube.page() !== page) return;
-    prepared = page;
-    clips.lookup(location.href);
-  }
-
-  // No time or button needs these letters, so they work throughout the panel.
-  function panelShortcut(event) {
-    if (!expanded || event.ctrlKey || event.altKey || event.metaKey) return;
-    const actions = {
-      escape: collapse,
-      s: () => setNow(start),
-      e: () => setNow(end),
-      p: preview,
-      // Like Enter, this lets the browser check the fields first.
-      c: () => form.requestSubmit(),
-      r: () => (history.open = !history.open),
-    };
-    const action = actions[event.key.toLowerCase()];
-    if (!action) return;
-    event.preventDefault();
-    if (!event.repeat) action();
-  }
-
-  // Alt+C opens and closes the panel. On a Mac, it types "ç".
-  function pageShortcut(event) {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return;
-    }
-    if (!["c", "ç"].includes(event.key.toLowerCase())) return;
-    const { target } = event;
-    const typing =
-      target.isContentEditable || target.matches("input, textarea, select");
-    // The panel can only be used on video pages, outside fullscreen.
-    const available = expanded || YouTube.page();
-    if (typing || !available || document.fullscreenElement) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (expanded) return collapse();
-    expand();
-    start.focus();
-  }
-
-  function setNow(field) {
-    capture(field);
-    prepare();
-  }
-
-  // Move a time with the arrow keys and take the video there, playing or not.
-  function nudge(field, event) {
-    const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
-    if (!direction || event.ctrlKey || event.altKey || event.metaKey) return;
-    event.preventDefault();
-    if (!field.value.trim()) return setNow(field);
-    prepare();
-    stopPreview();
-    // An ad's position and length say nothing about the video.
-    const player = YouTube.adPlaying() ? null : YouTube.video();
-    try {
-      const step = direction * (event.shiftKey ? FINE_STEP : STEP);
-      const ms = ClipCore.time(field.value);
-      const seconds = ClipCore.nudge(ms, step, player?.duration) / 1000;
-      field.value = ClipCore.formatTime(seconds);
-      startFresh = false;
-      timeError.textContent = "";
-      if (!player) return;
-      // Reaching the end would make YouTube play the next video.
-      const { duration } = player;
-      if (seconds > duration - 1) player.pause();
-      player.currentTime = Number.isFinite(duration)
-        ? Math.max(0, Math.min(seconds, duration - 0.1))
-        : seconds;
-    } catch (error) {
-      timeError.textContent = error.message;
-    }
-  }
-
-  // Suggest what the user has just watched.
-  function prefill() {
-    start.value = "";
-    end.value = "";
-    try {
-      const { currentTime, duration } = currentVideo();
-      const range = ClipCore.lastSeconds(PREFILL, currentTime, duration);
-      start.value = ClipCore.formatTime(range.start);
-      if (range.end > 0) end.value = ClipCore.formatTime(range.end);
-      timeError.textContent = "";
-    } catch (error) {
-      timeError.textContent = error.message;
-    }
-  }
-
-  // A new start needs a new end, unless the user chose a later one.
-  function clearOldEnd() {
-    try {
-      const later = ClipCore.time(end.value) > ClipCore.time(start.value);
-      if (startFresh || !later) end.value = "";
-    } catch {
-      // Keep an end that the user is still typing.
-    }
-  }
-
-  // Use whole seconds, and keep the current moment within the clip.
-  function capture(field) {
-    try {
-      const { currentTime, duration } = currentVideo();
-      const round = field === end ? Math.ceil : Math.floor;
-      const seconds = ClipCore.wholeSeconds(currentTime, round, duration);
-      field.value = ClipCore.formatTime(seconds);
-      if (field === start) clearOldEnd();
-      startFresh = false;
-      timeError.textContent = "";
-    } catch (error) {
-      timeError.textContent = error.message;
-    }
-  }
-
-  function selectedRange() {
-    const duration = YouTube.adPlaying() ? undefined : YouTube.video()?.duration;
-    if (duration === Infinity) throw Error("Livestreams cannot be clipped");
-    return ClipCore.range(start.value, end.value, duration);
-  }
-
-  // Play the selected range once in YouTube's player.
-  async function preview() {
-    prepare();
-    stopPreview();
-    try {
-      const video = currentVideo();
-      const { start_ms, end_ms } = selectedRange();
-      timeError.textContent = "";
-      let previous = start_ms;
-      const onTimeUpdate = () => {
-        if (YouTube.adPlaying()) return;
-        const ms = video.currentTime * 1000;
-        // Shorts start over when they end.
-        const looped = previous >= end_ms - 1000 && ms < previous - 1000;
-        previous = ms;
-        if (!looped && ms >= start_ms - 1000 && ms < end_ms) return;
-        stopPreview();
-        // Further away, the user has moved to another part of the video.
-        if (looped || (ms >= end_ms && ms < end_ms + 1000)) video.pause();
-      };
-      stopPreview = () => {
-        video.removeEventListener("timeupdate", onTimeUpdate);
-        stopPreview = () => {};
-      };
-      video.currentTime = start_ms / 1000;
-      video.addEventListener("timeupdate", onTimeUpdate);
-      await video.play();
-    } catch (error) {
-      // Paused before it could start.
-      if (error.name === "AbortError") return;
-      stopPreview();
-      timeError.textContent = error.message;
-    }
-  }
-
-  for (const field of [start, end]) {
-    field.oninput = () => {
-      prepare();
-      startFresh = false;
-      timeError.textContent = "";
-    };
-    field.onkeydown = (event) => nudge(field, event);
-    field.onblur = () => {
-      if (!field.value) return;
-      try {
-        field.value = ClipCore.formatTime(ClipCore.time(field.value) / 1000);
-        timeError.textContent = "";
-      } catch (error) {
-        timeError.textContent = error.message;
-      }
-    };
-  }
-
-  function expand() {
-    handleNavigation();
-    const opening = !expanded;
-    // Keep the panel small, unless there is a clip to follow or a result to see.
-    if (opening) history.open = clips.hasPending() || Boolean(result);
-    expanded = true;
-    result = "";
-    if (opening && startFresh) prefill();
-    render();
-    clips.refresh();
-  }
-
-  // Copy the link only now: before, chat apps would preview a missing page.
-  function finish(job) {
-    if (job.state !== "completed") return announce("failed");
-    if (!submitted.has(job.id)) return announce("ready");
-    GM_setClipboard(clips.shareLink(job));
-    announce("copied");
-    if (expanded) status.textContent = "Clip ready, link copied";
-  }
-
-  // Shown by the pill until the panel is opened. The clip being ready is the
-  // least important: it must not hide a failure or what the clipboard contains.
-  function announce(outcome) {
-    if (!expanded && (outcome !== "ready" || !result)) result = outcome;
-  }
-
-  function collapse() {
-    expanded = false;
-    status.textContent = "";
-    render();
-  }
-
-  // Also called without a change of video.
-  function handleNavigation() {
-    const next = YouTube.page();
-    if (next !== page) {
-      page = next;
-      stopPreview();
-      expanded = false;
-      startFresh = true;
-      start.value = "";
-      end.value = "";
-      timeError.textContent = "";
-      status.textContent = "";
-    }
-    render();
-  }
-
-  function createRow(job) {
-    const state = element("span");
-    const views = element("span", { className: "views" });
-    const openClip = element("a", {
-      className: "link",
-      target: "_blank",
-      rel: "noopener noreferrer",
-      textContent: "Open",
-    });
-    const share = button(
-      "Copy link",
-      () => {
-        GM_setClipboard(clips.shareLink(job));
-        status.textContent = "Share link copied";
-      },
-      "link",
+  async function finish(mode) {
+    if (!hasKey()) return;
+    const { start, length, duration } = selection;
+    cancel();
+    // Whole seconds, with the moments of both clicks inside the clip.
+    const first = Math.floor(start);
+    const last = Math.min(
+      Math.ceil(start + length),
+      first + MAX_LENGTH,
+      duration,
     );
-    const remove = button("Delete", () => deleteClip(job), "link");
-    const progress = element("progress", { max: 100 });
-    const title = job.title || "Untitled video";
-    const range = [job.start_ms, job.end_ms]
-      .map((ms) => ClipCore.formatTime(ms / 1000))
-      .join("–");
-    const node = element(
-      "div",
-      { className: "job" },
-      element(
-        "div",
-        { className: "summary" },
-        element("a", {
-          className: "title",
-          href: `${job.url}&t=${Math.floor(job.start_ms / 1000)}s`,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          textContent: title,
-          title: `Open on YouTube: ${title}`,
-        }),
-        views,
-      ),
-      element(
-        "div",
-        { className: "details" },
-        element("span", { className: "range", textContent: range }),
-        state,
-        openClip,
-        share,
-        remove,
-      ),
-      progress,
-    );
-    return {
-      node,
-      update(next) {
-        job = next;
-        const completed = job.state === "completed";
-        state.textContent = completed ? "" : describe(job);
-        views.hidden = !completed;
-        views.textContent = job.views === 1 ? "1 view" : `${job.views} views`;
-        state.className = job.state === "failed" ? "error" : "";
-        progress.hidden = !ClipCore.isPending(job);
-        // Without a value, the bar stays empty.
-        if (job.progress == null) progress.removeAttribute("value");
-        else progress.value = job.progress;
-        openClip.hidden = !completed;
-        share.hidden = !completed;
-        remove.textContent = ClipCore.isPending(job) ? "Cancel" : "Delete";
-        if (completed) openClip.href = clips.shareLink(job);
-      },
-    };
-  }
-
-  async function deleteClip(job) {
-    const question = ClipCore.isPending(job)
-      ? "Cancel this clip?"
-      : "Delete this clip? Its share link will stop working.";
-    if (!confirm(question)) return;
+    const row = addRow("Clipping…");
     try {
-      await clips.remove(job);
-      status.textContent = "";
-    } catch (error) {
-      status.textContent = `Could not delete the clip: ${error.message}`;
-    }
-    clips.refresh();
-  }
-
-  function describe(job) {
-    if (job.state === "failed") return job.error || "failed";
-    const progress = job.progress == null ? "" : ` ${job.progress.toFixed(0)}%`;
-    return `${job.phase}${progress}`;
-  }
-
-  // Update rows in place so polling never interrupts a click on another clip.
-  function renderJobs() {
-    const jobs = clips.jobs();
-    for (const [id, row] of rows) {
-      if (jobs.some((job) => job.id === id)) continue;
-      row.node.remove();
-      rows.delete(id);
-    }
-    let next = null;
-    for (const job of [...jobs].reverse()) {
-      let row = rows.get(job.id);
-      if (!row) {
-        row = createRow(job);
-        rows.set(job.id, row);
-        recent.insertBefore(row.node, next);
-      }
-      next = row.node;
-      row.update(job);
-    }
-    history.hidden = jobs.length === 0;
-    showMore.hidden = !clips.canShowMore();
-    recentError.textContent = clips.error();
-  }
-
-  function render() {
-    const clipping = clips.hasPending();
-    const active = clips.jobs().find(
-      (job) => ClipCore.isPending(job) && job.progress != null,
-    );
-    const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
-    const idle = result === "copied" ? "Link copied" : `Clip ${result}`.trim();
-    pill.textContent = clipping ? `Clipping${progress}` : idle;
-    pill.className = `pill ${clipping ? "busy" : result}`;
-    // The pill reports progress and results, and replaces the player's button
-    // where that is missing.
-    const mounted = YouTube.mountButton(playerButton);
-    playerButton.setAttribute("aria-expanded", String(expanded));
-    pill.hidden = expanded || (mounted && !clipping && !result);
-    form.hidden = !expanded;
-    setup.hidden = Boolean(clips.key()) && !clips.keyRejected();
-    setupReason.textContent = clips.keyRejected()
-      ? "The server did not accept your API key."
-      : "An API key is required to create clips.";
-    root.hidden =
-      Boolean(document.fullscreenElement) ||
-      !(page || expanded || clipping || result);
-    renderJobs();
-  }
-
-  async function submitClip(event) {
-    event.preventDefault();
-    if (submit.disabled) return;
-    if (YouTube.page() !== page) {
-      handleNavigation();
-      return;
-    }
-    submit.disabled = true;
-    const submittedPage = page;
-    try {
-      const range = selectedRange();
-      status.textContent = "Submitting";
-      // Accepted clips are tracked even if the user has moved on.
-      const id = await clips.create({
-        url: location.href,
-        ...range,
-        mode: audio.checked ? "audio" : "video",
-        title: YouTube.title(),
+      const link = await ClipServer.clip(
+        {
+          url: location.href,
+          title: YouTube.title(),
+          mode,
+          start_ms: first * 1000,
+          end_ms: Math.floor(last * 1000),
+        },
+        (progress) => row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
+      );
+      GM_setClipboard(link);
+      const open = element("a", {
+        href: link,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: "Open",
       });
-      submitted.add(id);
-      render();
-      if (page === submittedPage) {
-        startFresh = true;
-        collapse();
-      }
-      clips.refresh();
+      row.replaceChildren("Link copied", open);
     } catch (error) {
-      if (page === submittedPage) {
-        status.textContent = error.message;
-      } else {
-        status.textContent = `Previous clip: ${error.message}`;
-        announce("failed");
-      }
-      // The key can have been rejected.
-      render();
-    } finally {
-      submit.disabled = false;
+      row.replaceChildren(error.message);
     }
+    expire(row);
+  }
+
+  // Credentials use native dialogs, which YouTube's page cannot read.
+  function setKey() {
+    const key = prompt(
+      "API key (stored privately by your userscript manager)",
+      ClipServer.key(),
+    );
+    if (key !== null) ClipServer.setKey(key);
+  }
+
+  function hasKey() {
+    if (!ClipServer.key()) setKey();
+    return Boolean(ClipServer.key());
+  }
+
+  function setServer() {
+    const server = prompt(
+      "Clip server URL (HTTPS, or loopback HTTP)",
+      ClipServer.origin(),
+    );
+    if (server === null) return;
+    try {
+      ClipServer.setOrigin(server);
+    } catch (error) {
+      alert(error.message);
+    }
+  }
+
+  // Like YouTube's own shortcuts, X works everywhere except while typing.
+  function shortcut(event) {
+    const { target } = event;
+    if (!["x", "X"].includes(event.key) || event.repeat) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (target.isContentEditable) return;
+    if (target.matches("input, textarea, select")) return;
+    clip("video");
   }
 
   GM_registerMenuCommand("Set API key", setKey);
   GM_registerMenuCommand("Set clip server", setServer);
-  GM_registerMenuCommand("Clip this video", expand);
-  YouTube.onNavigate(handleNavigation);
-  document.addEventListener("fullscreenchange", render);
-  // Capture, to come before the panel and YouTube.
-  document.addEventListener("keydown", pageShortcut, true);
-  document.body.append(host);
-  render();
-  if (clips.hasPending()) clips.refresh();
+  document.head.append(element("style", { textContent: ClipStyles }));
+  document.addEventListener("keydown", shortcut);
+  document.addEventListener("fullscreenchange", update);
+  YouTube.onChange(update);
+  update();
 })();

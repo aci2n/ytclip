@@ -2,8 +2,29 @@
 <meta charset="utf-8">
 <title>Example video - YouTube</title>
 <button id="fullscreen">Fullscreen</button>
+<input id="search">
 <style>
+  body {
+    height: 3000px;
+  }
+
+  #movie_player {
+    position: relative;
+    width: 640px;
+    height: 360px;
+  }
+
+  .ytp-progress-bar {
+    position: absolute;
+    bottom: 48px;
+    width: 100%;
+    height: 5px;
+  }
+
   .ytp-right-controls {
+    position: absolute;
+    right: 0;
+    bottom: 0;
     height: 48px;
     background: #222;
   }
@@ -19,13 +40,14 @@
 </style>
 <div id="movie_player">
   <video muted></video>
+  <div class="ytp-progress-bar"></div>
   <div class="ytp-right-controls"><button class="ytp-button">CC</button></div>
 </div>
 <script>
-  // A minute of silence, which plays and seeks like a video.
-  function silence() {
+  // Silence, which plays and seeks like a video.
+  function silence(seconds) {
     const rate = 8000;
-    const size = 60 * rate;
+    const size = seconds * rate;
     const header = new DataView(new ArrayBuffer(44));
     const text = (offset, value) =>
       [...value].forEach((c, i) => header.setUint8(offset + i, c.charCodeAt()));
@@ -45,13 +67,17 @@
     return new Blob([header, samples], { type: "audio/wav" });
   }
   const video = document.querySelector("video");
-  video.src = URL.createObjectURL(silence());
+  video.src = URL.createObjectURL(silence(200.5));
 
   // YouTube's keyboard shortcuts listen on the document.
   const shortcuts = [];
   document.addEventListener("keydown", ({ key }) => shortcuts.push(key));
   document.querySelector("#fullscreen").onclick = () =>
-    document.documentElement.requestFullscreen();
+    document.querySelector("#movie_player").requestFullscreen();
+
+  // Polling and results take seconds. Let them pass faster.
+  const { setTimeout: wait } = window;
+  window.setTimeout = (callback, delay) => wait(callback, delay / 20);
 
   // The userscript manager.
   const storage = { server: location.origin };

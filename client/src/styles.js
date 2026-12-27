@@ -1,327 +1,135 @@
-// Applied inside the panel's shadow root, isolated from YouTube's styles.
+// IDs outrank YouTube's own rules, whichever load first.
 const ClipStyles = `
-  /* Reset here: YouTube can still style the host, and its text styles inherit. */
-  .root {
-    all: initial;
-    display: block;
+  #ytclip-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: top;
+    anchor-name: --ytclip;
+  }
+
+  #ytclip-button:disabled {
+    opacity: 0.4;
+  }
+
+  #ytclip-button svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  #ytclip-button[hidden],
+  #ytclip-range[hidden],
+  #ytclip-rows:empty {
+    display: none;
+  }
+
+  /* Above the colors of YouTube's timeline and below its handle. */
+  #ytclip-range {
+    position: absolute;
+    top: 0;
+    z-index: 42;
+    min-width: 3px;
+    height: 100%;
+    background: #3ea6ff;
+    pointer-events: none;
+  }
+
+  /* Above the button, or in the corner without it or once it scrolls away. */
+  #ytclip-rows {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 20px;
+    /* Only the default anchor is followed while the page scrolls. */
+    position-anchor: --ytclip;
+    right: anchor(right, 16px);
+    bottom: calc(anchor(top, 0px) + 20px);
+    position-try-fallbacks: --ytclip-corner;
+    position-visibility: always;
     z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
     color: #f1f1f1;
-    color-scheme: dark;
-    font: 13px/1.4 Roboto, Arial, sans-serif;
+    font: 14px Roboto, Arial, sans-serif;
+    pointer-events: none;
   }
 
-  [hidden] {
-    display: none !important;
+  @position-try --ytclip-corner {
+    right: 16px;
+    bottom: 20px;
   }
 
-  * {
-    box-sizing: border-box;
+  #ytclip-rows > * {
+    pointer-events: auto;
   }
 
-  button,
-  input {
-    height: 32px;
-    padding: 0 12px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: #3a3a3a;
+  #ytclip-rows > #ytclip-button {
+    order: 1;
+    width: 48px;
+    height: 48px;
+    border: 0;
+    border-radius: 50%;
+    background: #212121;
     color: inherit;
-    font: inherit;
-  }
-
-  button {
     cursor: pointer;
   }
 
-  button:hover {
-    background: #4d4d4d;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  :focus-visible {
-    outline: 2px solid #3ea6ff;
-    outline-offset: 1px;
-  }
-
-  input {
-    width: 100%;
-    border-color: #4d4d4d;
-    background: #121212;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .pill,
-  .panel {
-    border: 1px solid #4d4d4d;
-    background: #212121;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
-  }
-
-  .pill {
-    height: 36px;
-    padding: 0 16px;
-    border-radius: 18px;
-    font-weight: 500;
-  }
-
-  .pill.busy {
-    border-color: #3ea6ff;
-  }
-
-  .pill.ready,
-  .pill.copied {
-    border-color: #2ba640;
-  }
-
-  .pill.failed {
-    border-color: #ff6b6b;
-  }
-
-  .panel {
-    display: grid;
-    gap: 12px;
-    width: 320px;
-    padding: 16px;
-    border-radius: 12px;
-  }
-
-  .header {
+  .ytclip-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    font-size: 15px;
-    font-weight: 500;
+    gap: 4px;
+    box-sizing: border-box;
+    min-height: 40px;
+    max-width: 400px;
+    padding: 6px 16px;
+    border-radius: 20px;
+    background: rgb(28 28 28 / 90%);
   }
 
-  .icon {
+  .ytclip-row [role="timer"] {
+    min-width: 36px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .ytclip-row button,
+  .ytclip-row a {
     flex: none;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border-radius: 50%;
-    background: transparent;
-  }
-
-  .times {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .time {
-    position: relative;
-  }
-
-  .time input {
-    padding: 0 44px 0 8px;
-  }
-
-  /* Inside the end of the field. */
-  .time button {
-    position: absolute;
-    right: 4px;
-    bottom: 4px;
-    height: 24px;
-    padding: 0 6px;
-    border-radius: 5px;
-    font-size: 11px;
-  }
-
-  u {
-    text-underline-offset: 2px;
-  }
-
-  .mode {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 2px;
-    border-radius: 8px;
-    background: #121212;
-  }
-
-  .mode label {
-    position: relative;
-    text-align: center;
-  }
-
-  .mode input {
-    position: absolute;
-    inset: 0;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 14px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: none;
     cursor: pointer;
   }
 
-  .mode span {
-    display: block;
-    padding: 5px;
-    border-radius: 6px;
+  .ytclip-row a {
+    color: #3ea6ff;
   }
 
-  .mode input:checked + span {
-    background: #3a3a3a;
-    color: #f1f1f1;
+  .ytclip-row > :last-child {
+    margin-right: -10px;
   }
 
-  .mode input:focus-visible + span {
-    outline: 2px solid #3ea6ff;
+  .ytclip-row button:hover,
+  .ytclip-row a:hover {
+    background: rgb(255 255 255 / 15%);
   }
 
-  label,
-  .details,
-  .history > summary {
-    color: #aaa;
-    font-size: 12px;
-  }
-
-  .time input {
-    margin-top: 4px;
-    color: #f1f1f1;
-    font-size: 14px;
-  }
-
-  .setup {
-    display: grid;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid #3ea6ff;
-    border-radius: 8px;
-  }
-
-  .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .primary {
+  .ytclip-row [role="timer"] + button {
     background: #f1f1f1;
     color: #0f0f0f;
     font-weight: 500;
   }
 
-  .primary:hover {
+  .ytclip-row [role="timer"] + button:hover {
     background: #d9d9d9;
-  }
-
-  .error {
-    color: #ff8a8a;
-  }
-
-  .error:empty,
-  .status:empty {
-    display: none;
-  }
-
-  .history > summary {
-    cursor: pointer;
-  }
-
-  .history > button {
-    width: 100%;
-    margin-top: 8px;
-  }
-
-  .recent {
-    display: grid;
-    gap: 8px;
-    /* About three clips. */
-    max-height: 200px;
-    margin-top: 8px;
-    overflow-y: auto;
-  }
-
-  .job {
-    display: grid;
-    gap: 6px;
-    min-width: 0;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: #2c2c2c;
-  }
-
-  .summary {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .views {
-    flex: none;
-    color: #aaa;
-    font-size: 12px;
-  }
-
-  .title {
-    margin-right: auto;
-    overflow: hidden;
-    color: inherit;
-    text-decoration: none;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .title:hover {
-    text-decoration: underline;
-  }
-
-  .details {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 2px 10px;
-    overflow-wrap: anywhere;
-  }
-
-  .details .error {
-    flex-basis: 100%;
-  }
-
-  .range {
-    flex: none;
-    margin-right: auto;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .link {
-    flex: none;
-    height: auto;
-    padding: 0;
-    background: none;
-    color: #3ea6ff;
-    font: inherit;
-    text-decoration: none;
-  }
-
-  .link:hover {
-    background: none;
-    text-decoration: underline;
-  }
-
-  progress {
-    width: 100%;
-    height: 4px;
-    border: 0;
-    border-radius: 2px;
-    overflow: hidden;
-    background: #4d4d4d;
-    accent-color: #3ea6ff;
-  }
-
-  progress::-moz-progress-bar {
-    background: #3ea6ff;
-  }
-
-  progress:indeterminate::-moz-progress-bar {
-    background: transparent;
   }
 `;
