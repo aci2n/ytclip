@@ -14,7 +14,7 @@ mod worker;
 
 use sqlx::postgres::PgPoolOptions;
 use std::{sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -56,12 +56,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{program} unavailable").into());
         }
     }
+    let submitted = Arc::new(Notify::new());
     let app = api::App {
         pool,
         config: config.clone(),
         downloads: downloads::Downloads::new(config.max_downloads),
         admissions: Arc::new(Semaphore::new(4)),
         requests: Arc::new(Semaphore::new(64)),
+        submitted: submitted.clone(),
     };
     // Public requests must not starve the worker of connections. It needs one for
     // its lock, one for the queue and one per job.
@@ -69,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(config.active_downloads as u32 + 2)
         .connect(&url)
         .await?;
-    let mut worker = tokio::spawn(worker::run(worker_pool, config));
+    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted));
     let router = api::router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),

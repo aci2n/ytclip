@@ -57,6 +57,7 @@ async fn check_api(pool: PgPool) {
         downloads: Downloads::new(1),
         admissions: Arc::new(Semaphore::new(16)),
         requests: Arc::new(Semaphore::new(64)),
+        submitted: Arc::default(),
     };
     let admissions = app.admissions.clone();
     let requests = app.requests.clone();

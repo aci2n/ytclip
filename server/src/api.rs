@@ -14,7 +14,7 @@ use axum::{
 use serde_json::json;
 use sqlx::{PgPool, Row};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
 const BODY_LIMIT: usize = 16 * 1024;
@@ -28,6 +28,8 @@ pub struct App {
     pub admissions: Arc<Semaphore>,
     /// Requests waiting for a response. Streaming bodies count as downloads.
     pub requests: Arc<Semaphore>,
+    /// Tells the worker about new jobs.
+    pub submitted: Arc<Notify>,
 }
 pub type ApiError = (StatusCode, Json<serde_json::Value>);
 pub type ApiResult = Result<Response, ApiError>;

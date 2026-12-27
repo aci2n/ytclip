@@ -7,7 +7,7 @@ use crate::{
 };
 use sqlx::{postgres::PgRow, PgPool, Row};
 use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 struct Job {
@@ -262,12 +262,14 @@ async fn process(
     storage::publish(pool, job.id, &clip, config.storage_bytes).await
 }
 
-pub async fn run(pool: PgPool, config: Arc<Config>) {
+/// Run jobs until an error occurs. `submitted` wakes the worker for new ones.
+pub async fn run(pool: PgPool, config: Arc<Config>, submitted: Arc<Notify>) {
     if let Err(e) = run_inner(
         pool,
         std::env::temp_dir().join("ytclip-jobs"),
         "yt-dlp".into(),
         config,
+        submitted,
     )
     .await
     {
@@ -280,6 +282,7 @@ async fn run_inner(
     base: std::path::PathBuf,
     downloader: String,
     config: Arc<Config>,
+    submitted: Arc<Notify>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut lock = pool.acquire().await?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(789631)")
@@ -305,16 +308,12 @@ async fn run_inner(
     }
     tokio::fs::create_dir_all(&base).await?;
     let mut tasks = tokio::task::JoinSet::new();
+    let mut check = tokio::time::interval(Duration::from_secs(10));
     loop {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        sqlx::query("SELECT 1").execute(&mut *lock).await?;
-        while let Some(result) = tasks.try_join_next() {
-            result??;
-        }
-        if tasks.len() >= config.active_downloads {
-            continue;
-        }
-        if let Some(job) = next_job(&pool).await? {
+        while tasks.len() < config.active_downloads {
+            let Some(job) = next_job(&pool).await? else {
+                break;
+            };
             let pool = pool.clone();
             let downloader = downloader.clone();
             let config = config.clone();
@@ -335,6 +334,14 @@ async fn run_inner(
                 let _ = tokio::fs::remove_dir_all(dir).await;
                 Ok::<(), sqlx::Error>(())
             });
+        }
+        tokio::select! {
+            () = submitted.notified() => {}
+            Some(result) = tasks.join_next() => result??,
+            // Stop if the connection that holds the lock is gone.
+            _ = check.tick() => {
+                sqlx::query("SELECT 1").execute(&mut *lock).await?;
+            }
         }
     }
 }

@@ -209,6 +209,7 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    app.submitted.notify_one();
     Ok((
         StatusCode::ACCEPTED,
         axum::Json(serde_json::json!({"id": id})),

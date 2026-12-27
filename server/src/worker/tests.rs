@@ -191,11 +191,13 @@ esac
     .execute(&pool)
     .await
     .unwrap();
+    let submitted = Arc::new(Notify::new());
     let worker = tokio::spawn(run_inner(
         pool.clone(),
         root.join("jobs"),
         script.to_string_lossy().into_owned(),
         Arc::new(Config::default()),
+        submitted.clone(),
     ));
     struct AbortWorker(tokio::task::AbortHandle);
     impl Drop for AbortWorker {
@@ -252,6 +254,31 @@ esac
             assert!(!worker.is_finished(), "worker unexpectedly stopped");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        // An idle worker starts a new job at once when told about it.
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'failfailfai',0,1,'video',$2)",
+        )
+        .bind(id)
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+        submitted.notify_one();
+        let failed = async {
+            loop {
+                let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                if state == "failed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), failed).await.unwrap();
     })
     .await;
     worker.abort();
