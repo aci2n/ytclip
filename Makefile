@@ -3,7 +3,7 @@ TAG ?= latest
 HOST ?= i2n@i2nvps
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 
-.PHONY: build run test test-client check container test-db
+.PHONY: build run test test-client check container test-db clean
 build:
 	cargo build --manifest-path server/Cargo.toml --locked
 	mkdir -p client/dist
@@ -27,3 +27,7 @@ push: container
 	podman save $(IMAGE):$(TAG) | ssh $(SSH_OPTS) $(HOST) podman load
 test-db:
 	sh server/test-db.sh
+
+clean:
+	cargo clean --manifest-path server/Cargo.toml
+	rm -rf client/dist

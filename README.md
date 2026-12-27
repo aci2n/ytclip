@@ -13,7 +13,10 @@ make build
 make test
 make check
 make test-db
+make clean
 ```
+
+`make clean` deletes `server/target/` and `client/dist/`, preserving source and downloaded dependency caches.
 
 `make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. No browser E2E tests are used. `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 

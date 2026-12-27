@@ -26,10 +26,10 @@ Components:
 - client/ folder
 
 Requirements:
-- Makefile at top for building and running unit tests
+- Makefile at top for building and running unit tests; `make clean` removes server build artifacts and generated client output while preserving source/dependency caches
 - integraiton unit tests run with podman
 - client unit tests only (no e2e tests with playwright and such)
-- simple, readable code
+- simple, readable code; well-formatted source and tests, never minified code
 - commit in atomic steps
 - have a unbiased subagent review code after 3 steps (to token usage manageable)
 - lean server image Containerfile under server/; root Makefile provides image build and push commands
