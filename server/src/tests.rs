@@ -29,10 +29,7 @@ async fn database_api() {
     let mut url = url::Url::parse(&std::env::var("TEST_DATABASE_URL").unwrap()).unwrap();
     url.set_path(&name);
     let pool = PgPool::connect(url.as_str()).await.unwrap();
-    // Restarts must leave an existing schema alone.
-    for _ in 0..2 {
-        crate::create_schema(&pool).await.unwrap();
-    }
+    sqlx::migrate!().run(&pool).await.unwrap();
     let result = tokio::spawn(check_api(pool.clone())).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))

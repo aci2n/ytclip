@@ -1,4 +1,3 @@
--- Applied once, to an empty database.
 CREATE TABLE api_keys (
     id UUID PRIMARY KEY,
     name TEXT NOT NULL,
