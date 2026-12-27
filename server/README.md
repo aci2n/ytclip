@@ -96,7 +96,7 @@ The migrations before version 0.4.0 of the userscript were combined into one, so
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
 ```
 
-Issue new API keys afterwards.
+Issue new API keys afterwards with `make key-issue NAME=personal`. The key is shown only once.
 
 ## Debugging deployed jobs
 

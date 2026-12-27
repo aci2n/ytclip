@@ -51,3 +51,8 @@ dump-logs:
 ytclip-cookies:
 	@test -n "$(COOKIE_FILE)" && test -s "$(COOKIE_FILE)" || { echo 'Set COOKIE_FILE to a YouTube-only Netscape cookies file' >&2; exit 1; }
 	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && test "$$(wc -c < upload.tmp)" -eq '"$$(wc -c < "$(COOKIE_FILE)")"' && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"
+
+.PHONY: key-issue
+key-issue:
+	@printf '%s' '$(NAME)' | grep -Eqx '[A-Za-z0-9._-]+' || { echo 'Set NAME to letters, digits, dots, dashes or underscores' >&2; exit 1; }
+	@ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip ytclip key issue $(NAME)'
