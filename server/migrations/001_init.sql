@@ -53,11 +53,6 @@ CREATE TABLE clip_chunks (
 );
 -- Media does not compress, and uncompressed values allow cheap partial reads.
 ALTER TABLE clip_chunks ALTER COLUMN content SET STORAGE EXTERNAL;
--- Reuse the space of deleted clips soon. By default, a fifth of the table can wait.
-ALTER TABLE clip_chunks SET (
-    autovacuum_vacuum_scale_factor = 0.02,
-    toast.autovacuum_vacuum_scale_factor = 0.02
-);
 
 -- Kept apart from jobs, so deleting a clip does not refund its quota.
 CREATE TABLE submissions (

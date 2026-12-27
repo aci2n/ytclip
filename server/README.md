@@ -80,14 +80,14 @@ Keys are checked before the request body is read. At most four submissions enter
 
 A running job is a row in `jobs`. When it finishes, one transaction replaces it with a row in `clips` with the same ID, stores the media in `clip_chunks`, and deletes other clips if the total exceeds `MAX_STORAGE_BYTES`:
 
-1. Clips of keys with nothing created or viewed for 90 days go first.
+1. Clips of unused keys go first: those whose stored clips were all created and last viewed over 90 days ago.
 2. Then the keys that store the most lose their least recently viewed clips.
 
-A key in use therefore never loses clips that fit in an equal share of the storage, and can use more while there is room. Views only decide which of a key's own clips stay, so reloading pages does not gain it space. There is no background cleanup, and storage never blocks new clips.
+A key in use therefore never loses clips that fit in an equal share of the storage, and can use more while there is room. Views decide which of a key's own clips stay, and can never push another key in use below its equal share. There is no background cleanup, and new clips are refused only when one is larger than its key's equal share and the other keys need the rest.
 
-Opening a share page counts as a view, except for the link previews of chat apps, which are recognized by user agent. Reloads count again.
+Opening a share page counts as a view, except for the link previews of chat apps, which are recognized by user agent. Reloads count again; opening the media file directly does not count.
 
-PostgreSQL reuses the space of deleted clips only after vacuuming, which is configured to run early for `clip_chunks`. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
+PostgreSQL reuses the space of deleted clips only after vacuuming, so the server vacuums `clip_chunks` whenever it deletes clips to make room. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
 
 Keys also take turns in the job queue, so one key with many queued jobs does not hold up the others.
 

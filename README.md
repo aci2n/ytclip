@@ -1,6 +1,6 @@
 # ytclip
 
-Create short video or audio clips from YouTube and share a link that plays directly in the browser. The clips people watch stay available; when storage runs out, unwatched ones are deleted first.
+Create short video or audio clips from YouTube and share a link that plays directly in the browser. They stay available until the server needs the space.
 
 ## 1. Install a userscript manager
 
@@ -43,7 +43,7 @@ You only need to configure the key once. Keep it private.
 
 Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play it without an API key.
 
-Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without being watched, starting with the API keys that store the most. Clips of keys unused for 90 days go first.
+Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without their page being opened, starting with the API keys that store the most. Clips of keys unused for 90 days go first.
 
 ## For developers and administrators
 

@@ -537,6 +537,24 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
         .await
         .unwrap();
     assert_eq!(left, [id, ids[0]]);
+    // A clip that cannot stay fails, and leaves its job and other clips alone.
+    let large = Uuid::new_v4();
+    sqlx::query(insert)
+        .bind(large)
+        .bind(b)
+        .execute(pool)
+        .await
+        .unwrap();
+    tokio::fs::write(&clip.path, [0; 45]).await.unwrap();
+    assert!(storage::publish(pool, large, &clip, 50).await.is_err());
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM clips), (SELECT count(*) FROM jobs WHERE id=$1)",
+    )
+    .bind(large)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(left, (2, 1));
     // A job deleted meanwhile must not become a clip.
     let cancelled = storage::publish(pool, Uuid::new_v4(), &clip, 50).await;
     assert!(cancelled.is_err());

@@ -52,16 +52,31 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
             .await?;
     }
     let deleted = make_room(&mut tx, limit).await?;
+    // Only possible when the clip exceeds its key's equal share.
+    let kept: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM clips WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !kept {
+        return Err(Failure::new(
+            "Not enough storage for this clip. Choose a shorter range",
+        ));
+    }
     tx.commit().await?;
     if deleted > 0 {
         tracing::info!(deleted, "deleted clips to make room");
+        // Lets the next clip reuse the space. Autovacuum can fall behind, and the
+        // table then grows well beyond the limit.
+        if let Err(error) = sqlx::query("VACUUM clip_chunks").execute(pool).await {
+            tracing::warn!(%error, "deleted clips still take up space");
+        }
     }
     Ok(())
 }
 
 /// Delete clips until the rest fit in `limit` bytes.
 ///
-/// Clips of keys unused for 90 days go first, then those of the keys that store
+/// Keys whose clips were all created and last viewed over 90 days ago go first, then those of the keys that store
 /// the most. Each key keeps its most recently viewed clips. A key in use never
 /// loses clips that fit in an equal share of the storage.
 pub async fn make_room(tx: &mut PgConnection, limit: i64) -> Result<u64, sqlx::Error> {
