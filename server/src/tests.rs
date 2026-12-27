@@ -1,0 +1,208 @@
+use super::*;
+use axum::{
+    body::{to_bytes, Body},
+    http::Request,
+};
+use tower::ServiceExt;
+#[test]
+fn identifiers_are_random_v4() {
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    assert_eq!(a.get_version_num(), 4);
+    assert_ne!(a, b);
+}
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn database_api() {
+    let admin = PgPool::connect(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
+        .await
+        .unwrap();
+    let name = format!("test_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(&std::env::var("TEST_DATABASE_URL").unwrap()).unwrap();
+    url.set_path(&name);
+    let pool = PgPool::connect(url.as_str()).await.unwrap();
+    sqlx::migrate!().run(&pool).await.unwrap();
+    let result = tokio::spawn(check_api(pool.clone())).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    result.unwrap();
+}
+async fn check_api(pool: PgPool) {
+    let token = "a".repeat(64);
+    let key = Uuid::new_v4();
+    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'test',$2)")
+        .bind(key)
+        .bind(auth::digest(&token))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = App {
+        pool: pool.clone(),
+        max_ms: 120000,
+        downloads: Arc::new(Semaphore::new(1)),
+        limits: Limits {
+            per_minute: 5,
+            pending: 20,
+            daily_ms: 1800000,
+            queue: 100,
+            storage: 10_000_000_000,
+            clip_bytes: 100_000_000,
+        },
+    };
+    let router = router(app);
+    let body =
+        r#"{"url":"https://youtu.be/abcdefghijk","start_ms":0,"end_ms":1000,"mode":"video"}"#;
+    let submit = |auth: bool| {
+        let mut r = Request::post("/api/jobs").header("content-type", "application/json");
+        if auth {
+            r = r.header("authorization", format!("Bearer {token}"));
+        }
+        r.body(Body::from(body)).unwrap()
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(submit(false))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = router.clone().oneshot(submit(true)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let value: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(id.get_version_num(), 4);
+    let path = format!("/api/jobs/{id}/clip");
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
+        .bind(id)
+        .bind(b"0123456789".as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET state='completed',expires_at=now()+interval '7 days' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (range, expected) in [
+        ("bytes=2-5", "2345"),
+        ("bytes=-3", "789"),
+        ("bytes=8-", "89"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get(&path)
+                    .header("range", range)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(
+            &to_bytes(response.into_body(), 1024).await.unwrap()[..],
+            expected.as_bytes()
+        );
+    }
+    let held = router
+        .clone()
+        .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    drop(held);
+    let r = router
+        .clone()
+        .oneshot(
+            Request::get(&path)
+                .header("range", "bytes=99-")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(r.headers()["content-range"], "bytes */10");
+    let response = router
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/jobs/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
+    let results = futures_util::future::join_all(futures).await;
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| r.as_ref().unwrap().status() == StatusCode::ACCEPTED)
+            .count(),
+        4
+    );
+    sqlx::query("UPDATE api_keys SET revoked=true WHERE id=$1")
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(submit(true)).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    sqlx::query("UPDATE jobs SET expires_at=now()-interval '1 second' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query("DELETE FROM jobs WHERE expires_at<=now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM clips")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+}

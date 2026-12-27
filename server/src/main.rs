@@ -1,3 +1,4 @@
+mod auth;
 mod model;
 mod worker;
 use axum::{
@@ -17,6 +18,7 @@ pub struct App {
     pool: PgPool,
     max_ms: i64,
     downloads: Arc<Semaphore>,
+    limits: Limits,
 }
 type ApiResult = Result<Response, (StatusCode, Json<serde_json::Value>)>;
 fn error(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
@@ -29,26 +31,36 @@ fn internal(e: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
         "database operation failed",
     )
 }
-async fn create(State(app): State<App>, Json(mut request): Json<model::Request>) -> ApiResult {
+#[derive(Clone)]
+struct Limits {
+    per_minute: i64,
+    pending: i64,
+    daily_ms: i64,
+    queue: i64,
+    storage: i64,
+    clip_bytes: i64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            per_minute: number("KEY_JOBS_PER_MINUTE", 5) as i64,
+            pending: number("KEY_PENDING_JOBS", 20) as i64,
+            daily_ms: number("KEY_DAILY_SECONDS", 1800) as i64 * 1000,
+            queue: number("MAX_PENDING_JOBS", 100) as i64,
+            storage: number("MAX_STORAGE_BYTES", 10_000_000_000) as i64,
+            clip_bytes: number("MAX_CLIP_BYTES", 100_000_000) as i64,
+        }
+    }
+}
+async fn create(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(mut request): Json<model::Request>,
+) -> ApiResult {
     request
         .validate(app.max_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(id)
-        .bind(request.url)
-        .bind(request.start_ms)
-        .bind(request.end_ms)
-        .bind(request.mode)
-        .bind(request.precise)
-        .execute(&app.pool)
-        .await
-        .map_err(internal)?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({"id":id,"status_url":format!("/api/jobs/{id}")})),
-    )
-        .into_response())
+    auth::submit(&app, &headers, &request).await
 }
 async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
     let row = sqlx::query("SELECT state,phase,progress,error,created_at,finished_at,expires_at FROM jobs WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
@@ -56,7 +68,11 @@ async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
     Ok(Json(json!({"id":id,"state":state,"phase":row.get::<String,_>("phase"),"progress":row.get::<Option<f64>,_>("progress"),"error":row.get::<Option<String>,_>("error"),"created_at":row.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),"finished_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("finished_at"),"expires_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("expires_at"),"download_url":if state=="completed" {Some(format!("/api/jobs/{id}/clip"))}else{None}})).into_response())
 }
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
-    let _permit = app.downloads.acquire().await.unwrap();
+    let permit = app
+        .downloads
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| error(StatusCode::TOO_MANY_REQUESTS, "download capacity reached"))?;
     let row=sqlx::query("SELECT j.state,j.mode,octet_length(c.content)::bigint AS size FROM jobs j LEFT JOIN clips c ON c.job_id=j.id WHERE j.id=$1 AND (j.expires_at IS NULL OR j.expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
     if row.get::<String, _>("state") != "completed" {
         return Err(error(StatusCode::CONFLICT, "clip is not ready"));
@@ -84,15 +100,29 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     } else {
         (0, size - 1)
     };
-    let bytes: Vec<u8> =
-        sqlx::query_scalar("SELECT substring(content FROM $2 FOR $3) FROM clips WHERE job_id=$1")
+    let pool = app.pool.clone();
+    let stream = futures_util::stream::try_unfold((start, permit), move |(offset, permit)| {
+        let pool = pool.clone();
+        async move {
+            if offset > end {
+                return Ok::<_, std::io::Error>(None);
+            }
+            let count = (end - offset + 1).min(1024 * 1024);
+            let bytes: Vec<u8> = sqlx::query_scalar(
+                "SELECT substring(content FROM $2 FOR $3) FROM clips WHERE job_id=$1",
+            )
             .bind(id)
-            .bind((start + 1) as i32)
-            .bind((end - start + 1) as i32)
-            .fetch_optional(&app.pool)
+            .bind((offset + 1) as i32)
+            .bind(count as i32)
+            .fetch_one(&pool)
             .await
-            .map_err(internal)?
-            .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip expired"))?;
+            .map_err(std::io::Error::other)?;
+            if bytes.len() != count as usize {
+                return Err(std::io::Error::other("clip expired during download"));
+            }
+            Ok(Some((bytes, (offset + count, permit))))
+        }
+    });
     let audio = row.get::<String, _>("mode") == "audio";
     let mut response = (
         if range.is_some() {
@@ -100,10 +130,14 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
         } else {
             StatusCode::OK
         },
-        bytes,
+        axum::body::Body::from_stream(stream),
     )
         .into_response();
     let h = response.headers_mut();
+    h.insert(
+        "content-length",
+        (end - start + 1).to_string().parse().unwrap(),
+    );
     h.insert("accept-ranges", "bytes".parse().unwrap());
     h.insert(
         "content-type",
@@ -145,17 +179,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let pool = PgPool::connect(&url).await?;
     sqlx::migrate!().run(&pool).await?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "key") {
+        return auth::admin(&pool, &args[1..]).await;
+    }
     let max_ms = number("MAX_CLIP_SECONDS", 120)
         .checked_mul(1000)
         .filter(|n| *n > 0 && *n <= i64::MAX as u64)
         .expect("invalid clip duration") as i64;
+    for (name, default, max) in [
+        ("ACTIVE_DOWNLOADS", 1, 32),
+        ("MAX_DOWNLOADS", 4, 128),
+        ("MAX_CLIP_BYTES", 100_000_000, 1_000_000_000),
+        ("JOB_TIMEOUT_SECONDS", 900, 86400),
+        ("KEY_JOBS_PER_MINUTE", 5, 10000),
+        ("KEY_PENDING_JOBS", 20, 10000),
+        ("KEY_DAILY_SECONDS", 1800, 86400000),
+        ("MAX_PENDING_JOBS", 100, 100000),
+        ("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000),
+    ] {
+        let value = number(name, default);
+        assert!(value > 0 && value <= max, "invalid {name}");
+    }
+    for program in ["yt-dlp", "ffmpeg", "ffprobe", "node"] {
+        let flag = if program == "ffmpeg" || program == "ffprobe" {
+            "-version"
+        } else {
+            "--version"
+        };
+        if !tokio::process::Command::new(program)
+            .arg(flag)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await?
+            .success()
+        {
+            return Err(format!("{program} unavailable").into());
+        }
+    }
     let app = App {
         pool: pool.clone(),
         max_ms,
-        downloads: Arc::new(Semaphore::new(1)),
+        downloads: Arc::new(Semaphore::new(number("MAX_DOWNLOADS", 4) as usize)),
+        limits: Limits::default(),
     };
-    let worker = tokio::spawn(worker::run(pool));
-    let router = Router::new()
+    let worker = tokio::spawn(async move {
+        worker::run(pool).await;
+        std::process::exit(1);
+    });
+    let router = router(app);
+    let listener = tokio::net::TcpListener::bind(
+        std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
+    )
+    .await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("SIGTERM handler");
+            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+        })
+        .await?;
+    worker.abort();
+    let _ = worker.await;
+    Ok(())
+}
+
+fn router(app: App) -> Router {
+    Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route(
             "/readyz",
@@ -170,17 +262,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/jobs", post(create))
         .route("/api/jobs/{id}", get(status))
         .route("/api/jobs/{id}/clip", get(clip))
-        .with_state(app);
-    let listener = tokio::net::TcpListener::bind(
-        std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
-    )
-    .await?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    worker.abort();
-    let _ = worker.await;
-    Ok(())
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response
+                    .headers_mut()
+                    .insert("referrer-policy", "no-referrer".parse().unwrap());
+                response
+                    .headers_mut()
+                    .insert("x-content-type-options", "nosniff".parse().unwrap());
+                response
+                    .headers_mut()
+                    .insert("cache-control", "no-store".parse().unwrap());
+                response
+            },
+        ))
+        .with_state(app)
 }
+
+#[cfg(test)]
+mod tests;

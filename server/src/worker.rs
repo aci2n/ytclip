@@ -14,13 +14,14 @@ async fn phase(pool: &PgPool, id: Uuid, value: &str) -> Result<(), sqlx::Error> 
     Ok(())
 }
 async fn command(
+    program: &str,
     args: &[String],
     dir: &Path,
     pool: &PgPool,
     id: Uuid,
     limit: u64,
 ) -> Result<String, String> {
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(dir)
         .kill_on_drop(true)
@@ -40,24 +41,27 @@ async fn command(
     let _group = Group(pid);
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut output = String::new();
+    let mut watchdog = tokio::time::interval(Duration::from_secs(1));
+    let mut open = true;
     loop {
         tokio::select! {
-            line=lines.next_line()=>match line.map_err(|e|e.to_string())? {
+            line=lines.next_line(), if open =>match line.map_err(|e|e.to_string())? {
                 Some(line)=>{
                     if output.len()+line.len()>1024*1024{return Err("downloader output too large".into());}
                     if let Some(raw)=line.strip_prefix("PROGRESS ") {if let Ok(v)=serde_json::from_str::<serde_json::Value>(raw){let pct=v["_percent_str"].as_str().and_then(|s|s.trim().trim_end_matches('%').parse::<f64>().ok());sqlx::query("UPDATE jobs SET progress=$2 WHERE id=$1").bind(id).bind(pct).execute(pool).await.map_err(|e|e.to_string())?;}}
                     else{output.push_str(&line);output.push('\n');}
-                },None=>break
+                },None=>open=false
             },
-            _=tokio::time::sleep(Duration::from_secs(1))=>{
+            status=child.wait(), if !open => {
+                if !status.map_err(|e|e.to_string())?.success(){return Err("media subprocess failed; source may be unavailable or rate limited".into());}
+                break;
+            },
+            _=watchdog.tick()=>{
                 let mut total=0;let mut entries=tokio::fs::read_dir(dir).await.map_err(|e|e.to_string())?;
                 while let Some(e)=entries.next_entry().await.map_err(|e|e.to_string())?{total+=e.metadata().await.map_err(|e|e.to_string())?.len();}
                 if total>limit.saturating_mul(4){return Err("temporary storage limit exceeded".into());}
             }
         }
-    }
-    if !child.wait().await.map_err(|e| e.to_string())?.success() {
-        return Err("yt-dlp failed; source may be unavailable or rate limited".into());
     }
     Ok(output)
 }
@@ -81,7 +85,7 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
         "--skip-download".into(),
         url.clone(),
     ]);
-    let meta = command(&args, dir, pool, id, limit).await?;
+    let meta = command("yt-dlp", &args, dir, pool, id, limit).await?;
     let meta: serde_json::Value =
         serde_json::from_str(&meta).map_err(|_| "invalid source metadata")?;
     let end = row.get::<i64, _>("end_ms") as f64 / 1000.;
@@ -122,7 +126,7 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
         args.push("--force-keyframes-at-cuts".into());
     }
     args.push(url);
-    command(&args, dir, pool, id, limit).await?;
+    command("yt-dlp", &args, dir, pool, id, limit).await?;
     phase(pool, id, "storing")
         .await
         .map_err(|e| e.to_string())?;
@@ -134,6 +138,32 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
     if size == 0 || size > limit {
         return Err("clip exceeds size limit or is empty".into());
     }
+    phase(pool, id, "verifying")
+        .await
+        .map_err(|e| e.to_string())?;
+    let probe = command(
+        "ffprobe",
+        &[
+            "-v".into(),
+            "error".into(),
+            "-show_format".into(),
+            "-show_streams".into(),
+            "-of".into(),
+            "json".into(),
+            path.to_string_lossy().into_owned(),
+        ],
+        dir,
+        pool,
+        id,
+        limit,
+    )
+    .await?;
+    verify(
+        &probe,
+        audio,
+        (row.get::<i64, _>("end_ms") - row.get::<i64, _>("start_ms")) as f64 / 1000.,
+        row.get("precise"),
+    )?;
     let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
@@ -170,8 +200,11 @@ async fn run_inner(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send 
     let mut tasks = tokio::task::JoinSet::new();
     let mut gc = tokio::time::interval(Duration::from_secs(3600));
     loop {
-        tokio::select! {_=gc.tick()=>{sqlx::query("DELETE FROM jobs WHERE expires_at<=now()").execute(&pool).await?;},_=tokio::time::sleep(Duration::from_millis(500))=>{}}
-        while tasks.try_join_next().is_some() {}
+        tokio::select! {_=gc.tick()=>{sqlx::query("DELETE FROM jobs WHERE expires_at<=now()").execute(&pool).await?;sqlx::query("DELETE FROM submissions WHERE created_at<now()-interval '24 hours'").execute(&pool).await?;},_=tokio::time::sleep(Duration::from_millis(500))=>{}}
+        sqlx::query("SELECT 1").execute(&mut *lock).await?;
+        while let Some(result) = tasks.try_join_next() {
+            result??;
+        }
         if tasks.len() >= concurrency as usize {
             continue;
         }
@@ -182,9 +215,161 @@ async fn run_inner(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send 
             let dir = base.join(id.to_string());
             tasks.spawn(async move{
             let result=async{tokio::fs::create_dir(&dir).await.map_err(|e|e.to_string())?;tokio::time::timeout(Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS",900)),process(&pool,&row,&dir)).await.map_err(|_|"job timed out".to_string())?}.await;
-            if let Err(e)=result{let _=sqlx::query("UPDATE jobs SET state='failed',phase='failed',error=$2,finished_at=now(),expires_at=now()+interval '7 days' WHERE id=$1").bind(id).bind(e).execute(&pool).await;}
+            if let Err(e)=result{sqlx::query("UPDATE jobs SET state='failed',phase='failed',error=$2,finished_at=now(),expires_at=now()+interval '7 days' WHERE id=$1").bind(id).bind(e).execute(&pool).await?;}
             let _=tokio::fs::remove_dir_all(dir).await;
+            Ok::<(),sqlx::Error>(())
         });
         }
+    }
+}
+
+fn verify(probe: &str, audio: bool, expected: f64, precise: bool) -> Result<(), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(probe).map_err(|_| "invalid media probe")?;
+    let streams = value["streams"].as_array().ok_or("missing media streams")?;
+    let opus = streams
+        .iter()
+        .any(|s| s["codec_name"] == "opus" && s["codec_type"] == "audio");
+    let video = streams
+        .iter()
+        .any(|s| s["codec_name"] == "vp9" && s["codec_type"] == "video");
+    let format = value["format"]["format_name"].as_str().unwrap_or("");
+    let duration = value["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .ok_or("missing media duration")?;
+    let tolerance = if precise { 0.25 } else { 10. };
+    if !opus
+        || (!audio && !video)
+        || (audio && streams.iter().any(|s| s["codec_type"] == "video"))
+        || !(if audio {
+            format.contains("ogg")
+        } else {
+            format.contains("webm")
+        })
+        || !duration.is_finite()
+        || duration <= 0.
+        || (duration - expected).abs() > tolerance
+    {
+        return Err("unexpected output codec, container, or duration".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgresql://unused:unused@127.0.0.1:1/unused")
+            .unwrap()
+    }
+    #[test]
+    fn output_validation() {
+        let probe = r#"{"streams":[{"codec_type":"audio","codec_name":"opus"},{"codec_type":"video","codec_name":"vp9"}],"format":{"format_name":"matroska,webm","duration":"2.05"}}"#;
+        assert!(verify(probe, false, 2., true).is_ok());
+        assert!(verify(probe, true, 2., true).is_err());
+        assert!(verify(&probe.replace("vp9", "h264"), false, 2., true).is_err());
+        assert!(verify(probe, false, 10., true).is_err());
+    }
+    #[tokio::test]
+    async fn process_failure() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let result = command(
+            "/bin/sh",
+            &["-c".into(), "exit 7".into()],
+            &dir,
+            &pool(),
+            Uuid::new_v4(),
+            100,
+        )
+        .await;
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+        assert!(result.is_err());
+    }
+    #[tokio::test]
+    async fn timeout_kills_process_group() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let args = vec!["-c".into(), "sleep 30 & echo $! > child.pid; wait".into()];
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 100),
+        )
+        .await;
+        assert!(result.is_err());
+        let pid = tokio::fs::read_to_string(dir.join("child.pid"))
+            .await
+            .unwrap()
+            .trim()
+            .parse::<i32>()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let status = tokio::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .await
+            .unwrap_or_default();
+        assert!(status.is_empty() || status.split_whitespace().nth(2) == Some("Z"));
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+    #[tokio::test]
+    async fn watchdog_runs_after_stdout_closes() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let args = vec![
+            "-c".into(),
+            "exec 1>&-; dd if=/dev/zero of=large bs=1024 count=1 2>/dev/null; sleep 30".into(),
+        ];
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 10),
+        )
+        .await;
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+        assert!(result.unwrap().unwrap_err().contains("storage limit"));
+    }
+    #[tokio::test]
+    async fn silent_fixture() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("fixture.webm");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:r=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "1",
+                "-c:v",
+                "libvpx-vp9",
+                "-c:a",
+                "libopus",
+            ])
+            .arg(&path)
+            .status()
+            .await
+            .expect("FFmpeg required for media unit test");
+        assert!(status.success());
+        let args = vec![
+            "-v".into(),
+            "error".into(),
+            "-show_format".into(),
+            "-show_streams".into(),
+            "-of".into(),
+            "json".into(),
+            path.to_string_lossy().into_owned(),
+        ];
+        let probe = command("ffprobe", &args, &dir, &pool(), Uuid::new_v4(), 1_000_000)
+            .await
+            .unwrap();
+        assert!(verify(&probe, false, 1., true).is_ok());
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 }
