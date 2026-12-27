@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub fn digest(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
+
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("issue") => {
@@ -37,6 +38,7 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
     }
     Ok(())
 }
+
 pub async fn submit(
     app: &crate::App,
     headers: &HeaderMap,
@@ -62,7 +64,21 @@ pub async fn submit(
     .await
     .map_err(internal)?
     .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))?;
-    let usage=sqlx::query("SELECT count(*) FILTER (WHERE created_at>now()-interval '1 minute') AS recent, COALESCE(sum(duration_ms),0)::bigint AS duration FROM submissions WHERE key_id=$1 AND created_at>now()-interval '24 hours'").bind(key).fetch_one(&mut *tx).await.map_err(internal)?;
+    let usage = sqlx::query(
+        r#"
+        SELECT COUNT(*) FILTER (
+            WHERE created_at > now() - INTERVAL '1 minute'
+        ) AS recent,
+        COALESCE(SUM(duration_ms), 0)::bigint AS duration
+        FROM submissions
+        WHERE key_id = $1
+          AND created_at > now() - INTERVAL '24 hours'
+        "#,
+    )
+    .bind(key)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
     let pending: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM jobs WHERE key_id=$1 AND state IN ('queued','running')",
     )
@@ -105,7 +121,16 @@ pub async fn submit(
             .into_response());
     }
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,key_id) VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(&request.url).bind(request.start_ms).bind(request.end_ms).bind(&request.mode).bind(request.precise).bind(key).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,key_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        .bind(id)
+        .bind(&request.url)
+        .bind(request.start_ms)
+        .bind(request.end_ms)
+        .bind(&request.mode)
+        .bind(request.precise)
+        .bind(key)
+        .execute(&mut *tx).await
+        .map_err(internal)?;
     sqlx::query("INSERT INTO submissions(id,key_id,duration_ms) VALUES ($1,$2,$3)")
         .bind(id)
         .bind(key)

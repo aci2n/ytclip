@@ -78,6 +78,7 @@ pub fn byte_range(header: &str, size: u64) -> Result<(u64, u64), &'static str> {
     }
     Ok((start, end))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -24,6 +24,7 @@ type ApiResult = Result<Response, (StatusCode, Json<serde_json::Value>)>;
 fn error(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
     (status, Json(json!({"error":message})))
 }
+
 fn internal(e: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
     tracing::error!(error=%e, "database operation failed");
     error(
@@ -31,6 +32,7 @@ fn internal(e: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
         "database operation failed",
     )
 }
+
 #[derive(Clone)]
 struct Limits {
     per_minute: i64,
@@ -52,6 +54,7 @@ impl Default for Limits {
         }
     }
 }
+
 async fn create(
     State(app): State<App>,
     headers: HeaderMap,
@@ -62,18 +65,63 @@ async fn create(
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
     auth::submit(&app, &headers, &request).await
 }
+
 async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
-    let row = sqlx::query("SELECT state,mode,phase,progress,error,created_at,finished_at,expires_at FROM jobs WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
+    let row = sqlx::query(
+        r#"
+        SELECT state, mode, phase, progress, error,
+               created_at, finished_at, expires_at
+        FROM jobs
+        WHERE id = $1
+          AND (expires_at IS NULL OR expires_at > now())
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| error(StatusCode::NOT_FOUND, "job not found"))?;
     let state: String = row.get("state");
-    Ok(Json(json!({"id":id,"state":state,"mode":row.get::<String,_>("mode"),"phase":row.get::<String,_>("phase"),"progress":row.get::<Option<f64>,_>("progress"),"error":row.get::<Option<String>,_>("error"),"created_at":row.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),"finished_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("finished_at"),"expires_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("expires_at"),"download_url":if state=="completed" {Some(format!("/api/jobs/{id}/clip"))}else{None}})).into_response())
+    let download_url = if state == "completed" {
+        Some(format!("/api/jobs/{id}/clip"))
+    } else {
+        None
+    };
+    Ok(Json(json!({
+        "id": id,
+        "state": state,
+        "mode": row.get::<String, _>("mode"),
+        "phase": row.get::<String, _>("phase"),
+        "progress": row.get::<Option<f64>, _>("progress"),
+        "error": row.get::<Option<String>, _>("error"),
+        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
+        "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
+        "download_url": download_url,
+    }))
+    .into_response())
 }
+
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
     let permit = app
         .downloads
         .clone()
         .try_acquire_owned()
         .map_err(|_| error(StatusCode::TOO_MANY_REQUESTS, "download capacity reached"))?;
-    let row=sqlx::query("SELECT j.state,j.mode,octet_length(c.content)::bigint AS size FROM jobs j LEFT JOIN clips c ON c.job_id=j.id WHERE j.id=$1 AND (j.expires_at IS NULL OR j.expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
+    let row = sqlx::query(
+        r#"
+        SELECT j.state, j.mode, octet_length(c.content)::bigint AS size
+        FROM jobs j
+        LEFT JOIN clips c ON c.job_id = j.id
+        WHERE j.id = $1
+          AND (j.expires_at IS NULL OR j.expires_at > now())
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| error(StatusCode::NOT_FOUND, "job not found"))?;
     if row.get::<String, _>("state") != "completed" {
         return Err(error(StatusCode::CONFLICT, "clip is not ready"));
     }
@@ -162,11 +210,13 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     }
     Ok(response)
 }
+
 fn number(name: &str, default: u64) -> u64 {
     std::env::var(name)
         .map(|v| v.parse::<u64>().expect("invalid positive integer setting"))
         .unwrap_or(default)
 }
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -233,11 +283,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = axum::serve(listener, router).with_graceful_shutdown(async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM handler");
-        tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
     });
     tokio::select! {
-        result=server=>{result?;},
-        _=&mut worker=>{return Err("download worker stopped".into());}
+        result = server => { result?; }
+        _ = &mut worker => { return Err("download worker stopped".into()); }
     }
     worker.abort();
     let _ = worker.await;

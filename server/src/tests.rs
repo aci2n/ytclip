@@ -11,6 +11,7 @@ fn identifiers_are_random_v4() {
     assert_eq!(a.get_version_num(), 4);
     assert_ne!(a, b);
 }
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL; run make test-db"]
 async fn database_api() {
@@ -34,6 +35,7 @@ async fn database_api() {
         .unwrap();
     result.unwrap();
 }
+
 async fn check_api(pool: PgPool) {
     let token = "a".repeat(64);
     let key = Uuid::new_v4();
@@ -57,8 +59,12 @@ async fn check_api(pool: PgPool) {
         },
     };
     let router = router(app);
-    let body =
-        r#"{"url":"https://youtu.be/abcdefghijk","start_ms":0,"end_ms":1000,"mode":"video"}"#;
+    let body = r#"{
+        "url": "https://youtu.be/abcdefghijk",
+        "start_ms": 0,
+        "end_ms": 1000,
+        "mode": "video"
+    }"#;
     let submit = |auth: bool| {
         let mut r = Request::post("/api/jobs").header("content-type", "application/json");
         if auth {

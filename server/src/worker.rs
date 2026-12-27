@@ -13,6 +13,7 @@ async fn phase(pool: &PgPool, id: Uuid, value: &str) -> Result<(), sqlx::Error> 
         .await?;
     Ok(())
 }
+
 async fn command(
     program: &str,
     args: &[String],
@@ -45,26 +46,55 @@ async fn command(
     let mut open = true;
     loop {
         tokio::select! {
-            line=lines.next_line(), if open =>match line.map_err(|e|e.to_string())? {
-                Some(line)=>{
-                    if output.len()+line.len()>1024*1024{return Err("downloader output too large".into());}
-                    if let Some(raw)=line.strip_prefix("PROGRESS ") {if let Ok(v)=serde_json::from_str::<serde_json::Value>(raw){let pct=v["_percent_str"].as_str().and_then(|s|s.trim().trim_end_matches('%').parse::<f64>().ok());sqlx::query("UPDATE jobs SET progress=$2 WHERE id=$1").bind(id).bind(pct).execute(pool).await.map_err(|e|e.to_string())?;}}
-                    else{output.push_str(&line);output.push('\n');}
-                },None=>open=false
-            },
-            status=child.wait(), if !open => {
-                if !status.map_err(|e|e.to_string())?.success(){return Err("media subprocess failed; source may be unavailable or rate limited".into());}
+            line = lines.next_line(), if open => {
+                match line.map_err(|e| e.to_string())? {
+                    Some(line) => {
+                        if output.len() + line.len() > 1024 * 1024 {
+                            return Err("downloader output too large".into());
+                        }
+                        if let Some(raw) = line.strip_prefix("PROGRESS ") {
+                            if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
+                                let percent = value["_percent_str"]
+                                    .as_str()
+                                    .and_then(|s| s.trim().trim_end_matches('%').parse::<f64>().ok());
+                                sqlx::query("UPDATE jobs SET progress=$2 WHERE id=$1")
+                                    .bind(id)
+                                    .bind(percent)
+                                    .execute(pool)
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                            }
+                        } else {
+                            output.push_str(&line);
+                            output.push('\n');
+                        }
+                    }
+                    None => open = false,
+                }
+            }
+            status = child.wait(), if !open => {
+                if !status.map_err(|e| e.to_string())?.success() {
+                    return Err("media subprocess failed; source may be unavailable or rate limited".into());
+                }
                 break;
-            },
-            _=watchdog.tick()=>{
-                let mut total=0;let mut entries=tokio::fs::read_dir(dir).await.map_err(|e|e.to_string())?;
-                while let Some(e)=entries.next_entry().await.map_err(|e|e.to_string())?{total+=e.metadata().await.map_err(|e|e.to_string())?.len();}
-                if total>limit.saturating_mul(4){return Err("temporary storage limit exceeded".into());}
+            }
+            _ = watchdog.tick() => {
+                let mut total = 0;
+                let mut entries = tokio::fs::read_dir(dir)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
+                    total += entry.metadata().await.map_err(|e| e.to_string())?.len();
+                }
+                if total > limit.saturating_mul(4) {
+                    return Err("temporary storage limit exceeded".into());
+                }
             }
         }
     }
     Ok(output)
 }
+
 async fn process(
     pool: &PgPool,
     row: &sqlx::postgres::PgRow,
@@ -178,10 +208,25 @@ async fn process(
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-    sqlx::query("UPDATE jobs SET state='completed',phase='completed',progress=100,finished_at=now(),expires_at=now()+interval '7 days' WHERE id=$1").bind(id).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+    sqlx::query(
+        r#"
+        UPDATE jobs
+        SET state = 'completed',
+            phase = 'completed',
+            progress = 100,
+            finished_at = now(),
+            expires_at = now()+INTERVAL '7 days'
+        WHERE id = $1
+        "#,
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(())
 }
+
 pub async fn run(pool: PgPool) {
     if let Err(e) = run_inner(
         pool,
@@ -191,9 +236,10 @@ pub async fn run(pool: PgPool) {
     )
     .await
     {
-        tracing::error!(error=%e,"worker stopped");
+        tracing::error!(error = %e, "worker stopped");
     }
 }
+
 async fn run_inner(
     pool: PgPool,
     base: std::path::PathBuf,
@@ -207,7 +253,19 @@ async fn run_inner(
     if !acquired {
         return Err("another server worker is active".into());
     }
-    sqlx::query("UPDATE jobs SET state='failed',phase='failed',error='server restarted during processing',finished_at=now(),expires_at=now()+interval '7 days' WHERE state='running'").execute(&pool).await?;
+    sqlx::query(
+        r#"
+        UPDATE jobs
+        SET state = 'failed',
+            phase = 'failed',
+            error = 'server restarted during processing',
+            finished_at = now(),
+            expires_at = now()+INTERVAL '7 days'
+        WHERE state = 'running'
+        "#,
+    )
+    .execute(&pool)
+    .await?;
     if base.exists() {
         tokio::fs::remove_dir_all(&base).await?;
     }
@@ -216,7 +274,17 @@ async fn run_inner(
     let mut tasks = tokio::task::JoinSet::new();
     let mut gc = tokio::time::interval(Duration::from_secs(3600));
     loop {
-        tokio::select! {_=gc.tick()=>{sqlx::query("DELETE FROM jobs WHERE expires_at<=now()").execute(&pool).await?;sqlx::query("DELETE FROM submissions WHERE created_at<now()-interval '24 hours'").execute(&pool).await?;},_=tokio::time::sleep(Duration::from_millis(500))=>{}}
+        tokio::select! {
+            _ = gc.tick() => {
+                sqlx::query("DELETE FROM jobs WHERE expires_at<=now()")
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("DELETE FROM submissions WHERE created_at<now()-interval '24 hours'")
+                    .execute(&pool)
+                    .await?;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+        }
         sqlx::query("SELECT 1").execute(&mut *lock).await?;
         while let Some(result) = tasks.try_join_next() {
             result??;
@@ -224,18 +292,62 @@ async fn run_inner(
         if tasks.len() >= concurrency as usize {
             continue;
         }
-        let row=sqlx::query("UPDATE jobs SET state='running',phase='extracting' WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *").fetch_optional(&pool).await?;
+        let row = sqlx::query(
+            r#"
+            UPDATE jobs
+            SET state = 'running', phase = 'extracting'
+            WHERE id = (
+                SELECT id
+                FROM jobs
+                WHERE state = 'queued'
+                ORDER BY created_at
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING *
+            "#,
+        )
+        .fetch_optional(&pool)
+        .await?;
         if let Some(row) = row {
             let pool = pool.clone();
             let downloader = downloader.clone();
             let id: Uuid = row.get("id");
             let dir = base.join(id.to_string());
-            tasks.spawn(async move{
-            let result=async{tokio::fs::create_dir(&dir).await.map_err(|e|e.to_string())?;tokio::time::timeout(Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS",900)),process(&pool,&row,&dir,&downloader)).await.map_err(|_|"job timed out".to_string())?}.await;
-            if let Err(e)=result{sqlx::query("UPDATE jobs SET state='failed',phase='failed',error=$2,finished_at=now(),expires_at=now()+interval '7 days' WHERE id=$1").bind(id).bind(e).execute(&pool).await?;}
-            let _=tokio::fs::remove_dir_all(dir).await;
-            Ok::<(),sqlx::Error>(())
-        });
+            tasks.spawn(async move {
+                let result = async {
+                    tokio::fs::create_dir(&dir)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    tokio::time::timeout(
+                        Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS", 900)),
+                        process(&pool, &row, &dir, &downloader),
+                    )
+                    .await
+                    .map_err(|_| "job timed out".to_string())?
+                }
+                .await;
+
+                if let Err(error) = result {
+                    sqlx::query(
+                        r#"
+                        UPDATE jobs
+                        SET state = 'failed',
+                            phase = 'failed',
+                            error = $2,
+                            finished_at = now(),
+                            expires_at = now()+INTERVAL '7 days'
+                        WHERE id = $1
+                        "#,
+                    )
+                    .bind(id)
+                    .bind(error)
+                    .execute(&pool)
+                    .await?;
+                }
+                let _ = tokio::fs::remove_dir_all(dir).await;
+                Ok::<(), sqlx::Error>(())
+            });
         }
     }
 }
@@ -317,10 +429,20 @@ pub(crate) async fn test_queue(pool: PgPool) {
     let fake = format!(
         r#"#!/bin/sh
 case "$*" in
-*--dump-single-json*) printf '%s\n' '{{"duration":10,"is_live":false}}';;
-*failfailfai*) exit 9;;
-*--audio-format*) sleep 0.3; cp '{}' clip.opus;;
-*) sleep 0.3; cp '{}' clip.webm;;
+    *--dump-single-json*)
+        printf '%s\n' '{{"duration":10,"is_live":false}}'
+        ;;
+    *failfailfai*)
+        exit 9
+        ;;
+    *--audio-format*)
+        sleep 0.3
+        cp '{}' clip.opus
+        ;;
+    *)
+        sleep 0.3
+        cp '{}' clip.webm
+        ;;
 esac
 "#,
         audio_fixture.display(),
@@ -331,16 +453,44 @@ esac
         .await
         .unwrap();
     let stale = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,state) VALUES ($1,'https://youtu.be/abcdefghijk',0,1000,'video',false,'running')").bind(stale).execute(&pool).await.unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,state)
+        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', false, 'running')
+        "#,
+    )
+    .bind(stale)
+    .execute(&pool)
+    .await
+    .unwrap();
     // Existing admission tests left queued rows; clear them before exercising this worker.
     sqlx::query("DELETE FROM jobs WHERE state='queued'")
         .execute(&pool)
         .await
         .unwrap();
     for mode in ["video", "audio"] {
-        sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise) VALUES ($1,'https://youtu.be/abcdefghijk',0,1000,$2,false)").bind(Uuid::new_v4()).bind(mode).execute(&pool).await.unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
+            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2, false)
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(mode)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise) VALUES ($1,'https://youtu.be/failfailfai',0,1000,'video',false)").bind(Uuid::new_v4()).execute(&pool).await.unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
+        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video', false)
+        "#,
+    )
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
     let worker = tokio::spawn(run_inner(
         pool.clone(),
         root.join("jobs"),
@@ -354,16 +504,41 @@ esac
         }
     }
     let _abort = AbortWorker(worker.abort_handle());
-    let outcome=tokio::time::timeout(Duration::from_secs(15),async {
+    let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            let running:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='running' AND id<>$1").bind(stale).fetch_one(&pool).await.unwrap();assert!(running<=1);
-            let inconsistent:i64=sqlx::query_scalar("SELECT count(*) FROM jobs j JOIN clips c ON c.job_id=j.id WHERE state<>'completed'").fetch_one(&pool).await.unwrap();assert_eq!(inconsistent,0);
-            let complete:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='completed'").fetch_one(&pool).await.unwrap();
-            let failed:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='failed'").fetch_one(&pool).await.unwrap();
-            if complete==2 && failed==2{break;}
-            assert!(!worker.is_finished(),"worker unexpectedly stopped");tokio::time::sleep(Duration::from_millis(50)).await;
+            let running: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM jobs WHERE state='running' AND id<>$1",
+            )
+            .bind(stale)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(running <= 1);
+
+            let inconsistent: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM jobs j JOIN clips c ON c.job_id=j.id WHERE state<>'completed'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(inconsistent, 0);
+
+            let complete: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='completed'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let failed: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='failed'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if complete == 2 && failed == 2 {
+                break;
+            }
+            assert!(!worker.is_finished(), "worker unexpectedly stopped");
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await;
+    })
+    .await;
     worker.abort();
     let _ = worker.await;
     tokio::fs::remove_dir_all(root).await.unwrap();
@@ -391,7 +566,13 @@ mod tests {
     }
     #[test]
     fn output_validation() {
-        let probe = r#"{"streams":[{"codec_type":"audio","codec_name":"opus"},{"codec_type":"video","codec_name":"vp9"}],"format":{"format_name":"matroska,webm","duration":"2.05"}}"#;
+        let probe = r#"{
+            "streams": [
+                {"codec_type": "audio", "codec_name": "opus"},
+                {"codec_type": "video", "codec_name": "vp9"}
+            ],
+            "format": {"format_name": "matroska,webm", "duration": "2.05"}
+        }"#;
         assert!(verify(probe, false, 2., true).is_ok());
         assert!(verify(probe, true, 2., true).is_err());
         assert!(verify(&probe.replace("vp9", "h264"), false, 2., true).is_err());
@@ -417,7 +598,7 @@ mod tests {
     async fn timeout_kills_process_group() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         tokio::fs::create_dir(&dir).await.unwrap();
-        let args = vec!["-c".into(), "sleep 30 & echo $! > child.pid; wait".into()];
+        let args = vec!["-c".into(), "sleep 30 &\necho $! > child.pid\nwait".into()];
         let result = tokio::time::timeout(
             Duration::from_millis(500),
             command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 100),
@@ -443,7 +624,7 @@ mod tests {
         tokio::fs::create_dir(&dir).await.unwrap();
         let args = vec![
             "-c".into(),
-            "exec 1>&-; dd if=/dev/zero of=large bs=1024 count=1 2>/dev/null; sleep 30".into(),
+            "exec 1>&-\ndd if=/dev/zero of=large bs=1024 count=1 2>/dev/null\nsleep 30".into(),
         ];
         let result = tokio::time::timeout(
             Duration::from_secs(3),
