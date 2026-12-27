@@ -67,7 +67,7 @@ beforeEach(async () => {
 const control = (name) =>
   firefox.wait((name) => {
     const { shadowRoot } = document.body.lastElementChild;
-    return [...shadowRoot.querySelectorAll("button, a, input, span")].find(
+    return [...shadowRoot.querySelectorAll("button, a, input, span, summary")].find(
       (node) =>
         node.checkVisibility() &&
         (node.textContent === name || node.name === name),

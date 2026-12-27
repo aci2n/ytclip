@@ -185,7 +185,7 @@ const ClipStyles = `
   label,
   .quick,
   .details,
-  .heading {
+  .history > summary {
     color: #aaa;
     font-size: 12px;
   }
@@ -229,10 +229,21 @@ const ClipStyles = `
     display: none;
   }
 
+  .history > summary {
+    cursor: pointer;
+  }
+
+  .history > button {
+    width: 100%;
+    margin-top: 8px;
+  }
+
   .recent {
     display: grid;
     gap: 8px;
-    max-height: 260px;
+    /* About three clips. */
+    max-height: 200px;
+    margin-top: 8px;
     overflow-y: auto;
   }
 

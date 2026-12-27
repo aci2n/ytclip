@@ -122,14 +122,16 @@
   status.setAttribute("role", "status");
   const timeError = element("div", { className: "error" });
   timeError.setAttribute("role", "alert");
-  const recentTitle = element("div", {
-    className: "heading",
-    textContent: "Recent",
-    hidden: true,
-  });
   const recent = element("div", { className: "recent" });
   const recentError = element("div", { className: "error" });
   const showMore = button("Show more", clips.showMore);
+  const history = element(
+    "details",
+    { className: "history", hidden: true },
+    element("summary", { textContent: "Recent" }),
+    recent,
+    showMore,
+  );
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
   collapseButton.title = "Collapse (Esc or Alt+C)";
@@ -157,10 +159,8 @@
       submit,
     ),
     status,
-    recentTitle,
     recentError,
-    recent,
-    showMore,
+    history,
   );
   const pill = button("Clip", expand, "pill");
   pill.title = "Clip this video (Alt+C)";
@@ -353,6 +353,8 @@
   function expand() {
     handleNavigation();
     const opening = !expanded;
+    // Keep the panel small, unless there is a clip to follow or a result to see.
+    if (opening) history.open = clips.hasPending() || Boolean(result);
     expanded = true;
     result = "";
     if (opening && startFresh) {
@@ -512,7 +514,7 @@
       next = row.node;
       row.update(job);
     }
-    recentTitle.hidden = jobs.length === 0;
+    history.hidden = jobs.length === 0;
     showMore.hidden = !clips.canShowMore();
     recentError.textContent = clips.error();
   }

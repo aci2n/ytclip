@@ -577,7 +577,7 @@ const ClipStyles = `
   label,
   .quick,
   .details,
-  .heading {
+  .history > summary {
     color: #aaa;
     font-size: 12px;
   }
@@ -621,10 +621,21 @@ const ClipStyles = `
     display: none;
   }
 
+  .history > summary {
+    cursor: pointer;
+  }
+
+  .history > button {
+    width: 100%;
+    margin-top: 8px;
+  }
+
   .recent {
     display: grid;
     gap: 8px;
-    max-height: 260px;
+    /* About three clips. */
+    max-height: 200px;
+    margin-top: 8px;
     overflow-y: auto;
   }
 
@@ -838,14 +849,16 @@ const ClipStyles = `
   status.setAttribute("role", "status");
   const timeError = element("div", { className: "error" });
   timeError.setAttribute("role", "alert");
-  const recentTitle = element("div", {
-    className: "heading",
-    textContent: "Recent",
-    hidden: true,
-  });
   const recent = element("div", { className: "recent" });
   const recentError = element("div", { className: "error" });
   const showMore = button("Show more", clips.showMore);
+  const history = element(
+    "details",
+    { className: "history", hidden: true },
+    element("summary", { textContent: "Recent" }),
+    recent,
+    showMore,
+  );
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
   collapseButton.title = "Collapse (Esc or Alt+C)";
@@ -873,10 +886,8 @@ const ClipStyles = `
       submit,
     ),
     status,
-    recentTitle,
     recentError,
-    recent,
-    showMore,
+    history,
   );
   const pill = button("Clip", expand, "pill");
   pill.title = "Clip this video (Alt+C)";
@@ -1069,6 +1080,8 @@ const ClipStyles = `
   function expand() {
     handleNavigation();
     const opening = !expanded;
+    // Keep the panel small, unless there is a clip to follow or a result to see.
+    if (opening) history.open = clips.hasPending() || Boolean(result);
     expanded = true;
     result = "";
     if (opening && startFresh) {
@@ -1228,7 +1241,7 @@ const ClipStyles = `
       next = row.node;
       row.update(job);
     }
-    recentTitle.hidden = jobs.length === 0;
+    history.hidden = jobs.length === 0;
     showMore.hidden = !clips.canShowMore();
     recentError.textContent = clips.error();
   }

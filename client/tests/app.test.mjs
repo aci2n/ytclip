@@ -568,6 +568,24 @@ test("history follows server order and progress keeps existing rows", async () =
   assert.equal(s.timers.size, 1);
 });
 
+test("recent clips stay collapsed unless there is one to follow", async () => {
+  const server = [job("a", "completed")];
+  const s = setup({ key: "secret" }, server);
+  const history = s.find((node) => node.tag === "details");
+  assert.equal(history.hidden, true);
+  s.open();
+  await flush();
+  assert.equal(history.hidden, false);
+  assert.equal(history.open, false);
+  await s.byText("30s").onclick();
+  s.open();
+  assert.equal(history.open, true);
+  await flush();
+  s.byText("–").onclick();
+  s.open();
+  assert.equal(history.open, false);
+});
+
 test("a full page of clips can be extended", async () => {
   const server = Array.from({ length: 20 }, (_, i) => job(`${i}`, "completed"));
   const s = setup({ key: "secret" }, server);
