@@ -119,6 +119,7 @@ function setup(saved = {}, server = [], respond) {
     ad: false,
     querySelector(selector) {
       if (selector === "#movie_player.ad-showing") return this.ad ? {} : null;
+      if (selector === "#shorts-player.ad-showing") return null;
       return selector === "#shorts-player video" ? shortsVideo : video;
     },
     addEventListener: (name, listener) => (listeners[name] = listener),
@@ -593,6 +594,15 @@ test("preview plays the range once and lets the user leave it", async () => {
   assert.equal(s.video.paused, false);
   assert.equal(s.video.listeners.size, 0);
 
+  // An ad's own times must not end the preview.
+  await s.byText("Preview").onclick();
+  s.document.ad = true;
+  s.video.playTo(0);
+  s.document.ad = false;
+  s.video.playTo(45);
+  s.video.playTo(50);
+  assert.equal(s.video.paused, true);
+
   await s.byText("Preview").onclick();
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
   assert.equal(s.video.listeners.size, 0);
@@ -628,4 +638,37 @@ test("sharing the title is off unless chosen", async () => {
     const { data } = s.requests.findLast(({ method }) => method === "POST");
     assert.equal(JSON.parse(data).share_title, checked);
   }
+});
+
+test("previewing a whole looping video plays it once", async () => {
+  const s = setup();
+  s.open();
+  s.field("start").value = "0:00";
+  s.field("end").value = "0:10";
+  await s.byText("Preview").onclick();
+  s.video.playTo(5);
+  s.video.playTo(9.9);
+  assert.equal(s.video.paused, false);
+  s.video.playTo(0.1);
+  assert.equal(s.video.paused, true);
+});
+
+test("a watch page ad does not block Shorts", () => {
+  const s = setup();
+  s.document.ad = true;
+  s.navigate("https://www.youtube.com/shorts/abcdefghijk");
+  s.open();
+  assert.equal(s.field("start").value, "00:07");
+});
+
+test("deleting never sends the key to a previous server", async () => {
+  const s = setup({ key: "secret" }, [job("a", "completed")]);
+  s.open();
+  await flush();
+  s.storage.set("server", "https://clips.example");
+  s.storage.set("key", "other");
+  s.byText("Delete").onclick();
+  await flush();
+  assert.ok(s.requests.every(({ method }) => method !== "DELETE"));
+  assert.match(s.status.textContent, /server has changed/);
 });

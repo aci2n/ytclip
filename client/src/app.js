@@ -55,9 +55,9 @@
       return;
     }
     if (base === GM_getValue("server", DEFAULT_SERVER)) return;
-    GM_setValue("server", base);
-    // Never send one server's key to another.
+    // Clear the key first: other tabs must not send it to the new server.
     GM_setValue("key", "");
+    GM_setValue("server", base);
     resetClips();
     setKey();
   }
@@ -207,17 +207,18 @@
     return "";
   }
 
+  // YouTube can keep the hidden watch player around while showing a Short.
+  function player() {
+    return page.startsWith("/shorts/") ? "#shorts-player" : "#movie_player";
+  }
+
   function playerVideo() {
-    // YouTube can keep the hidden watch player around while showing a Short.
-    const player = page.startsWith("/shorts/")
-      ? "#shorts-player"
-      : "#movie_player";
-    return document.querySelector(`${player} video`);
+    return document.querySelector(`${player()} video`);
   }
 
   // Ads play in the same element as the video, with their own times.
   function adPlaying() {
-    return Boolean(document.querySelector("#movie_player.ad-showing"));
+    return Boolean(document.querySelector(`${player()}.ad-showing`));
   }
 
   function currentVideo() {
@@ -249,12 +250,17 @@
       const video = currentVideo();
       const { start_ms, end_ms } = selectedRange();
       timeError.textContent = "";
+      let previous = start_ms;
       const onTimeUpdate = () => {
+        if (adPlaying()) return;
         const ms = video.currentTime * 1000;
-        if (ms >= start_ms - 1000 && ms < end_ms) return;
+        // Shorts start over when they end.
+        const looped = previous >= end_ms - 1000 && ms < previous - 1000;
+        previous = ms;
+        if (!looped && ms >= start_ms - 1000 && ms < end_ms) return;
         stopPreview();
         // Further away, the user has moved to another part of the video.
-        if (ms >= end_ms && ms < end_ms + 1000) video.pause();
+        if (looped || (ms >= end_ms && ms < end_ms + 1000)) video.pause();
       };
       stopPreview = () => {
         video.removeEventListener("timeupdate", onTimeUpdate);
@@ -399,6 +405,10 @@
       : "Delete this clip? Its share link will stop working.";
     if (!confirm(question)) return;
     try {
+      // Another tab can have switched to a different server and key.
+      if (job.base !== GM_getValue("server", DEFAULT_SERVER)) {
+        throw Error("The clip server has changed");
+      }
       const key = GM_getValue("key", "");
       await api(job.base, `/api/jobs/${job.id}`, "DELETE", undefined, key);
       status.textContent = "";
