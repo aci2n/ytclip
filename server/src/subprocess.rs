@@ -77,7 +77,8 @@ pub async fn run(
                 }
                 if let Some(download) = &download {
                     if line.starts_with("CLIP_READY ") {
-                        download.status.send_replace(Status::phase("downloading"));
+                        // FFmpeg's progress, on the other pipe, can arrive first.
+                        download.status.send_modify(|status| status.phase = "downloading");
                     }
                 }
                 output.push_str(&line);
@@ -311,6 +312,25 @@ mod tests {
             assert!(!failure.detail.contains("secret"));
             assert_eq!(failure.detail.contains("private"), !authenticated);
         }
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn progress_read_before_the_ready_line_is_kept() {
+        let dir = temporary_directory();
+        let (status, updates) = watch::channel(Status::phase("extracting"));
+        let download = Download {
+            seconds: 2.,
+            authenticated: false,
+            status: &status,
+        };
+        let script = "echo out_time_us=1000000 >&2; sleep 0.2; echo CLIP_READY 10";
+        let args = ["-c".into(), script.into()];
+        run("/bin/sh", &args, &dir, 100, Some(download))
+            .await
+            .unwrap();
+        let Status { phase, progress } = *updates.borrow();
+        assert_eq!((phase, progress), ("downloading", Some(50.)));
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
