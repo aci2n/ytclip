@@ -1,75 +1,43 @@
 (() => {
-  const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
-  const MIN_DELAY = 1000;
-  const MAX_DELAY = 15000;
-  const MAX_LISTED = 100;
-  const api = (base, path, method = "GET", data, key) =>
-    new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        url: base + path,
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(key ? { Authorization: `Bearer ${key}` } : {}),
-        },
-        data: data ? JSON.stringify(data) : undefined,
-        timeout: 15000,
-        onload: (r) => {
-          let body;
-          try {
-            body = JSON.parse(r.responseText);
-          } catch {
-            // Proxies and routing errors do not always return JSON.
-          }
-          if (r.status < 400 && body) return resolve(body);
-          const message = body?.error || `Server error (HTTP ${r.status})`;
-          reject(Object.assign(Error(message), { status: r.status }));
-        },
-        onerror: () => reject(Error("Network error")),
-        ontimeout: () => reject(Error("Request timed out")),
-      });
-    });
+  const clips = createClips({
+    onChange: () => render(),
+    onFinished: (job) => announce(job.state === "completed" ? "ready" : "failed"),
+  });
+
   // Credentials use native dialogs, which YouTube's page cannot read.
   function setKey() {
     const key = prompt(
       "API key (stored privately by your userscript manager)",
-      GM_getValue("key", ""),
+      clips.key(),
     );
     if (key === null) return;
-    GM_setValue("key", key.trim());
     status.textContent = "";
-    resetClips();
+    forgetResults();
+    clips.setKey(key.trim());
+  }
+
+  // Results and lookups belong to the previous key or server.
+  function forgetResults() {
+    result = "";
+    prepared = "";
   }
 
   function setServer() {
     const server = prompt(
       "Clip server URL (HTTPS, or loopback HTTP)",
-      GM_getValue("server", DEFAULT_SERVER),
+      clips.server(),
     );
     if (server === null) return;
-    let base;
     try {
-      base = ClipCore.server(server);
+      const base = ClipCore.server(server);
+      if (base === clips.server()) return;
+      forgetResults();
+      clips.setServer(base);
     } catch (error) {
       alert(error.message);
       return;
     }
-    if (base === GM_getValue("server", DEFAULT_SERVER)) return;
-    // Clear the key first: other tabs must not send it to the new server.
-    GM_setValue("key", "");
-    GM_setValue("server", base);
-    resetClips();
     setKey();
-  }
-
-  // Clips belong to the previous key or server.
-  function resetClips() {
-    jobs = [];
-    result = "";
-    prepared = "";
-    setPending([]);
-    render();
-    refresh();
   }
 
   // Construct the form using DOM APIs so it works with Trusted Types enforced.
@@ -127,10 +95,7 @@
   });
   const recent = element("div", { className: "recent" });
   const recentError = element("div", { className: "error" });
-  const showMore = button("Show more", () => {
-    limit = MAX_LISTED;
-    refresh();
-  });
+  const showMore = button("Show more", clips.showMore);
   const changeKey = button("API key", setKey, "link");
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
@@ -183,20 +148,12 @@
   }
 
   const rows = new Map();
-  let jobs = [];
-  let limit = 20;
-  // Remembered across page loads to resume polling and announce results.
-  let pendingIds = new Set(storedPending());
   let expanded = false;
   let startFresh = true;
   let result = "";
   let page = YouTube.page();
   // The page whose video the server was last told to look up.
   let prepared = "";
-  let timer;
-  let loading = false;
-  let reload = false;
-  let delay = MIN_DELAY;
   let stopPreview = () => {};
 
   function currentVideo() {
@@ -206,15 +163,12 @@
     return video;
   }
 
-  // Let the server look up the video while the user chooses the times. Clips work
-  // without this, so ignore failures.
+  // Look the video up while the user chooses the times, so the clip starts faster.
   function prepare() {
-    const key = GM_getValue("key", "");
-    if (!key || !page || prepared === page || YouTube.page() !== page) return;
+    if (!clips.key() || !page || prepared === page) return;
+    if (YouTube.page() !== page) return;
     prepared = page;
-    const base = GM_getValue("server", DEFAULT_SERVER);
-    const body = { url: location.href };
-    api(base, "/api/lookups", "POST", body, key).catch(() => {});
+    clips.lookup(location.href);
   }
 
   function capture(field) {
@@ -292,7 +246,7 @@
       capture(start);
     }
     render();
-    refresh();
+    clips.refresh();
   }
 
   // Shown by the pill until the panel is opened. A failure outranks a success.
@@ -319,16 +273,6 @@
       status.textContent = "";
     }
     render();
-  }
-
-  // Tabs share this list, so read it again before changing it.
-  function storedPending() {
-    return GM_getValue("pending", []);
-  }
-
-  function setPending(ids) {
-    pendingIds = new Set(ids);
-    GM_setValue("pending", [...pendingIds]);
   }
 
   function createRow(job) {
@@ -408,17 +352,12 @@
       : "Delete this clip? Its share link will stop working.";
     if (!confirm(question)) return;
     try {
-      // Another tab can have switched to a different server and key.
-      if (job.base !== GM_getValue("server", DEFAULT_SERVER)) {
-        throw Error("The clip server has changed");
-      }
-      const key = GM_getValue("key", "");
-      await api(job.base, `/api/jobs/${job.id}`, "DELETE", undefined, key);
+      await clips.remove(job);
       status.textContent = "";
     } catch (error) {
       status.textContent = `Could not delete the clip: ${error.message}`;
     }
-    refresh();
+    clips.refresh();
   }
 
   function describe(job) {
@@ -429,6 +368,7 @@
 
   // Update rows in place so polling never interrupts a click on another clip.
   function renderJobs() {
+    const jobs = clips.jobs();
     for (const [id, row] of rows) {
       if (jobs.some((job) => job.id === id)) continue;
       row.node.remove();
@@ -446,12 +386,13 @@
       row.update(job);
     }
     recentTitle.hidden = jobs.length === 0;
-    showMore.hidden = jobs.length < limit || limit === MAX_LISTED;
+    showMore.hidden = !clips.canShowMore();
+    recentError.textContent = clips.error();
   }
 
   function render() {
-    const clipping = pendingIds.size > 0;
-    const active = jobs.find(
+    const clipping = clips.hasPending();
+    const active = clips.jobs().find(
       (job) => ClipCore.isPending(job) && job.progress != null,
     );
     const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
@@ -459,69 +400,13 @@
     pill.className = `pill ${clipping ? "busy" : result}`;
     pill.hidden = expanded;
     form.hidden = !expanded;
-    const hasKey = Boolean(GM_getValue("key", ""));
+    const hasKey = Boolean(clips.key());
     setup.hidden = hasKey;
     changeKey.hidden = !hasKey;
     root.hidden =
       Boolean(document.fullscreenElement) ||
-      !(page || expanded || pendingIds.size > 0 || result);
+      !(page || expanded || clipping || result);
     renderJobs();
-  }
-
-  async function loadJobs() {
-    const key = GM_getValue("key", "");
-    if (!key) {
-      jobs = [];
-      setPending([]);
-      return;
-    }
-    const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
-    const path = `/api/jobs?limit=${limit}`;
-    const before = new Set(storedPending());
-    const list = await api(base, path, "GET", undefined, key);
-    if (
-      key !== GM_getValue("key", "") ||
-      base !== GM_getValue("server", DEFAULT_SERVER)
-    ) {
-      return;
-    }
-    jobs = list.jobs.map((job) => ({ ...job, base }));
-    for (const job of jobs) {
-      if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
-      announce(job.state === "completed" ? "ready" : "failed");
-    }
-    // The list can predate clips accepted while it was loading.
-    const added = storedPending().filter((id) => !before.has(id));
-    const listed = jobs.filter(ClipCore.isPending).map((job) => job.id);
-    setPending([...listed, ...added]);
-  }
-
-  // Load the clip list, then keep polling while any clip is pending.
-  async function refresh() {
-    clearTimeout(timer);
-    if (loading) {
-      reload = true;
-      return;
-    }
-    loading = true;
-    try {
-      await loadJobs();
-      recentError.textContent = "";
-      delay = MIN_DELAY;
-    } catch (error) {
-      recentError.textContent = `Could not load clips: ${error.message}`;
-      delay = Math.min(delay * 2, MAX_DELAY);
-      const { status } = error;
-      if (status >= 400 && status < 500 && status !== 429) setPending([]);
-    }
-    loading = false;
-    render();
-    if (reload) {
-      reload = false;
-      refresh();
-    } else if (pendingIds.size > 0) {
-      timer = setTimeout(refresh, delay);
-    }
   }
 
   async function submitClip(event) {
@@ -534,34 +419,22 @@
     submit.disabled = true;
     const submittedPage = page;
     try {
-      const key = GM_getValue("key", "");
-      if (!key) {
-        throw Error("Set your API key first");
-      }
-      const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
       const range = selectedRange();
       status.textContent = "Submitting";
-      const { id } = await api(
-        base,
-        "/api/jobs",
-        "POST",
-        {
-          url: location.href,
-          ...range,
-          mode: mode.value,
-          title: YouTube.title(),
-        },
-        key,
-      );
-      // Track accepted jobs even if the user has moved on.
-      setPending([...storedPending(), id]);
+      // Accepted clips are tracked even if the user has moved on.
+      await clips.create({
+        url: location.href,
+        ...range,
+        mode: mode.value,
+        title: YouTube.title(),
+      });
       render();
       if (page === submittedPage) {
         startFresh = true;
         status.textContent = "";
         collapse();
       }
-      refresh();
+      clips.refresh();
     } catch (error) {
       if (page === submittedPage) {
         status.textContent = error.message;
@@ -582,5 +455,5 @@
   document.addEventListener("fullscreenchange", render);
   document.body.append(host);
   render();
-  if (pendingIds.size > 0) refresh();
+  if (clips.hasPending()) clips.refresh();
 })();

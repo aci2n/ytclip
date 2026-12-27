@@ -29,6 +29,8 @@ function job(id, state = "running", details = {}) {
 // `server` is the job list the fake server returns; tests may change it.
 function setup(saved = {}, server = [], respond) {
   const storage = new Map(Object.entries(saved));
+  // What the user enters in the native dialogs; null cancels.
+  const answers = { key: "other", server: "https://clips.example" };
   const requests = [];
   const lookups = [];
   const copied = [];
@@ -130,7 +132,7 @@ function setup(saved = {}, server = [], respond) {
     document,
     location,
     prompt: (message) =>
-      message.startsWith("API") ? "other" : "https://clips.example",
+      message.startsWith("API") ? answers.key : answers.server,
     confirm: () => true,
     GM_setClipboard: (value) => copied.push(value),
     GM_registerMenuCommand: (name, listener) => (menu[name] = listener),
@@ -176,6 +178,7 @@ function setup(saved = {}, server = [], respond) {
     location,
     video,
     storage,
+    answers,
     requests,
     lookups,
     copied,
@@ -625,6 +628,27 @@ test("a key is never sent to another server", async () => {
     assert.match(request.url, /^https:\/\/clips\.example\//);
     assert.equal(request.headers.Authorization, "Bearer other");
   }
+});
+
+test("an unusable saved server can be replaced", async () => {
+  const s = setup({ key: "secret", server: "broken", pending: ["a"] }, [
+    job("a", "failed"),
+  ]);
+  await flush();
+  assert.equal(s.requests.length, 0);
+  s.answers.key = null;
+  s.setServer();
+  assert.equal(s.storage.get("server"), "https://clips.example");
+  assert.equal(s.storage.get("key"), "");
+});
+
+test("changing the server forgets the last result", async () => {
+  const s = setup({ key: "secret", pending: ["a"] }, [job("a", "failed")]);
+  await flush();
+  assert.equal(s.pill.textContent, "Clip failed");
+  s.answers.key = null;
+  s.setServer();
+  assert.equal(s.pill.textContent, "Clip");
 });
 
 test("times are not captured from ads", () => {

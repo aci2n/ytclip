@@ -16,7 +16,7 @@ make check
 
 `make bundle`, which the build and the client tests run first, concatenates the files listed in the Makefile's `CLIENT_SOURCES` to produce the readable, installable [userscript](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js). Commit the generated file together with source changes. Increment its `@version` for releases and push the rebuilt bundle to `master`. Both `@updateURL` and `@downloadURL` point to the raw GitHub userscript, so installed userscript managers can detect and download newer versions. `make check` verifies the committed bundle matches its source, and `make clean` preserves it.
 
-`src/youtube.js` holds everything that depends on YouTube's pages, with fallbacks for when they change. `src/core.js` holds pure functions.
+`src/youtube.js` holds everything that depends on YouTube's pages, with fallbacks for when they change. `src/clips.js` talks to the clip server and tracks the clips made with the key. `src/core.js` holds pure functions, and `src/app.js` the panel.
 
 Client unit tests use Node's built-in test runner and a small DOM/GM API fixture. `make test-browser` runs the main flows in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
 
