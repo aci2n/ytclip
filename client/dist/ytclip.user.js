@@ -285,6 +285,7 @@ const ClipStyles = `
   }
 
   #ytclip-button[hidden],
+  #ytclip-recent[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
@@ -306,6 +307,7 @@ const ClipStyles = `
     align-items: flex-end;
     gap: 8px;
     color: #f1f1f1;
+    color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
     pointer-events: none;
   }
@@ -352,6 +354,39 @@ const ClipStyles = `
     width: 480px;
     max-width: 100%;
     padding: 16px;
+  }
+
+  /* About four clips. */
+  #ytclip-recent {
+    max-height: 150px;
+    margin-bottom: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .ytclip-clip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+  }
+
+  .ytclip-clip a {
+    flex: 1;
+    overflow: hidden;
+    color: inherit;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ytclip-clip a:hover {
+    text-decoration: underline;
+  }
+
+  .ytclip-clip span {
+    color: #aaa;
+    white-space: nowrap;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */
@@ -451,7 +486,7 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
-  #ytclip-times button,
+  #ytclip-trimmer button,
   .ytclip-row a {
     flex: none;
     padding: 6px 10px;
@@ -469,18 +504,19 @@ const ClipStyles = `
     color: #3ea6ff;
   }
 
-  #ytclip-times button:hover,
+  #ytclip-trimmer button:hover,
+  #ytclip-recent-button[aria-expanded="true"],
   .ytclip-row a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
-  #ytclip-length + button {
+  #ytclip-trimmer #ytclip-clip-button {
     background: #f1f1f1;
     color: #0f0f0f;
     font-weight: 500;
   }
 
-  #ytclip-length + button:hover {
+  #ytclip-trimmer #ytclip-clip-button:hover {
     background: #d9d9d9;
   }
 `;
@@ -757,6 +793,72 @@ function createTrimmer(...buttons) {
     },
   };
 }
+// The latest clips of this key, in a list that is closed until it is needed.
+function createRecent() {
+  const list = element("div", { id: "ytclip-recent", hidden: true });
+  const button = action("Recent", {
+    id: "ytclip-recent-button",
+    title: "Show or hide your latest clips (r)",
+    onclick: () => toggle(),
+  });
+
+  function toggle(open = list.hidden) {
+    list.hidden = !open;
+    button.ariaExpanded = open;
+    refresh();
+  }
+
+  async function refresh() {
+    if (list.hidden) return;
+    if (!list.hasChildNodes()) list.append("Loading…");
+    try {
+      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
+      // The others are still being made or have failed.
+      const clips = jobs.filter(({ share_url }) => share_url).map(describe);
+      list.replaceChildren(...(clips.length ? clips : ["No clips yet"]));
+    } catch (error) {
+      list.replaceChildren(error.message);
+    }
+  }
+
+  function describe({ id, title, start_ms, end_ms, views, share_url }) {
+    const link = ClipServer.origin() + share_url;
+    const name = title || "Untitled video";
+    const range = [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000));
+    return element(
+      "div",
+      { className: "ytclip-clip" },
+      element("a", {
+        href: link,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: name,
+        title: `${name} (${views === 1 ? "1 view" : `${views} views`})`,
+      }),
+      element("span", { textContent: range.join("–") }),
+      action("Copy", {
+        onclick({ target }) {
+          GM_setClipboard(link);
+          target.textContent = "Copied";
+          setTimeout(() => (target.textContent = "Copy"), 2000);
+        },
+      }),
+      action("Delete", { onclick: () => remove(id) }),
+    );
+  }
+
+  async function remove(id) {
+    if (!confirm("Delete this clip? Its link will stop working.")) return;
+    try {
+      await ClipServer.request("DELETE", `/api/jobs/${id}`);
+    } catch (error) {
+      alert(error.message);
+    }
+    refresh();
+  }
+
+  return { list, button, toggle, refresh };
+}
 // One button in YouTube's player. The first click selects what was just played,
 // which can be adjusted, and the second one makes the clip.
 (() => {
@@ -787,10 +889,18 @@ function createTrimmer(...buttons) {
     onclick: ({ detail }) => detail < 2 && clip(),
   });
   button.append(scissors());
+  const recent = createRecent();
   const trimmer = createTrimmer(
-    action("Clip", { title: "Clip (x)", onclick: () => finish() }),
+    recent.button,
+    action("Clip", {
+      id: "ytclip-clip-button",
+      title: "Clip (x)",
+      onclick: () => finish(),
+    }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
+  // Above the bar, so that nothing moves when the list opens.
+  trimmer.node.prepend(recent.list);
   // The clips being made, then their links or errors.
   const rows = element("div", { id: "ytclip-rows", role: "status" });
   const bubble = element("div", { id: "ytclip-bubble" }, rows, trimmer.node);
@@ -843,6 +953,7 @@ function createTrimmer(...buttons) {
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
+    recent.toggle(false);
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(({ message }) => {
       expire(addRow(message));
@@ -874,6 +985,7 @@ function createTrimmer(...buttons) {
       // Another clip may have finished before its link was pasted.
       const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));
+      recent.refresh();
     } catch (error) {
       row.replaceChildren(error.message);
     }
@@ -933,6 +1045,7 @@ function createTrimmer(...buttons) {
     if (key === "escape") trimmer.leave();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
+    if (key === "r" && trimmer.selection) recent.toggle();
   }
 
   GM_registerMenuCommand("Set API key", setKey);

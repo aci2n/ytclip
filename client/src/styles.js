@@ -23,6 +23,7 @@ const ClipStyles = `
   }
 
   #ytclip-button[hidden],
+  #ytclip-recent[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
@@ -44,6 +45,7 @@ const ClipStyles = `
     align-items: flex-end;
     gap: 8px;
     color: #f1f1f1;
+    color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
     pointer-events: none;
   }
@@ -90,6 +92,39 @@ const ClipStyles = `
     width: 480px;
     max-width: 100%;
     padding: 16px;
+  }
+
+  /* About four clips. */
+  #ytclip-recent {
+    max-height: 150px;
+    margin-bottom: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .ytclip-clip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+  }
+
+  .ytclip-clip a {
+    flex: 1;
+    overflow: hidden;
+    color: inherit;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ytclip-clip a:hover {
+    text-decoration: underline;
+  }
+
+  .ytclip-clip span {
+    color: #aaa;
+    white-space: nowrap;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */
@@ -189,7 +224,7 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
-  #ytclip-times button,
+  #ytclip-trimmer button,
   .ytclip-row a {
     flex: none;
     padding: 6px 10px;
@@ -207,18 +242,19 @@ const ClipStyles = `
     color: #3ea6ff;
   }
 
-  #ytclip-times button:hover,
+  #ytclip-trimmer button:hover,
+  #ytclip-recent-button[aria-expanded="true"],
   .ytclip-row a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
-  #ytclip-length + button {
+  #ytclip-trimmer #ytclip-clip-button {
     background: #f1f1f1;
     color: #0f0f0f;
     font-weight: 500;
   }
 
-  #ytclip-length + button:hover {
+  #ytclip-trimmer #ytclip-clip-button:hover {
     background: #d9d9d9;
   }
 `;

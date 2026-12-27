@@ -28,10 +28,18 @@
     onclick: ({ detail }) => detail < 2 && clip(),
   });
   button.append(scissors());
+  const recent = createRecent();
   const trimmer = createTrimmer(
-    action("Clip", { title: "Clip (x)", onclick: () => finish() }),
+    recent.button,
+    action("Clip", {
+      id: "ytclip-clip-button",
+      title: "Clip (x)",
+      onclick: () => finish(),
+    }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
+  // Above the bar, so that nothing moves when the list opens.
+  trimmer.node.prepend(recent.list);
   // The clips being made, then their links or errors.
   const rows = element("div", { id: "ytclip-rows", role: "status" });
   const bubble = element("div", { id: "ytclip-bubble" }, rows, trimmer.node);
@@ -84,6 +92,7 @@
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
+    recent.toggle(false);
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(({ message }) => {
       expire(addRow(message));
@@ -115,6 +124,7 @@
       // Another clip may have finished before its link was pasted.
       const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));
+      recent.refresh();
     } catch (error) {
       row.replaceChildren(error.message);
     }
@@ -174,6 +184,7 @@
     if (key === "escape") trimmer.leave();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
+    if (key === "r" && trimmer.selection) recent.toggle();
   }
 
   GM_registerMenuCommand("Set API key", setKey);

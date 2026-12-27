@@ -48,11 +48,14 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 | **S** or **E** | Start or end the clip at the current moment |
 | **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
 | **X** | Make the clip |
+| **R** | Show or hide your recent clips |
 | **Esc** | Cancel |
 
 You can also type a time, such as 1:23 or 1:23.5.
 
-While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
+Click **Recent** to find your latest clips again. Click the title of one to open its page, or copy its link or delete it.
+
+While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be under **Recent**. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 
 Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an API key. The page's link preview shows the video's title and an image from the clip.
 

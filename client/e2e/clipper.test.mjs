@@ -43,8 +43,11 @@ const server = createServer(async (request, response) => {
   if (method === "POST" && url === "/api/jobs") {
     if (refusal) return response.writeHead(429).end(refusal);
     const id = `clip${jobs.length + 1}`;
-    jobs.unshift({ id, state: "running", progress: 42 });
+    jobs.unshift({ id, state: "running", progress: 42, ...JSON.parse(body) });
     return response.writeHead(202).end(JSON.stringify({ id }));
+  }
+  if (method === "DELETE") {
+    jobs = jobs.filter(({ id }) => url !== `/api/jobs/${id}`);
   }
   response.end(JSON.stringify({ jobs }));
 });
@@ -71,12 +74,17 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
+  firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
 });
 
 const complete = (id) => {
   const job = jobs.find((job) => job.id === id);
-  Object.assign(job, { state: "completed", share_url: `/c/${id}` });
+  Object.assign(job, {
+    state: "completed",
+    share_url: `/c/${id}`,
+    views: 0,
+  });
 };
 
 const seek = (seconds) =>
@@ -392,6 +400,65 @@ test("links that finish together are copied together", async () => {
   await shows("Link copiedOpen", "Link copiedOpen");
   const links = await firefox.run(() => copied.at(-1).split("\n"));
   assert.deepEqual(links, [`${origin}/c/clip1`, `${origin}/c/clip2`]);
+});
+
+test("recent clips are in a list that starts closed", async () => {
+  const lists = (...expected) =>
+    becomes(
+      () =>
+        firefox.run(() => {
+          const list = document.querySelector("#ytclip-recent");
+          return list.checkVisibility()
+            ? [...list.childNodes].map((node) => node.textContent)
+            : [];
+        }),
+      expected,
+    );
+  await seek(40.5);
+  for (let clip = 0; clip < 2; clip++) {
+    await firefox.press("x");
+    await selects("0:11", "0:41", "30 s");
+    await firefox.press("x");
+    await selects();
+    await seek(40.5);
+  }
+  complete("clip1");
+  await shows("Link copiedOpen", "Clipping 42%");
+  await firefox.press("x");
+  await lists();
+  await click("Recent");
+  // Only the finished one. The other one joins it later.
+  const row = "Example video0:11–0:41CopyDelete";
+  await lists(row);
+  complete("clip2");
+  await lists(row, row);
+  await click("Copy");
+  assert.equal(await firefox.run(() => copied.at(-1)), `${origin}/c/clip2`);
+  const links = () =>
+    [...document.querySelectorAll("#ytclip-recent a")].map(({ href }) => href);
+  assert.deepEqual(await firefox.run(links), [
+    `${origin}/c/clip2`,
+    `${origin}/c/clip1`,
+  ]);
+
+  // Deleting needs a confirmation.
+  await click("Delete");
+  await lists(row, row);
+  firefox.answer("");
+  await click("Delete");
+  await lists(row);
+  await click("Delete");
+  await lists("No clips yet");
+  assert.deepEqual(jobs, []);
+
+  await firefox.press("r");
+  await lists();
+  await firefox.press("r");
+  await lists("No clips yet");
+  await firefox.press("Escape");
+  await firefox.press("x");
+  await selects("0:12", "0:42", "30 s");
+  await lists();
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
