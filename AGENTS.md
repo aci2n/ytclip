@@ -1,6 +1,6 @@
 # Development
 Read spec.txt before changing behavior. Keep code small and readable.
-Rust lives in server/, modern JavaScript in client/, Quadlets in deploy/.
+Rust code, Cargo files and Containerfile live in server/; JavaScript source, tests and bundles live in client/. Quadlets and pyinfra live separately in ~/src/i2nfra. Keep root files limited to orchestration, guidance and docs.
 Use numbered SQLx migrations; never rewrite an applied migration.
 Run make test and make check for relevant changes; integration tests use disposable Podman PostgreSQL.
 No browser E2E tests or external YouTube downloads in automated tests.

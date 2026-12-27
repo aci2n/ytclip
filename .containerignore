@@ -1,4 +1,4 @@
 .git
-.cargo-cache
-target
+server/.cargo-cache
+server/target
 client

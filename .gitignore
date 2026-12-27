@@ -1,6 +1,5 @@
-/target/
+/server/target/
+/server/.cargo-cache/
 /client/dist/
 /node_modules/
 .env
-
-/.cargo-cache/

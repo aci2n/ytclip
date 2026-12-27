@@ -6,7 +6,7 @@ Creation requires an API key. Status and clip URLs are public bearer links with 
 
 ## Development
 
-Install stable Rust, Node.js 22+, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, VP9 and Opus support), and yt-dlp with its default dependencies and a supported JavaScript runtime. The server explicitly enables Node for yt-dlp. Pin deployed yt-dlp via the Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
+Install stable Rust, Node.js 22+, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, VP9 and Opus support), and yt-dlp with its default dependencies and a supported JavaScript runtime. The server explicitly enables Node for yt-dlp. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
 
 ```
 make build
@@ -15,22 +15,22 @@ make check
 make test-db
 ```
 
-`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. No browser E2E tests are used. `cargo test -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
+`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. No browser E2E tests are used. `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 
 Create a development database, export `DATABASE_URL`, then run:
 
 ```
-cargo run -- key issue personal
+make run RUN_ARGS='key issue personal'
 make run
 ```
 
 Startup and key commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. Revoke a key using its displayed ID:
 
 ```
-cargo run -- key revoke KEY_UUID
+make run RUN_ARGS='key revoke KEY_UUID'
 ```
 
-Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip this video** from the Tampermonkey menu. Set your server URL and API key, enter end time, select video/audio and optionally precise cutting. Start time defaults to playback position. Times accept seconds or `HH:MM:SS.sss`. The form remembers settings and the latest submitted job. Use Download once completed; the resulting URL can be shared independently of your API key. Tampermonkey may request connection/download permission. Chrome uses the same APIs but is not browser-tested.
+Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip this video** from the Tampermonkey menu. Use **Configure clip server and API key** in the Tampermonkey menu first; credentials stay in userscript storage and native dialogs, outside the YouTube page DOM. Enter end time, select video/audio and optionally precise cutting. Start time defaults to playback position. Times accept seconds or `HH:MM:SS.sss`. The form remembers settings and the latest submitted job. Use Download once completed; use **Copy share link** to share independently of your API key. Tampermonkey may request connection/download permission. Chrome uses the same APIs but is not browser-tested.
 
 ## HTTP API
 
@@ -65,20 +65,13 @@ All numeric settings must be positive and have startup validation. Limits apply 
 
 Per-key admission and global capacity checks run in one serialized database transaction. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads have bounded concurrency; configure request/connection limits and write timeouts at your HTTPS reverse proxy to protect public endpoints from excessive traffic and slow clients.
 
-## Rootless Podman deployment
+## Image build and push
 
-Build with `make container`. The image runs as UID 10001 and contains the server, Python/yt-dlp with EJS, FFmpeg/FFprobe and Node. No client assets or build toolchain are included. Quadlets assume PostgreSQL 18's `/var/lib/postgresql` volume layout.
+`make container` builds `localhost/ytclip:latest`; override `IMAGE` and `TAG` as needed.
+`make push HOST=i2n@i2nvps` builds the image and transfers it through SSH into the
+remote user's Podman image store. It does not restart or provision services.
 
-1. Enable the rootless user systemd manager (and lingering if needed).
-2. Copy `deploy/*.container`, `deploy/*.network`, and `deploy/*.volume` into `~/.config/containers/systemd/`.
-3. Copy executable `deploy/init-db.sh` into `~/.config/ytclip/init-db.sh`.
-4. Create three Podman secrets from files: `ytclip-postgres-password` (admin), `ytclip-database-password` (application role), and `ytclip-database-url` containing `postgresql://ytclip:URL_ENCODED_APP_PASSWORD@ytclip-postgres:5432/ytclip?sslmode=disable`. Use distinct random passwords and percent-encode the URL password. Do not commit those files.
-5. Run `systemctl --user daemon-reload` and `systemctl --user start ytclip-postgres.service ytclip.service`.
-6. Run `podman exec ytclip ytclip key issue personal` and save the key.
-7. Put an HTTPS reverse proxy in front of `127.0.0.1:8080`. The database has no published port and lives on an internal network; only the application joins both networks for outbound YouTube access.
-
-The database init script creates a nonsuperuser application role and runs only on first initialization of an empty volume. Changing secret files later does not rotate existing database passwords automatically. App resources default to 1 GiB RAM, two CPUs, 128 processes, and a 512 MiB temporary filesystem; adjust these alongside job limits. Inspect service errors with `journalctl --user -u ytclip` and `podman logs ytclip`.
-
-Backup with `podman exec ytclip-postgres pg_dump -U postgres -d ytclip -Fc > ytclip.dump`; verify using `pg_restore --list ytclip.dump`. To restore, stop the app, restore into a clean `ytclip` database owned by the application role using `pg_restore --no-owner --exit-on-error`, then start the app. Dumps contain clip content and API-key digests. Test restoration before relying on backups. Expiry remains enforced after restoration.
-
-For application updates, rebuild/load the image then restart `ytclip.service`. PostgreSQL major upgrades need an explicit backup/restore or reviewed upgrade procedure; do not change image major versions against an existing volume.
+Quadlets, PostgreSQL initialization, Caddy routing, secrets and pyinfra provisioning
+are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application and
+database configuration follow the existing i2nclip separation. No production deploy
+is performed by this repository's build/push targets.
