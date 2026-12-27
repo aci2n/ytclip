@@ -43,7 +43,7 @@ Everything under `/c` is public; everything under `/api` requires an API key.
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
 - `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has its state, phase, nullable percentage, timestamps, error, share URL, mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
-- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one.
+- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.

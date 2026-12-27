@@ -118,7 +118,6 @@ async fn list(
         .iter()
         .map(|row| {
             let mut job = job_json(row);
-            // The source stays private to the key: never show it under /c.
             job["title"] = json!(row.get::<Option<String>, _>("title"));
             job["url"] = json!(row.get::<String, _>("url"));
             job["start_ms"] = json!(row.get::<i64, _>("start_ms"));

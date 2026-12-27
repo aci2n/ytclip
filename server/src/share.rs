@@ -1,4 +1,4 @@
-//! Everything a share link makes public. Never show the source video here.
+//! Everything a share link makes public. Never show key details here.
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,
@@ -21,7 +21,7 @@ const POLICY: &str =
 pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
     let row = sqlx::query(
         r#"
-        SELECT mode, expires_at, title, thumbnail IS NOT NULL AS has_image
+        SELECT mode, expires_at, title, url, start_ms, end_ms, thumbnail IS NOT NULL AS has_image
         FROM jobs
         WHERE id = $1 AND state = 'completed' AND expires_at > now()
         "#,
@@ -39,6 +39,11 @@ pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respon
                 Format::of(&row),
                 row.get("expires_at"),
                 row.get("has_image"),
+                &Source {
+                    url: row.get("url"),
+                    start_ms: row.get("start_ms"),
+                    end_ms: row.get("end_ms"),
+                },
                 app.config.public_url.as_deref(),
             );
             (StatusCode::OK, html)
@@ -185,12 +190,34 @@ pub async fn clip(
     Ok(response)
 }
 
+/// The part of the YouTube video that a clip shows.
+struct Source {
+    url: String,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+/// Format like the userscript: 01:23, 01:23.5 or 01:02:03.
+fn timestamp(ms: i64) -> String {
+    let (hours, minutes, seconds) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+    let mut time = format!("{minutes:02}:{seconds:02}");
+    if hours > 0 {
+        time = format!("{hours:02}:{time}");
+    }
+    if ms % 1000 > 0 {
+        let fraction = format!("{:03}", ms % 1000);
+        time = format!("{time}.{}", fraction.trim_end_matches('0'));
+    }
+    time
+}
+
 fn clip_page(
     id: Uuid,
     title: &str,
     format: &Format,
     expires: DateTime<Utc>,
     has_image: bool,
+    source: &Source,
     public_url: Option<&str>,
 ) -> String {
     let title = escape(title);
@@ -198,6 +225,14 @@ fn clip_page(
     let content_type = format.content_type;
     let clip = format.clip_url(id);
     let expires = expires.format("%-d %B %Y, %H:%M UTC");
+    let range = format!(
+        "{}–{}",
+        timestamp(source.start_ms),
+        timestamp(source.end_ms)
+    );
+    let start = source.start_ms / 1000;
+    let source_url = escape(&format!("{}&t={start}s", source.url));
+    let source_name = escape(&source.url);
     let image = format!("/c/{id}/image.jpg");
     let poster = if has_image {
         format!(r#" poster="{image}""#)
@@ -229,10 +264,11 @@ fn clip_page(
     <meta property="og:site_name" content="ytclip">
     <meta property="og:type" content="website">
     <meta property="og:title" content="{title}">
-    <meta property="og:description" content="Available until {expires}">{media}"#
+    <meta property="og:description" content="{range}. Available until {expires}">{media}"#
     );
     let body = format!(
         r#"<{kind} controls preload="metadata"{poster} src="{clip}"></{kind}>
+    <p>{range} from <a href="{source_url}" rel="noopener noreferrer">{source_name}</a></p>
     <p>Available until {expires}. <a href="{clip}" download>Download</a></p>"#
     );
     document(&title, &metadata, &body)
@@ -300,12 +336,19 @@ mod tests {
             Format::find("audio").unwrap(),
             DateTime::UNIX_EPOCH,
             false,
+            &Source {
+                url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+                start_ms: 42_817,
+                end_ms: 3_723_500,
+            },
             Some("https://clips.example"),
         );
         assert!(!page.contains("<script"));
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);
         assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
         assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
+        assert!(page.contains("00:42.817–01:02:03.5 from"));
+        assert!(page.contains(r#"href="https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s""#));
         assert!(!page.contains("image.jpg"));
         assert!(page.contains("1 January 1970, 00:00 UTC"));
     }

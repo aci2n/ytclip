@@ -331,7 +331,7 @@ async fn check_api(pool: PgPool) {
     let jobs = value["jobs"].as_array().unwrap();
     let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
     assert_eq!(job["share_url"], format!("/c/{id}"));
-    // The share page shows the title and an image, never the source.
+    // The share page shows the title, an image and the source.
     let page = |id: Uuid| {
         let request = Request::get(format!("/c/{id}"))
             .body(Body::empty())
@@ -348,7 +348,8 @@ async fn check_api(pool: PgPool) {
     let (status, html) = page(id).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<h1>Example</h1>"));
-    assert!(!html.contains("abcdefghijk"));
+    assert!(html.contains("00:00–00:01 from"));
+    assert!(html.contains("watch?v=abcdefghijk&amp;t=0s"));
     let image = format!("/c/{id}/image.jpg");
     assert!(html.contains(&format!("https://clips.example{image}")));
     for (path, expected) in [

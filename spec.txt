@@ -63,14 +63,14 @@ Requirements:
 - limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
 - global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 16 concurrent public downloads, at most half of them for one clip. Reserve the maximum output size per admitted pending job.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
-- do not expose source URLs or API-key information in public job status. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
+- do not expose API-key information on share pages. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
 
 ## API and media
 - everything under /c is public; everything under /api requires an API key.
 - POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and an optional title. Return HTTP 202 with the UUID.
 - GET /api/jobs lists the unexpired jobs of the caller's API key, newest first, including the optional client-supplied title and the source URL.
 - DELETE /api/jobs/{id} deletes a job created with the caller's key. Its links stop working; a running job is cancelled.
-- GET /c/{id} is the public share page: a player, expiry and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg; never show the source URL.
+- GET /c/{id} is the public share page: a player, expiry and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg. Show the source video's URL, linked at the start time, and the clip's timestamps.
 - GET /c/{id}/clip.mp4 (or clip.opus) is used by the share page and link previews, not linked from the userscript. It returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
 - video output: H.264 video plus AAC audio in MP4 (.mp4), which play on most devices; audio-only output: Ogg Opus (.opus). Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
