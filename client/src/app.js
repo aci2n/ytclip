@@ -190,7 +190,7 @@
   let expanded = false;
   let startFresh = true;
   let result = "";
-  let page = currentPage();
+  let page = YouTube.page();
   // The page whose video the server was last told to look up.
   let prepared = "";
   let timer;
@@ -199,30 +199,9 @@
   let delay = MIN_DELAY;
   let stopPreview = () => {};
 
-  function currentPage() {
-    const url = new URL(location.href);
-    if (url.pathname === "/watch") return `watch:${url.searchParams.get("v")}`;
-    if (url.pathname.startsWith("/shorts/")) return url.pathname;
-    return "";
-  }
-
-  // YouTube can keep the hidden watch player around while showing a Short.
-  function player() {
-    return page.startsWith("/shorts/") ? "#shorts-player" : "#movie_player";
-  }
-
-  function playerVideo() {
-    return document.querySelector(`${player()} video`);
-  }
-
-  // Ads play in the same element as the video, with their own times.
-  function adPlaying() {
-    return Boolean(document.querySelector(`${player()}.ad-showing`));
-  }
-
   function currentVideo() {
-    if (adPlaying()) throw Error("Wait for the ad to finish");
-    const video = playerVideo() || document.querySelector("video");
+    if (YouTube.adPlaying()) throw Error("Wait for the ad to finish");
+    const video = YouTube.video();
     if (!video) throw Error("No video playing");
     return video;
   }
@@ -231,7 +210,7 @@
   // without this, so ignore failures.
   function prepare() {
     const key = GM_getValue("key", "");
-    if (!key || !page || prepared === page || currentPage() !== page) return;
+    if (!key || !page || prepared === page || YouTube.page() !== page) return;
     prepared = page;
     const base = GM_getValue("server", DEFAULT_SERVER);
     const body = { url: location.href };
@@ -249,7 +228,7 @@
   }
 
   function selectedRange() {
-    const duration = adPlaying() ? undefined : playerVideo()?.duration;
+    const duration = YouTube.adPlaying() ? undefined : YouTube.video()?.duration;
     return ClipCore.range(start.value, end.value, duration);
   }
 
@@ -263,7 +242,7 @@
       timeError.textContent = "";
       let previous = start_ms;
       const onTimeUpdate = () => {
-        if (adPlaying()) return;
+        if (YouTube.adPlaying()) return;
         const ms = video.currentTime * 1000;
         // Shorts start over when they end.
         const looped = previous >= end_ms - 1000 && ms < previous - 1000;
@@ -326,9 +305,9 @@
     render();
   }
 
-  // YouTube also reports navigation on initial load and for the same video.
+  // Also called without a change of video.
   function handleNavigation() {
-    const next = currentPage();
+    const next = YouTube.page();
     if (next !== page) {
       page = next;
       stopPreview();
@@ -548,7 +527,7 @@
   async function submitClip(event) {
     event.preventDefault();
     if (submit.disabled) return;
-    if (currentPage() !== page) {
+    if (YouTube.page() !== page) {
       handleNavigation();
       return;
     }
@@ -561,9 +540,6 @@
       }
       const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
       const range = selectedRange();
-      const title = document.title
-        .replace(/^\(\d+\+?\) /, "")
-        .replace(/ - YouTube$/, "");
       status.textContent = "Submitting";
       const { id } = await api(
         base,
@@ -573,7 +549,7 @@
           url: location.href,
           ...range,
           mode: mode.value,
-          title,
+          title: YouTube.title(),
         },
         key,
       );
@@ -602,7 +578,7 @@
   GM_registerMenuCommand("Set API key", setKey);
   GM_registerMenuCommand("Set clip server", setServer);
   GM_registerMenuCommand("Clip this video", expand);
-  document.addEventListener("yt-navigate-finish", handleNavigation);
+  YouTube.onNavigate(handleNavigation);
   document.addEventListener("fullscreenchange", render);
   document.body.append(host);
   render();

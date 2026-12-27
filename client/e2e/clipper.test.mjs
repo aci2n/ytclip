@@ -7,9 +7,7 @@ import { launch } from "./firefox.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const html = read("page.html");
-const script = ["core.js", "styles.js", "app.js"]
-  .map((name) => read(`../src/${name}`))
-  .join("\n");
+const script = read("../dist/ytclip.user.js");
 
 let firefox;
 let origin;

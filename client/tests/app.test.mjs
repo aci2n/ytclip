@@ -2,9 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-const source = ["core.js", "styles.js", "app.js"]
-  .map((p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8"))
-  .join("\n");
+const bundle = new URL("../dist/ytclip.user.js", import.meta.url);
+const source = readFileSync(bundle, "utf8");
 const BASE = "https://ytclip.i2n.duckdns.org";
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 

@@ -5,21 +5,22 @@ SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
-CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/styles.js client/src/app.js
+CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/youtube.js client/src/styles.js client/src/app.js
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
-.PHONY: build run test test-client test-browser check container test-db clean
-build:
+.PHONY: build bundle run test test-client test-browser check container test-db clean
+build: bundle
 	cargo build --manifest-path server/Cargo.toml --locked
+bundle:
 	mkdir -p client/dist
 	cat $(CLIENT_SOURCES) > $(CLIENT_BUNDLE)
 run:
 	cargo run --manifest-path server/Cargo.toml --bin ytclip -- $(RUN_ARGS)
 test: test-client
 	cargo test --manifest-path server/Cargo.toml --locked
-test-client:
+test-client: bundle
 	node --test client/tests/*.test.mjs
-test-browser:
+test-browser: bundle
 	node --test client/e2e/*.test.mjs
 check:
 	cargo fmt --manifest-path server/Cargo.toml --all -- --check
