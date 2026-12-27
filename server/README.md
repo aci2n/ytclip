@@ -1,6 +1,6 @@
 # ytclip server
 
-A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus or H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
+A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
 Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
@@ -8,7 +8,7 @@ Creation requires an API key. Share pages and clips are public bearer links with
 
 Run commands from the repository root. See [client development](../client/README.md) for userscript details.
 
-Install stable Rust, Node.js 22+, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, VP9 and Opus support), and yt-dlp with its default dependencies and a supported JavaScript runtime. The server explicitly enables Node for yt-dlp. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
+Install stable Rust, Node.js 22+, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and a supported JavaScript runtime. The server explicitly enables Node for yt-dlp. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
 
 ```
 make build
@@ -40,7 +40,7 @@ make run RUN_ARGS='key revoke KEY_UUID'
 
 Everything under `/c` is public; everything under `/api` requires an API key.
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with the `id`.
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
 - `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has its state, phase, nullable percentage, timestamps, error, download and share URLs, mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
 - `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one.

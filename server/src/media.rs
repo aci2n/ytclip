@@ -15,20 +15,10 @@ pub struct Format {
     audio_codec: &'static str,
 }
 
-static FORMATS: [Format; 3] = [
+static FORMATS: [Format; 2] = [
     Format {
         mode: "video",
-        selector: "bestvideo[vcodec^=vp9]+bestaudio[acodec=opus]/best[vcodec^=vp9][acodec=opus]",
-        conversion: &["--merge-output-format", "webm"],
-        source_file: "clip.webm",
-        extension: "mp4",
-        content_type: "video/mp4",
-        container: "mp4",
-        video_codec: Some("vp9"),
-        audio_codec: "opus",
-    },
-    Format {
-        mode: "compatible",
+        // H.264 and AAC play on more devices than VP9 and Opus.
         selector: "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]",
         conversion: &["--merge-output-format", "mkv"],
         source_file: "clip.mkv",
@@ -125,7 +115,7 @@ pub async fn trim(
         // Video can begin long after audio, so probe far enough to identify it.
         args.extend(["-analyzeduration", "60M", "-probesize", "100M"]);
         args.extend(["-ss", &start, "-i", &input, "-c", "copy"]);
-        args.extend(["-strict", "experimental", "-movflags", "+faststart"]);
+        args.extend(["-movflags", "+faststart"]);
     }
     let mut args: Vec<String> = args.into_iter().map(Into::into).collect();
     args.push(output.to_string_lossy().into_owned());
@@ -212,8 +202,8 @@ mod tests {
         };
         let probe = r#"{
             "streams": [
-                {"codec_type": "audio", "codec_name": "opus"},
-                {"codec_type": "video", "codec_name": "vp9"}
+                {"codec_type": "audio", "codec_name": "aac"},
+                {"codec_type": "video", "codec_name": "h264"}
             ],
             "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.05"}
         }"#;
@@ -225,7 +215,7 @@ mod tests {
         assert!(verify(&probe.replace("2.05", "0.05"), "video", 1., true).is_err());
         assert!(verify(probe, "video", 1.7, false).is_err());
         assert!(verify(probe, "audio", 2., false).is_err());
-        assert!(verify(&probe.replace("vp9", "h264"), "video", 2., false).is_err());
+        assert!(verify(&probe.replace("h264", "vp9"), "video", 2., false).is_err());
         assert!(verify(probe, "video", 10., false).is_err());
     }
 
@@ -235,37 +225,30 @@ mod tests {
         tokio::fs::create_dir(&dir).await.unwrap();
         // Audio leads by one second. The only keyframe is black; the picture
         // turns white two seconds later, exactly where the clip should start.
-        let source = dir.join("source.webm");
+        let source = dir.join("source.mkv");
         let status = tokio::process::Command::new("ffmpeg")
             .args(["-v", "error", "-f", "lavfi", "-i"])
             .arg("anullsrc=r=48000:cl=stereo:d=4")
             .args(["-itsoffset", "1", "-f", "lavfi", "-i"])
             .arg("color=c=black:s=64x64:r=10:d=3,drawbox=c=white:t=fill:enable='gte(t,2)'")
-            .args(["-map", "0", "-map", "1", "-c:a", "libopus"])
-            .args(["-c:v", "libvpx-vp9", "-g", "100"])
+            .args(["-map", "0", "-map", "1", "-c:a", "aac"])
+            .args(["-c:v", "libx264", "-g", "100"])
             .arg(&source)
             .status()
             .await
             .expect("FFmpeg required for media unit test");
         assert!(status.success());
-        let encode = |name: &str, codecs: &'static [&'static str]| {
-            let output = dir.join(name);
-            let mut command = tokio::process::Command::new("ffmpeg");
-            command.args(["-v", "error", "-i"]).arg(&source);
-            command.args(codecs).arg(&output);
-            async move {
-                assert!(command.status().await.unwrap().success());
-                output
-            }
-        };
-        let audio = encode("source.opus", &["-vn", "-c", "copy"]).await;
-        let h264 = ["-c:v", "libx264", "-g", "100", "-c:a", "aac"].as_slice();
-        let compatible = encode("source.mkv", h264).await;
-        for (path, mode) in [
-            (&audio, "audio"),
-            (&compatible, "compatible"),
-            (&source, "video"),
-        ] {
+        let audio = dir.join("source.opus");
+        let status = tokio::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&source)
+            .args(["-vn", "-c:a", "libopus"])
+            .arg(&audio)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        for (path, mode) in [(&audio, "audio"), (&source, "video")] {
             let format = Format::find(mode).unwrap();
             let clip = trim(path, format, 1., 1_000_000).await.unwrap();
             let probe = probe(&clip, 1_000_000).await.unwrap();

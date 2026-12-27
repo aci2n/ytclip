@@ -11,7 +11,7 @@ Components:
 - keeps clips for 7 days, with a gc job (in-process)
 - allow video+audio and audio-only exports
 - optional server-managed YouTube session via a YouTube-only Netscape cookie file in a mounted host directory. Application API keys are separate (see access decisions below).
-- codecs: vp9, opus; optionally h264, aac
+- codecs: h264 and aac for video, opus for audio only
 - clips: start and end at the requested times without re-encoding.
 - initla limits (configurable): 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
 - support range queries in clips? if feasible
@@ -67,12 +67,12 @@ Requirements:
 
 ## API and media
 - everything under /c is public; everything under /api requires an API key.
-- POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`compatible`/`audio`), and an optional title. A `precise` flag from older clients is ignored. Return HTTP 202 with the UUID.
+- POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and an optional title. Return HTTP 202 with the UUID.
 - GET /api/jobs lists the unexpired jobs of the caller's API key, newest first, including the optional client-supplied title and the source URL.
 - DELETE /api/jobs/{id} deletes a job created with the caller's key. Its links stop working; a running job is cancelled.
 - GET /c/{id} is the public share page: a player, expiry and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg; never show the source URL.
 - GET /c/{id}/clip.mp4 (or clip.opus) returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
-- video output: VP9 video plus Opus audio in MP4 (.mp4); `compatible` output: H.264 plus AAC in MP4; audio-only output: Ogg Opus (.opus). Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
+- video output: H.264 video plus AAC audio in MP4 (.mp4), which play on most devices; audio-only output: Ogg Opus (.opus). Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
 - YouTube authentication is configured through YOUTUBE_COOKIES_FILE. A missing file or empty Netscape header keeps it disabled. Copy a configured session into a mode-0600 writable job-local file, validate YouTube-only domains, write refreshed cookies back after each yt-dlp run, and restrict authenticated exports to public availability. Never expose cookie values in API responses or logs; use safe diagnostic categories for authenticated subprocesses. Provision the host directory and mount through i2nfra; seed or replace the session using the ytclip Makefile.
 - copy compatible source streams without re-encoding. Downloaded sections start early but end on time, so trim the start afterwards: hide it with an MP4 edit list, or drop audio packets. Frames before the start can remain in the file. Verify output container/codecs/duration/size before publication.

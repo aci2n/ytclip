@@ -19,7 +19,7 @@ impl Request {
             return Err(format!("Clips can be up to {} seconds long", max_ms / 1000));
         }
         if Format::find(&self.mode).is_none() {
-            return Err("mode must be video, compatible or audio".into());
+            return Err("mode must be video or audio".into());
         }
         self.title = self.title.take().and_then(|title| {
             let title: String = title
@@ -104,17 +104,6 @@ mod tests {
         for value in ["bytes=10-", "bytes=4-2", "bytes=-0", "bytes=0-1,3-4", "x"] {
             assert!(byte_range(value, 10).is_err());
         }
-    }
-    #[test]
-    fn ignores_fields_from_older_clients() {
-        let request = r#"{
-            "url": "https://youtu.be/abcdefghijk",
-            "start_ms": 0,
-            "end_ms": 1000,
-            "mode": "video",
-            "precise": true
-        }"#;
-        assert!(serde_json::from_str::<Request>(request).is_ok());
     }
     #[test]
     fn validation() {

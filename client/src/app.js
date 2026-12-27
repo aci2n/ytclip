@@ -100,12 +100,8 @@
   const mode = element(
     "select",
     { name: "mode" },
-    element("option", { value: "video", textContent: "Video + audio" }),
-    element("option", {
-      value: "compatible",
-      textContent: "Video (H.264, plays anywhere)",
-    }),
-    element("option", { value: "audio", textContent: "Audio" }),
+    element("option", { value: "video", textContent: "Video" }),
+    element("option", { value: "audio", textContent: "Audio only" }),
   );
   mode.setAttribute("aria-label", "Clip type");
   const submit = element("button", {
@@ -339,8 +335,7 @@
     const share = button(
       "Copy link",
       () => {
-        // Older servers have no share page.
-        GM_setClipboard(job.base + (job.share_url ?? job.download_url));
+        GM_setClipboard(job.base + job.share_url);
         status.textContent = "Share link copied";
       },
       "link",

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.4.0
+// @version      0.4.1
 // @description  Export short YouTube video or audio clips
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -423,12 +423,8 @@ const ClipStyles = `
   const mode = element(
     "select",
     { name: "mode" },
-    element("option", { value: "video", textContent: "Video + audio" }),
-    element("option", {
-      value: "compatible",
-      textContent: "Video (H.264, plays anywhere)",
-    }),
-    element("option", { value: "audio", textContent: "Audio" }),
+    element("option", { value: "video", textContent: "Video" }),
+    element("option", { value: "audio", textContent: "Audio only" }),
   );
   mode.setAttribute("aria-label", "Clip type");
   const submit = element("button", {
@@ -662,8 +658,7 @@ const ClipStyles = `
     const share = button(
       "Copy link",
       () => {
-        // Older servers have no share page.
-        GM_setClipboard(job.base + (job.share_url ?? job.download_url));
+        GM_setClipboard(job.base + job.share_url);
         status.textContent = "Share link copied";
       },
       "link",
