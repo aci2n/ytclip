@@ -69,8 +69,15 @@
       GM_getValue("server", "http://127.0.0.1:8080"),
     );
     const key = GM_getValue("key", "");
-    const start = element("input", { name: "start", required: true });
-    const end = element("input", { name: "end", required: true });
+    const timeField = (name) =>
+      element("input", {
+        name,
+        required: true,
+        placeholder: "MM:SS or HH:MM:SS",
+        size: 18,
+      });
+    const start = timeField("start");
+    const end = timeField("end");
     const mode = element(
       "select",
       { name: "mode" },
@@ -82,6 +89,45 @@
     const close = element("button", { type: "button", textContent: "Close" });
     const status = element("p");
     status.setAttribute("role", "status");
+    const timeError = element("p");
+    timeError.setAttribute("role", "alert");
+    function capture(field) {
+      const video = document.querySelector("video");
+      if (!video) {
+        timeError.textContent = "No video playing";
+        return;
+      }
+      try {
+        field.value = ClipCore.formatTime(video.currentTime);
+        timeError.textContent = "";
+      } catch (error) {
+        timeError.textContent = error.message;
+      }
+    }
+    for (const field of [start, end]) {
+      field.oninput = () => {
+        timeError.textContent = "";
+      };
+      field.onblur = () => {
+        if (!field.value) return;
+        try {
+          field.value = ClipCore.formatTime(ClipCore.time(field.value) / 1000);
+          timeError.textContent = "";
+        } catch (error) {
+          timeError.textContent = error.message;
+        }
+      };
+    }
+    const captureStart = element("button", {
+      type: "button",
+      textContent: "Use current time",
+      onclick: () => capture(start),
+    });
+    const captureEnd = element("button", {
+      type: "button",
+      textContent: "Use current time",
+      onclick: () => capture(end),
+    });
     const download = element("button", {
       type: "button",
       textContent: "Download",
@@ -101,8 +147,10 @@
         {},
         element("label", {}, "Start ", start),
         " ",
-        element("label", {}, "End ", end),
+        captureStart,
       ),
+      element("p", {}, element("label", {}, "End ", end), " ", captureEnd),
+      timeError,
       mode,
       " ",
       element("label", {}, precise, " Precise cut (slower)"),
@@ -115,9 +163,8 @@
     panel = element("dialog", {}, form);
     document.body.append(panel);
     panel.showModal();
-    start.value = String(
-      Math.floor(document.querySelector("video")?.currentTime || 0),
-    );
+    start.value = "00:00";
+    if (document.querySelector("video")) capture(start);
     const stop = () => {
       generation++;
       clearTimeout(timer);

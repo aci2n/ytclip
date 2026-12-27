@@ -33,7 +33,7 @@ Startup and key commands apply SQLx migrations. Save the displayed key: only its
 make run RUN_ARGS='key revoke KEY_UUID'
 ```
 
-Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip this video** from the Tampermonkey menu. Use **Configure clip server and API key** in the Tampermonkey menu first; credentials stay in userscript storage and native dialogs, outside the YouTube page DOM. Enter end time, select video/audio and optionally precise cutting. Start time defaults to playback position. Times accept seconds or `HH:MM:SS.sss`. The form remembers settings and the latest submitted job. Use Download once completed; use **Copy share link** to share independently of your API key. Tampermonkey may request connection/download permission. Chrome uses the same APIs but is not browser-tested.
+Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip this video** from the Tampermonkey menu. Use **Configure clip server and API key** in the Tampermonkey menu first; credentials stay in userscript storage and native dialogs, outside the YouTube page DOM. Enter end time, select video/audio and optionally precise cutting. Start time defaults to playback position. Times accept only `MM:SS` or `HH:MM:SS` with two digits per field. Use the capture buttons to set either boundary from current playback. The form remembers settings and the latest submitted job. Use Download once completed; use **Copy share link** to share independently of your API key. Tampermonkey may request connection/download permission. Chrome uses the same APIs but is not browser-tested.
 
 ## HTTP API
 

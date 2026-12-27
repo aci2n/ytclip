@@ -14,6 +14,7 @@ function setup(saved = {}, respond) {
     next = 0,
     removed = 0;
   let dialog;
+  let video = { currentTime: 42.8 };
   // Model the small DOM surface used by the userscript, with Trusted Types enforced.
   function createElement(tag) {
     return {
@@ -65,7 +66,7 @@ function setup(saved = {}, respond) {
           dialog = node;
         },
       },
-      querySelector: () => ({ currentTime: 42.8 }),
+      querySelector: () => video,
       addEventListener: (name, fn) => (listeners[name] = fn),
     },
     location: { href: "https://www.youtube.com/watch?v=abcdefghijk" },
@@ -96,6 +97,9 @@ function setup(saved = {}, respond) {
   vm.runInNewContext(source, context);
   return {
     open: () => menu(),
+    setPlaybackTime: (currentTime) => {
+      video.currentTime = currentTime;
+    },
     get form() {
       return dialog.querySelector("form");
     },
@@ -119,8 +123,8 @@ function setup(saved = {}, respond) {
 test("menu initializes playback and submits key only on creation", async () => {
   const s = setup({ key: "secret" });
   s.open();
-  assert.equal(s.form.elements.start.value, "42");
-  s.form.elements.end.value = "50";
+  assert.equal(s.form.elements.start.value, "00:42");
+  s.form.elements.end.value = "00:50";
   await s.form.onsubmit({ preventDefault() {} });
   await Promise.resolve();
   assert.equal(s.requests[0].headers.Authorization, "Bearer secret");
@@ -130,12 +134,15 @@ test("menu initializes playback and submits key only on creation", async () => {
   s.download.onclick();
   assert.equal(s.requests[2].url, "http://127.0.0.1:8080/api/jobs/job/clip");
   assert.equal(s.requests[2].headers, undefined);
-  assert.equal(s.form.querySelector("button").disabled, false);
+  assert.equal(
+    s.form.descendants().find((node) => node.type === "submit").disabled,
+    false,
+  );
 });
 test("invalid range sends no request", async () => {
   const s = setup({ key: "secret" });
   s.open();
-  s.form.elements.end.value = "1";
+  s.form.elements.end.value = "00:01";
   await s.form.onsubmit({ preventDefault() {} });
   assert.equal(s.requests.length, 0);
   assert.match(s.status.textContent, /End/);
@@ -180,7 +187,7 @@ test("superseded status response cannot replace a new clip", async () => {
     },
   );
   s.open();
-  s.form.elements.end.value = "50";
+  s.form.elements.end.value = "00:50";
   await s.form.onsubmit({ preventDefault() {} });
   await Promise.resolve();
   stale.onload({
@@ -218,7 +225,7 @@ test("an accepted job is saved even if the user navigates away", async () => {
     pending = request;
   });
   s.open();
-  s.form.elements.end.value = "50";
+  s.form.elements.end.value = "00:50";
   const submitting = s.form.onsubmit({ preventDefault() {} });
   s.listeners["yt-navigate-start"]();
   pending.onload({
@@ -243,10 +250,10 @@ test("an older accepted submission cannot replace a newer saved job", async () =
     }
   });
   s.open();
-  s.form.elements.end.value = "50";
+  s.form.elements.end.value = "00:50";
   const older = s.form.onsubmit({ preventDefault() {} });
   s.open();
-  s.form.elements.end.value = "60";
+  s.form.elements.end.value = "01:00";
   const newer = s.form.onsubmit({ preventDefault() {} });
   pending[1].onload({
     status: 202,
@@ -259,4 +266,35 @@ test("an older accepted submission cannot replace a newer saved job", async () =
   });
   await older;
   assert.equal(s.storage.get("lastJob").id, "newer");
+});
+
+test("capture buttons and blur formatting use valid timestamps", () => {
+  const s = setup();
+  s.open();
+  const buttons = s.form
+    .descendants()
+    .filter((node) => node.textContent === "Use current time");
+  s.setPlaybackTime(3723.9);
+  buttons[1].onclick();
+  assert.equal(s.form.elements.end.value, "01:02:03");
+  s.setPlaybackTime(25.9);
+  buttons[0].onclick();
+  assert.equal(s.form.elements.start.value, "00:25");
+  const start = s.form.elements.start;
+  start.value = "00:00:25";
+  start.onblur();
+  assert.equal(start.value, "00:25");
+  start.value = "25";
+  start.onblur();
+  const error = s.form.descendants().find((node) => node.role === "alert");
+  assert.match(error.textContent, /MM:SS/);
+});
+
+test("raw seconds are rejected before sending a job", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  s.form.elements.end.value = "50";
+  await s.form.onsubmit({ preventDefault() {} });
+  assert.equal(s.requests.length, 0);
+  assert.match(s.status.textContent, /MM:SS/);
 });

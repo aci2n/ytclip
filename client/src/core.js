@@ -18,16 +18,28 @@ const ClipCore = {
     return u.origin;
   },
   time(value) {
-    const fields = String(value).trim().split(":");
-    if (fields.length > 3 || fields.some((v) => !/^\d+(\.\d+)?$/.test(v)))
-      throw Error("Invalid time");
-    if (fields.slice(1).some((v) => Number(v) >= 60))
-      throw Error("Invalid time");
-    const ms = Math.round(
-      fields.reduce((n, v) => n * 60 + Number(v), 0) * 1000,
+    if (
+      (value.length !== 5 && value.length !== 8) ||
+      !/^(?:[0-9]{2}:)?[0-5][0-9]:[0-5][0-9]$/.test(value)
+    ) {
+      throw Error("Use MM:SS or HH:MM:SS");
+    }
+    return (
+      value
+        .split(":")
+        .reduce((seconds, part) => seconds * 60 + Number(part), 0) * 1000
     );
-    if (!Number.isSafeInteger(ms)) throw Error("Invalid time");
-    return ms;
+  },
+  formatTime(seconds) {
+    const total = Math.floor(seconds);
+    if (!Number.isFinite(total) || total < 0 || total >= 100 * 3600) {
+      throw Error("Playback time is outside the supported range");
+    }
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const parts = [minutes, total % 60];
+    if (hours > 0) parts.unshift(hours);
+    return parts.map((part) => String(part).padStart(2, "0")).join(":");
   },
   request(url, start, end, mode, precise) {
     const start_ms = this.time(start),

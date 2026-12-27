@@ -2,15 +2,52 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 const core = createRequire(import.meta.url)("../src/core.js");
-test("timestamps", () => {
-  assert.equal(core.time("1:02.5"), 62500);
-  assert.equal(core.time("0"), 0);
-  for (const s of ["", "-1", "1:60", "x", "1:2:3:4"])
-    assert.throws(() => core.time(s));
+test("only MM:SS and HH:MM:SS timestamps are accepted", () => {
+  assert.equal(core.time("01:02"), 62000);
+  assert.equal(core.time("00:00"), 0);
+  assert.equal(core.time("01:02:03"), 3723000);
+  for (const value of [
+    "",
+    "0",
+    "42",
+    "1:02",
+    "01:2",
+    "01:60",
+    "60:00",
+    "01:02.5",
+    "1:02:03",
+    "01:60:00",
+    "01:02:60",
+    " 01:02",
+    "01:02 ",
+    "01:02\n",
+    "01:02:03.5",
+    "-1:02",
+    "1:2:3:4",
+  ]) {
+    assert.throws(() => core.time(value), /MM:SS/);
+  }
 });
+
+test("format playback time as a valid timestamp", () => {
+  for (const [seconds, expected] of [
+    [0, "00:00"],
+    [42.8, "00:42"],
+    [3599, "59:59"],
+    [3600, "01:00:00"],
+    [3723.9, "01:02:03"],
+  ]) {
+    assert.equal(core.formatTime(seconds), expected);
+    assert.equal(core.time(expected), Math.floor(seconds) * 1000);
+  }
+});
+
 test("request range", () => {
-  assert.equal(core.request("url", "1", "2", "audio", false).end_ms, 2000);
-  assert.throws(() => core.request("url", "2", "1", "audio", false));
+  assert.equal(
+    core.request("url", "00:01", "00:02", "audio", false).end_ms,
+    2000,
+  );
+  assert.throws(() => core.request("url", "00:02", "00:01", "audio", false));
 });
 
 test("trusted server origins", () => {

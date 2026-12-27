@@ -78,7 +78,7 @@ Requirements:
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation
-- a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available.
+- a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
 - a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins.
 - show phase/progress/errors, offer download and copy-share-link actions, and remember the latest accepted job even if the menu closes before submission returns. Derive section download progress from FFmpeg output time.
 - invalidate stale polls on new submissions/navigation; back off transient failures and stop on permanent/terminal responses.
