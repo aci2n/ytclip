@@ -133,6 +133,27 @@ test("one click clips the last seconds", async () => {
   assert.deepEqual(firefox.errors, []);
 });
 
+test("a clip can be made with the keyboard alone", async () => {
+  await firefox.run(() => {
+    storage.key = "secret";
+    video.currentTime = 40;
+  });
+  await firefox.press("Alt", "c");
+  await control("start");
+  await firefox.press("ArrowDown");
+  await firefox.press("Shift", "ArrowDown");
+  await firefox.wait(() => video.currentTime === 38.9);
+  await firefox.run(() => (video.currentTime = 45));
+  await firefox.press("e");
+  await firefox.press("Enter");
+  await control("Clipping 42%");
+  const [{ body }] = posted("/api/jobs");
+  assert.deepEqual([body.start_ms, body.end_ms], [38900, 45000]);
+  // Only the modifier itself, pressed outside the panel, reached YouTube.
+  assert.deepEqual(await firefox.run(() => shortcuts), ["Alt"]);
+  assert.deepEqual(firefox.errors, []);
+});
+
 test("preview plays the selected range", async () => {
   await click("Clip");
   await click("end");

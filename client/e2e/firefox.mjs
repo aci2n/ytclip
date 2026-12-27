@@ -6,6 +6,15 @@ import { join } from "node:path";
 
 const TIMEOUT = 5000;
 
+// WebDriver's codes for keys without a character.
+const KEYS = {
+  Alt: "\uE00A",
+  ArrowDown: "\uE015",
+  ArrowUp: "\uE013",
+  Enter: "\uE007",
+  Shift: "\uE008",
+};
+
 export async function launch() {
   const profile = await mkdtemp(join(tmpdir(), "ytclip-firefox-"));
   const args = ["--headless", "--no-remote", "--remote-debugging-port", "0"];
@@ -140,6 +149,16 @@ async function connect(url) {
       ];
       const mouse = { type: "pointer", id: "mouse", actions };
       await send("input.performActions", { context, actions: [mouse] });
+    },
+    /** Press keys together, such as "Alt", "c". */
+    async press(...names) {
+      const values = names.map((name) => KEYS[name] ?? name);
+      const actions = [
+        ...values.map((value) => ({ type: "keyDown", value })),
+        ...values.reverse().map((value) => ({ type: "keyUp", value })),
+      ];
+      const keyboard = { type: "key", id: "keyboard", actions };
+      await send("input.performActions", { context, actions: [keyboard] });
     },
     async type(text) {
       const actions = [...text].flatMap((value) => [

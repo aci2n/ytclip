@@ -62,6 +62,14 @@ test("the last seconds end at the playback position", () => {
   assert.throws(() => core.lastRange(30, 0.9), /Play the video/);
 });
 
+test("nudged times stay within the video", () => {
+  assert.equal(core.nudge(5000, 1000, 60), 6000);
+  assert.equal(core.nudge(500, -1000, 60), 0);
+  assert.equal(core.nudge(59900, 1000, 60.5), 60500);
+  assert.equal(core.nudge(59900, 1000), 60900);
+  assert.equal(core.nudge(59900, 1000, Infinity), 60900);
+});
+
 test("trusted server origins", () => {
   assert.equal(core.server("https://clips.example/"), "https://clips.example");
   assert.equal(core.server("http://127.0.0.1:8080"), "http://127.0.0.1:8080");

@@ -5,6 +5,17 @@ import { readFileSync } from "node:fs";
 const bundle = new URL("../dist/ytclip.user.js", import.meta.url);
 const source = readFileSync(bundle, "utf8");
 const BASE = "https://ytclip.i2n.duckdns.org";
+// A key press. Tests can check whether the script handled it.
+const press = (key, details = {}) => ({
+  key,
+  handled: false,
+  target: { matches: () => false },
+  preventDefault() {
+    this.handled = true;
+  },
+  stopPropagation() {},
+  ...details,
+});
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function reply(request, body, status = 200) {
@@ -94,6 +105,9 @@ function setup(saved = {}, server = [], respond) {
       },
       removeAttribute(name) {
         delete this[name];
+      },
+      focus() {
+        document.activeElement = this;
       },
       setAttribute(name, value) {
         this[name] = value;
@@ -335,12 +349,87 @@ test("keys stay inside the panel and Escape collapses it", () => {
   const s = setup();
   s.open();
   let stopped = 0;
-  const event = (key) => ({ key, stopPropagation: () => stopped++ });
+  const event = (key) => press(key, { stopPropagation: () => stopped++ });
   s.root.listeners.keydown(event("k"));
   assert.equal(s.form.hidden, false);
   s.root.listeners.keydown(event("Escape"));
   assert.equal(s.form.hidden, true);
   assert.equal(stopped, 2);
+});
+
+test("letters control the panel but leave browser shortcuts alone", async () => {
+  const s = setup();
+  s.open();
+  s.video.currentTime = 50;
+  const save = press("s", { ctrlKey: true });
+  s.root.listeners.keydown(save);
+  assert.equal(save.handled, false);
+  assert.equal(s.field("start").value, "00:42.8");
+  s.root.listeners.keydown(press("s"));
+  s.video.currentTime = 60;
+  s.root.listeners.keydown(press("E"));
+  assert.equal(s.field("start").value, "00:50");
+  assert.equal(s.field("end").value, "01:00");
+  s.root.listeners.keydown(press("p"));
+  await flush();
+  assert.equal(s.video.currentTime, 50);
+  assert.equal(s.video.paused, false);
+});
+
+test("Alt+C toggles the panel on videos, except while typing", () => {
+  const s = setup();
+  const altC = (details) => {
+    const event = press("c", { altKey: true, ...details });
+    s.listeners.keydown(event);
+    return event.handled;
+  };
+  assert.equal(altC({ altKey: false }), false);
+  assert.equal(altC({ target: { matches: () => true } }), false);
+  assert.equal(s.form.hidden, true);
+  assert.equal(altC(), true);
+  assert.equal(s.form.hidden, false);
+  assert.equal(s.document.activeElement, s.field("start"));
+  assert.equal(altC({ key: "ç" }), true);
+  assert.equal(s.form.hidden, true);
+  s.document.fullscreenElement = {};
+  assert.equal(altC(), false);
+  s.document.fullscreenElement = null;
+  s.navigate("https://www.youtube.com/");
+  assert.equal(altC(), false);
+});
+
+test("arrow keys move a time and show its frame", () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  s.video.paused = false;
+  const start = s.field("start");
+  start.onkeydown(press("ArrowUp"));
+  assert.equal(start.value, "00:43.8");
+  assert.equal(s.video.currentTime, 43.8);
+  assert.equal(s.video.paused, true);
+  assert.equal(s.lookups.length, 1);
+  start.onkeydown(press("ArrowDown", { shiftKey: true }));
+  assert.equal(start.value, "00:43.7");
+  const left = press("ArrowLeft");
+  start.onkeydown(left);
+  assert.equal(left.handled, false);
+  assert.equal(start.value, "00:43.7");
+
+  // An empty field starts at the playback position.
+  const end = s.field("end");
+  end.onkeydown(press("ArrowUp"));
+  assert.equal(end.value, "00:43.7");
+  end.value = "x";
+  end.onkeydown(press("ArrowUp"));
+  assert.equal(end.value, "x");
+  assert.match(s.find((node) => node.role === "alert").textContent, /M:SS/);
+
+  // An ad must not be moved.
+  s.document.ad = true;
+  s.video.currentTime = 3;
+  start.onkeydown(press("ArrowUp"));
+  assert.equal(start.value, "00:44.7");
+  assert.equal(s.video.currentTime, 3);
 });
 
 test("Shorts capture time from the Shorts player", () => {

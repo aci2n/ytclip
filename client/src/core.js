@@ -60,6 +60,13 @@ const ClipCore = {
     if (end_ms < 1000) throw Error("Play the video first");
     return { start_ms: Math.max(0, end_ms - length * 1000), end_ms };
   },
+  // Move a time in milliseconds, staying within the video if its length is known.
+  nudge(ms, step, duration) {
+    const last = Number.isFinite(duration)
+      ? Math.floor(duration * 1000)
+      : Infinity;
+    return Math.max(0, Math.min(ms + step, last));
+  },
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";
   },

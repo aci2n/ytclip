@@ -1,6 +1,9 @@
 (() => {
   // Lengths in seconds of the clips that a single click creates.
   const QUICK_CLIPS = [15, 30, 60];
+  // How far the arrow keys move a time, in milliseconds.
+  const STEP = 1000;
+  const FINE_STEP = 100;
 
   const clips = createClips({
     onChange: () => render(),
@@ -65,18 +68,17 @@
       name,
       required: true,
       placeholder: "M:SS",
-      title: "M:SS or H:MM:SS, with optional decimals",
+      title:
+        "M:SS or H:MM:SS, with optional decimals. " +
+        "Up and Down move it by 1 second, with Shift by 0.1",
     });
   const start = timeField("start");
   const end = timeField("end");
 
   // A time with a button that replaces it with the playback position.
-  function timeControl(label, field) {
-    const now = button("Now", () => {
-      capture(field);
-      prepare();
-    });
-    now.title = `Set ${label.toLowerCase()} to the playback position`;
+  function timeControl(label, field, key) {
+    const now = button("Now", () => setNow(field));
+    now.title = `Set ${label.toLowerCase()} to the playback position (${key})`;
     now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
     return element(
       "div",
@@ -130,6 +132,9 @@
   const showMore = button("Show more", clips.showMore);
   const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
+  collapseButton.title = "Collapse (Esc or Alt+C)";
+  const previewButton = button("Preview", preview);
+  previewButton.title = "Play the selected range (P)";
 
   const form = element(
     "form",
@@ -140,15 +145,15 @@
     element(
       "div",
       { className: "times" },
-      timeControl("Start", start),
-      timeControl("End", end),
+      timeControl("Start", start, "S"),
+      timeControl("End", end, "E"),
     ),
     timeError,
     mode,
     element(
       "div",
       { className: "actions" },
-      button("Preview", preview),
+      previewButton,
       submit,
     ),
     status,
@@ -158,6 +163,7 @@
     showMore,
   );
   const pill = button("Clip", expand, "pill");
+  pill.title = "Clip this video (Alt+C)";
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
   host
@@ -167,7 +173,7 @@
   for (const type of ["keydown", "keypress", "keyup"]) {
     root.addEventListener(type, (event) => {
       event.stopPropagation();
-      if (type === "keydown" && event.key === "Escape") collapse();
+      if (type === "keydown") panelShortcut(event);
     });
   }
 
@@ -193,6 +199,71 @@
     if (YouTube.page() !== page) return;
     prepared = page;
     clips.lookup(location.href);
+  }
+
+  // No time or button needs these letters, so they work throughout the panel.
+  function panelShortcut(event) {
+    if (!expanded || event.ctrlKey || event.altKey || event.metaKey) return;
+    const actions = {
+      escape: collapse,
+      s: () => setNow(start),
+      e: () => setNow(end),
+      p: preview,
+    };
+    const action = actions[event.key.toLowerCase()];
+    if (!action) return;
+    event.preventDefault();
+    if (!event.repeat) action();
+  }
+
+  // Alt+C opens and closes the panel. On a Mac, it types "ç".
+  function pageShortcut(event) {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    if (!["c", "ç"].includes(event.key.toLowerCase())) return;
+    const { target } = event;
+    const typing =
+      target.isContentEditable || target.matches("input, textarea, select");
+    // The panel can only be used on video pages, outside fullscreen.
+    const available = expanded || YouTube.page();
+    if (typing || !available || document.fullscreenElement) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    if (expanded) return collapse();
+    expand();
+    start.focus();
+  }
+
+  function setNow(field) {
+    capture(field);
+    prepare();
+  }
+
+  // Move a time with the arrow keys and show its frame.
+  function nudge(field, event) {
+    const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+    if (!direction || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (!field.value.trim()) return setNow(field);
+    prepare();
+    stopPreview();
+    // An ad's position and length say nothing about the video.
+    const player = YouTube.adPlaying() ? null : YouTube.video();
+    try {
+      const step = direction * (event.shiftKey ? FINE_STEP : STEP);
+      const ms = ClipCore.time(field.value);
+      const seconds = ClipCore.nudge(ms, step, player?.duration) / 1000;
+      field.value = ClipCore.formatTime(seconds);
+      startFresh = false;
+      timeError.textContent = "";
+      if (!player) return;
+      player.pause();
+      player.currentTime = seconds;
+    } catch (error) {
+      timeError.textContent = error.message;
+    }
   }
 
   function capture(field) {
@@ -249,6 +320,7 @@
       startFresh = false;
       timeError.textContent = "";
     };
+    field.onkeydown = (event) => nudge(field, event);
     field.onblur = () => {
       if (!field.value) return;
       try {
@@ -501,6 +573,8 @@
   GM_registerMenuCommand("Clip this video", expand);
   YouTube.onNavigate(handleNavigation);
   document.addEventListener("fullscreenchange", render);
+  // Capture, to come before the panel and YouTube.
+  document.addEventListener("keydown", pageShortcut, true);
   document.body.append(host);
   render();
   if (clips.hasPending()) clips.refresh();
