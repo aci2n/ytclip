@@ -186,19 +186,6 @@ test("C clips once the times are complete", async () => {
   assert.deepEqual([body.start_ms, body.end_ms], [40000, 45000]);
 });
 
-test("V and A choose the clip type", async () => {
-  await firefox.press("Alt", "c");
-  await control("start");
-  const mode = () =>
-    document.body.lastElementChild.shadowRoot.querySelector("[name=mode]:checked")
-      .value;
-  assert.equal(await firefox.run(mode), "video");
-  await firefox.press("a");
-  assert.equal(await firefox.run(mode), "audio");
-  await firefox.press("v");
-  assert.equal(await firefox.run(mode), "video");
-});
-
 test("Tab goes straight from the start to the end time", async () => {
   await firefox.press("Alt", "c");
   await control("start");

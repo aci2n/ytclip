@@ -834,23 +834,16 @@ const ClipStyles = `
     );
   }
 
-  const radio = (value) =>
+  const modeOption = (value) =>
     element("input", { type: "radio", name: "mode", value });
-  const modeOption = (label, input) =>
-    element(
-      "label",
-      { title: `${label} clip (${label[0]})` },
-      input,
-      element("span", {}, ...hinted(label)),
-    );
-  const video = radio("video");
-  const audio = radio("audio");
+  const video = modeOption("video");
+  const audio = modeOption("audio");
   video.checked = true;
   const mode = element(
     "div",
     { className: "mode" },
-    modeOption("Video", video),
-    modeOption("Audio", audio),
+    element("label", {}, video, element("span", { textContent: "Video" })),
+    element("label", {}, audio, element("span", { textContent: "Audio" })),
   );
   mode.setAttribute("role", "radiogroup");
   mode.setAttribute("aria-label", "Clip type");
@@ -978,8 +971,6 @@ const ClipStyles = `
       escape: collapse,
       s: () => setNow(start),
       e: () => setNow(end),
-      v: () => (video.checked = true),
-      a: () => (audio.checked = true),
       p: preview,
       // Like Enter, this lets the browser check the fields first.
       c: () => form.requestSubmit(),
