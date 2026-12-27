@@ -79,6 +79,8 @@
   function timeControl(label, field, key) {
     const now = button("Now", () => setNow(field));
     now.title = `Set ${label.toLowerCase()} to the playback position (${key})`;
+    // Tab goes from one time to the next. S and E do the same as these buttons.
+    now.tabIndex = -1;
     now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
     return element(
       "div",
@@ -282,9 +284,13 @@
     }
   }
 
+  // Use whole seconds, and keep the current moment within the clip.
   function capture(field) {
     try {
-      field.value = ClipCore.formatTime(currentVideo().currentTime);
+      const { currentTime, duration } = currentVideo();
+      const round = field === end ? Math.ceil : Math.floor;
+      const seconds = ClipCore.wholeSeconds(currentTime, round, duration);
+      field.value = ClipCore.formatTime(seconds);
       startFresh = false;
       timeError.textContent = "";
     } catch (error) {

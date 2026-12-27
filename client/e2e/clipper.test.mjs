@@ -169,6 +169,14 @@ test("a clip can be made with the keyboard alone", async () => {
   assert.deepEqual(firefox.errors, []);
 });
 
+test("Tab goes straight from the start to the end time", async () => {
+  await firefox.press("Alt", "c");
+  await control("start");
+  await firefox.press("Tab");
+  const focused = () => document.body.lastElementChild.shadowRoot.activeElement;
+  assert.equal(await firefox.run(`() => (${focused})().name`), "end");
+});
+
 test("preview plays the selected range", async () => {
   await openPanel();
   await click("end");

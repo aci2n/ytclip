@@ -13,6 +13,7 @@ const KEYS = {
   ArrowUp: "\uE013",
   Enter: "\uE007",
   Shift: "\uE008",
+  Tab: "\uE004",
 };
 
 export async function launch() {

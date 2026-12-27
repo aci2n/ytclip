@@ -81,6 +81,13 @@ const ClipCore = {
     if (end_ms < 1000) throw Error("Play the video first");
     return { start_ms: Math.max(0, end_ms - length * 1000), end_ms };
   },
+  // A playback position in whole seconds, up to the end of the video.
+  wholeSeconds(seconds, round, duration) {
+    const last = Number.isFinite(duration)
+      ? Math.floor(duration * 1000) / 1000
+      : Infinity;
+    return Math.min(round(seconds), last);
+  },
   // Move a time in milliseconds, staying within the video if its length is known.
   nudge(ms, step, duration) {
     const last = Number.isFinite(duration)
@@ -806,6 +813,8 @@ const ClipStyles = `
   function timeControl(label, field, key) {
     const now = button("Now", () => setNow(field));
     now.title = `Set ${label.toLowerCase()} to the playback position (${key})`;
+    // Tab goes from one time to the next. S and E do the same as these buttons.
+    now.tabIndex = -1;
     now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
     return element(
       "div",
@@ -1009,9 +1018,13 @@ const ClipStyles = `
     }
   }
 
+  // Use whole seconds, and keep the current moment within the clip.
   function capture(field) {
     try {
-      field.value = ClipCore.formatTime(currentVideo().currentTime);
+      const { currentTime, duration } = currentVideo();
+      const round = field === end ? Math.ceil : Math.floor;
+      const seconds = ClipCore.wholeSeconds(currentTime, round, duration);
+      field.value = ClipCore.formatTime(seconds);
       startFresh = false;
       timeError.textContent = "";
     } catch (error) {

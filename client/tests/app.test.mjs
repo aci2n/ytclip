@@ -246,7 +246,7 @@ test("pill opens a non-modal form at the playback position", () => {
   s.pill.onclick();
   assert.equal(s.form.hidden, false);
   assert.equal(s.pill.hidden, true);
-  assert.equal(s.field("start").value, "00:42.8");
+  assert.equal(s.field("start").value, "00:42");
   assert.equal(s.requests.length, 0);
 });
 
@@ -260,8 +260,8 @@ test("set buttons capture times that survive collapsing", () => {
   s.byText("–").onclick();
   assert.equal(s.form.hidden, true);
   s.open();
-  assert.equal(s.field("start").value, "00:25.9");
-  assert.equal(s.field("end").value, "01:02:03.9");
+  assert.equal(s.field("start").value, "00:25");
+  assert.equal(s.field("end").value, "01:02:04");
 });
 
 test("blur normalizes valid times and reports invalid ones", () => {
@@ -285,7 +285,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   await flush();
   const creation = s.requests.find((request) => request.method === "POST");
   assert.equal(creation.headers.Authorization, "Bearer secret");
-  assert.equal(JSON.parse(creation.data).start_ms, 42800);
+  assert.equal(JSON.parse(creation.data).start_ms, 42000);
   assert.equal(JSON.parse(creation.data).title, "Example video");
   assert.equal(s.requests.at(-1).url, `${BASE}/api/jobs?limit=20`);
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
@@ -443,7 +443,7 @@ test("letters control the panel but leave browser shortcuts alone", async () => 
   const save = press("s", { ctrlKey: true });
   s.root.listeners.keydown(save);
   assert.equal(save.handled, false);
-  assert.equal(s.field("start").value, "00:42.8");
+  assert.equal(s.field("start").value, "00:42");
   s.root.listeners.keydown(press("s"));
   s.video.currentTime = 60;
   s.root.listeners.keydown(press("E"));
@@ -464,7 +464,7 @@ test("holding a shortcut runs it once", async () => {
   s.open();
   s.video.currentTime = 50;
   s.root.listeners.keydown(press("s", { repeat: true }));
-  assert.equal(s.field("start").value, "00:42.8");
+  assert.equal(s.field("start").value, "00:42");
 });
 
 test("Alt+C toggles the panel on videos, except while typing", () => {
@@ -497,16 +497,16 @@ test("arrow keys move a time and the video", () => {
   s.video.paused = false;
   const start = s.field("start");
   start.onkeydown(press("ArrowUp"));
-  assert.equal(start.value, "00:43.8");
-  assert.equal(s.video.currentTime, 43.8);
+  assert.equal(start.value, "00:43");
+  assert.equal(s.video.currentTime, 43);
   assert.equal(s.video.paused, false);
   assert.equal(s.lookups.length, 1);
   start.onkeydown(press("ArrowDown", { shiftKey: true }));
-  assert.equal(start.value, "00:43.7");
+  assert.equal(start.value, "00:42.9");
   const left = press("ArrowLeft");
   start.onkeydown(left);
   assert.equal(left.handled, false);
-  assert.equal(start.value, "00:43.7");
+  assert.equal(start.value, "00:42.9");
 
   // A paused video stays paused.
   s.video.paused = true;
@@ -517,7 +517,7 @@ test("arrow keys move a time and the video", () => {
   // An empty field starts at the playback position.
   const end = s.field("end");
   end.onkeydown(press("ArrowUp"));
-  assert.equal(end.value, "00:43.7");
+  assert.equal(end.value, "00:43");
   end.value = "x";
   end.onkeydown(press("ArrowUp"));
   assert.equal(end.value, "x");
@@ -527,7 +527,7 @@ test("arrow keys move a time and the video", () => {
   s.document.ad = true;
   s.video.currentTime = 3;
   start.onkeydown(press("ArrowUp"));
-  assert.equal(start.value, "00:44.7");
+  assert.equal(start.value, "00:43.9");
   assert.equal(s.video.currentTime, 3);
 });
 
@@ -967,7 +967,7 @@ test("times are not captured from ads", () => {
   s.document.ad = false;
   s.byText("–").onclick();
   s.open();
-  assert.equal(s.field("start").value, "00:42.8");
+  assert.equal(s.field("start").value, "00:42");
   assert.equal(alert.textContent, "");
 });
 
@@ -976,7 +976,7 @@ test("preview plays the range once and lets the user leave it", async () => {
   s.open();
   s.field("end").value = "0:50";
   await s.byText("Preview").onclick();
-  assert.equal(s.video.currentTime, 42.8);
+  assert.equal(s.video.currentTime, 42);
   s.video.playTo(49.9);
   assert.equal(s.video.paused, false);
   s.video.playTo(50.1);

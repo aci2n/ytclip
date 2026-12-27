@@ -62,6 +62,13 @@ test("the last seconds end at the playback position", () => {
   assert.throws(() => core.lastRange(30, 0.9), /Play the video/);
 });
 
+test("captured times are whole seconds within the video", () => {
+  assert.equal(core.wholeSeconds(42.8, Math.floor, 60.5), 42);
+  assert.equal(core.wholeSeconds(42.8, Math.ceil, 60.5), 43);
+  assert.equal(core.wholeSeconds(60.2, Math.ceil, 60.5), 60.5);
+  assert.equal(core.wholeSeconds(42.8, Math.ceil, NaN), 43);
+});
+
 test("nudged times stay within the video", () => {
   assert.equal(core.nudge(5000, 1000, 60), 6000);
   assert.equal(core.nudge(500, -1000, 60), 0);
