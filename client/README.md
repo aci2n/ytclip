@@ -2,7 +2,7 @@
 
 The root [user guide](../README.md) explains installation and everyday usage.
 
-The script targets Firefox with Tampermonkey and uses modern JavaScript and standard GM APIs. Violentmonkey's content-context metadata is included to support pages with strict CSP. Chrome and Violentmonkey have not been browser-tested. The UI is constructed using DOM APIs without assigning HTML strings, inside a shadow root that isolates its styles from YouTube.
+The script targets Firefox with Violentmonkey and uses modern JavaScript and standard GM APIs. Violentmonkey's content-context metadata is included to support pages with strict CSP. Tampermonkey and Chrome are optional and not regularly tested. The UI is constructed using DOM APIs without assigning HTML strings, inside a shadow root that isolates its styles from YouTube.
 
 ## Build and test
 

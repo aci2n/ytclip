@@ -1,6 +1,6 @@
 # ytclip server
 
-A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
+A small YouTube clip service with a Firefox-first userscript client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
 Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it while the clip exists. Jobs can be listed and deleted only with the key that created them. Clips have no expiry date; see [storage](#storage). Failed jobs are removed after seven days, when another job is submitted. Revoking a creation key does not revoke existing share links.
 

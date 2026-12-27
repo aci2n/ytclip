@@ -6,14 +6,14 @@ Create short video or audio clips from YouTube and share a link that plays direc
 
 ## 1. Install a userscript manager
 
-Choose one browser extension:
+Violentmonkey on Firefox is recommended:
 
 | | Firefox | Chrome |
 |---|---|---|
 | Violentmonkey | [Install](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/) | [Install](https://chromewebstore.google.com/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag) |
 | Tampermonkey | [Install](https://addons.mozilla.org/en-US/firefox/addon/tampermonkey/) | [Install](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
 
-Firefox with Tampermonkey is the primary supported setup. Other compatible userscript managers and Chrome may also work. On Chrome, enable **Allow User Scripts** in the extension's settings if requested ([instructions](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)).
+Tampermonkey, other compatible userscript managers and Chrome may also work. On Chrome, enable **Allow User Scripts** in the extension's settings if requested ([instructions](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)).
 
 ## 2. Install ytclip
 
