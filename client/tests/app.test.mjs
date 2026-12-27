@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-const source = ["core.js", "app.js"]
+const source = ["core.js", "styles.js", "app.js"]
   .map((p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8"))
   .join("\n");
 const BASE = "https://ytclip.i2n.duckdns.org";
@@ -35,7 +35,7 @@ function setup(saved = {}, respond) {
   const shortsVideo = { currentTime: 7 };
   let nextTimer = 0;
   let nextJob = 0;
-  let root;
+  let host;
 
   // Model the small DOM surface used by the userscript, with Trusted Types enforced.
   function createElement(tag) {
@@ -68,6 +68,13 @@ function setup(saved = {}, respond) {
       remove() {
         this.parent.children.splice(this.parent.children.indexOf(this), 1);
       },
+      attachShadow() {
+        this.shadow = createElement("shadow");
+        return this.shadow;
+      },
+      removeAttribute(name) {
+        delete this[name];
+      },
       setAttribute(name, value) {
         this[name] = value;
       },
@@ -91,7 +98,7 @@ function setup(saved = {}, respond) {
     createElement,
     body: {
       append(node) {
-        root = node;
+        host = node;
       },
     },
     querySelector: (selector) =>
@@ -129,10 +136,10 @@ function setup(saved = {}, respond) {
   };
   vm.runInNewContext(source, context);
 
-  const find = (match) => root.descendants().find(match);
+  const find = (match) => host.shadow.descendants().find(match);
   const byText = (text) => find((node) => node.textContent === text);
   return {
-    root,
+    root: find((node) => node.className === "root"),
     document,
     location,
     video,
@@ -144,10 +151,10 @@ function setup(saved = {}, respond) {
     find,
     byText,
     form: find((node) => node.tag === "form"),
-    pill: root.children[0],
+    pill: find((node) => node.className?.startsWith("pill")),
     status: find((node) => node.role === "status"),
     field: (name) => find((node) => node.name === name),
-    links: () => root.descendants().filter((node) => node.tag === "a"),
+    links: () => host.shadow.descendants().filter((node) => node.tag === "a"),
     jobs: () => storage.get("jobs") ?? [],
     open: () => menu["Clip this video"](),
     submit() {

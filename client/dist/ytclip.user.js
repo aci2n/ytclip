@@ -79,6 +79,233 @@ const ClipCore = {
   },
 };
 if (typeof module !== "undefined") module.exports = ClipCore;
+// Applied inside the panel's shadow root, isolated from YouTube's styles.
+const ClipStyles = `
+  /* Reset here: YouTube can still style the host, and its text styles inherit. */
+  .root {
+    all: initial;
+    display: block;
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 9999;
+    color: #f1f1f1;
+    color-scheme: dark;
+    font: 13px/1.4 Roboto, Arial, sans-serif;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  button,
+  input,
+  select {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: #3a3a3a;
+    color: inherit;
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:hover {
+    background: #4d4d4d;
+  }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid #3ea6ff;
+    outline-offset: 1px;
+  }
+
+  input {
+    width: 100%;
+    border-color: #4d4d4d;
+    background: #121212;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pill,
+  .panel {
+    border: 1px solid #4d4d4d;
+    background: #212121;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+  }
+
+  .pill {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 18px;
+    font-weight: 500;
+  }
+
+  .pill.busy {
+    border-color: #3ea6ff;
+  }
+
+  .pill.ready {
+    border-color: #2ba640;
+  }
+
+  .pill.failed {
+    border-color: #ff6b6b;
+  }
+
+  .panel {
+    display: grid;
+    gap: 12px;
+    width: 320px;
+    padding: 16px;
+    border-radius: 12px;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  .collapse {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+  }
+
+  .times {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+  }
+
+  label,
+  .details,
+  .heading {
+    color: #aaa;
+    font-size: 12px;
+  }
+
+  label input {
+    margin-top: 4px;
+    color: #f1f1f1;
+    font-size: 14px;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .primary {
+    background: #f1f1f1;
+    color: #0f0f0f;
+    font-weight: 500;
+  }
+
+  .primary:hover {
+    background: #d9d9d9;
+  }
+
+  .error {
+    color: #ff8a8a;
+  }
+
+  .error:empty,
+  .status:empty {
+    display: none;
+  }
+
+  .recent {
+    display: grid;
+    gap: 8px;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+
+  .job {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #2c2c2c;
+  }
+
+  .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .details {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .details .error {
+    flex-basis: 100%;
+  }
+
+  .range {
+    flex: none;
+    margin-right: auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .link {
+    flex: none;
+    height: auto;
+    padding: 0;
+    background: none;
+    color: #3ea6ff;
+    font: inherit;
+    text-decoration: none;
+  }
+
+  .link:hover {
+    background: none;
+    text-decoration: underline;
+  }
+
+  progress {
+    width: 100%;
+    height: 4px;
+    border: 0;
+    border-radius: 2px;
+    overflow: hidden;
+    background: #4d4d4d;
+    accent-color: #3ea6ff;
+  }
+
+  progress::-moz-progress-bar {
+    background: #3ea6ff;
+  }
+
+  progress:indeterminate::-moz-progress-bar {
+    background: transparent;
+  }
+`;
 (() => {
   const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
   const MIN_DELAY = 1000;
@@ -140,24 +367,21 @@ if (typeof module !== "undefined") module.exports = ClipCore;
     return node;
   }
 
-  function button(textContent, onclick) {
-    return element("button", { type: "button", textContent, onclick });
+  function button(textContent, onclick, className = "") {
+    return element("button", {
+      type: "button",
+      textContent,
+      onclick,
+      className,
+    });
   }
 
-  function styled(node, cssText) {
-    node.style.cssText = cssText;
-    return node;
-  }
-
-  const rowStyle =
-    "display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0;";
   const timeField = (name) =>
     element("input", {
       name,
       required: true,
       placeholder: "MM:SS",
       title: "MM:SS or HH:MM:SS",
-      size: 7,
     });
   const start = timeField("start");
   const end = timeField("end");
@@ -167,64 +391,49 @@ if (typeof module !== "undefined") module.exports = ClipCore;
     element("option", { value: "video", textContent: "Video + audio" }),
     element("option", { value: "audio", textContent: "Audio" }),
   );
-  const submit = element("button", { type: "submit", textContent: "Clip" });
-  const status = element("div");
+  mode.setAttribute("aria-label", "Clip type");
+  const submit = element("button", {
+    type: "submit",
+    textContent: "Clip",
+    className: "primary",
+  });
+  const status = element("div", { className: "status" });
   status.setAttribute("role", "status");
-  const timeError = element("div");
+  const timeError = element("div", { className: "error" });
   timeError.setAttribute("role", "alert");
-  const recentTitle = element("div", { textContent: "Recent", hidden: true });
-  const recent = element("div");
-  const collapseButton = button("–", collapse);
+  const recentTitle = element("div", {
+    className: "heading",
+    textContent: "Recent",
+    hidden: true,
+  });
+  const recent = element("div", { className: "recent" });
+  const collapseButton = button("–", collapse, "collapse");
   collapseButton.setAttribute("aria-label", "Collapse");
 
   const form = element(
     "form",
-    { onsubmit: submitClip },
-    styled(
-      element("div", {}, "YouTube clipper", collapseButton),
-      "display: flex; justify-content: space-between; font-weight: bold;",
-    ),
-    styled(
-      element(
-        "div",
-        {},
-        element("label", {}, "Start ", start),
-        button("Set start", () => capture(start)),
-      ),
-      rowStyle,
-    ),
-    styled(
-      element(
-        "div",
-        {},
-        element("label", {}, "End ", end),
-        button("Set end", () => capture(end)),
-      ),
-      rowStyle,
+    { className: "panel", onsubmit: submitClip },
+    element("div", { className: "header" }, "YouTube clipper", collapseButton),
+    element(
+      "div",
+      { className: "times" },
+      element("label", {}, "Start", start),
+      element("label", {}, "End", end),
+      button("Set start", () => capture(start)),
+      button("Set end", () => capture(end)),
     ),
     timeError,
-    styled(element("div", {}, mode, submit), rowStyle),
+    element("div", { className: "actions" }, mode, submit),
     status,
     recentTitle,
     recent,
   );
-  styled(recentTitle, "margin-top: 12px; font-weight: bold;");
-  styled(recent, "max-height: 240px; overflow-y: auto;");
-  styled(
-    form,
-    "box-sizing: border-box; width: 320px; padding: 12px; border: 1px solid #555; " +
-      "border-radius: 12px; background: #212121;",
-  );
-  const pill = styled(
-    button("Clip", expand),
-    "padding: 8px 14px; border: 1px solid #555; border-radius: 18px; " +
-      "background: #212121; color: #fff; font: inherit; cursor: pointer;",
-  );
-  const root = styled(
-    element("div", {}, pill, form),
-    "position: fixed; right: 16px; bottom: 16px; z-index: 9999; " +
-      "color: #fff; color-scheme: dark; font: 13px/1.4 sans-serif;",
-  );
+  const pill = button("Clip", expand, "pill");
+  const root = element("div", { className: "root" }, pill, form);
+  const host = element("div");
+  host
+    .attachShadow({ mode: "open" })
+    .append(element("style", { textContent: ClipStyles }), root);
   // Keep typing in the form from triggering YouTube's keyboard shortcuts.
   for (const type of ["keydown", "keypress", "keyup"]) {
     root.addEventListener(type, (event) => {
@@ -340,27 +549,49 @@ if (typeof module !== "undefined") module.exports = ClipCore;
     const url = () => job.base + job.download_url;
     const state = element("span");
     const openClip = element("a", {
+      className: "link",
       target: "_blank",
       rel: "noopener noreferrer",
       textContent: "Open",
     });
-    openClip.style.cssText = "color: #3ea6ff;";
-    const share = button("Copy link", () => {
-      GM_setClipboard(url());
-      status.textContent = "Share link copied";
-    });
-    const title = styled(
-      element("div", { textContent: job.title, title: job.title }),
-      "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+    const share = button(
+      "Copy link",
+      () => {
+        GM_setClipboard(url());
+        status.textContent = "Share link copied";
+      },
+      "link",
     );
-    const details = element("div", {}, `${job.range} `, state, openClip, " ", share);
-    const node = styled(element("div", {}, title, details), "margin-top: 8px;");
+    const progress = element("progress", { max: 100 });
+    const node = element(
+      "div",
+      { className: "job" },
+      element("div", {
+        className: "title",
+        textContent: job.title,
+        title: job.title,
+      }),
+      element(
+        "div",
+        { className: "details" },
+        element("span", { className: "range", textContent: job.range }),
+        state,
+        openClip,
+        share,
+      ),
+      progress,
+    );
     return {
       node,
       update(next) {
         job = next;
         const completed = job.state === "completed";
         state.textContent = completed ? "" : describe(job);
+        state.className = job.state === "failed" ? "error" : "";
+        progress.hidden = !ClipCore.isPending(job);
+        // Without a value, the bar stays empty.
+        if (job.progress == null) progress.removeAttribute("value");
+        else progress.value = job.progress;
         openClip.hidden = !completed;
         share.hidden = !completed;
         if (completed) openClip.href = url();
@@ -407,8 +638,10 @@ if (typeof module !== "undefined") module.exports = ClipCore;
       pill.textContent = active
         ? `Clipping ${active.progress.toFixed(0)}%`
         : "Clipping…";
+      pill.className = "pill busy";
     } else {
       pill.textContent = notice || "Clip";
+      pill.className = `pill ${notice.replace("Clip ", "")}`;
     }
     pill.hidden = expanded;
     form.hidden = !expanded;
@@ -521,7 +754,7 @@ if (typeof module !== "undefined") module.exports = ClipCore;
   GM_registerMenuCommand("Clip this video", expand);
   document.addEventListener("yt-navigate-finish", handleNavigation);
   document.addEventListener("fullscreenchange", render);
-  document.body.append(root);
+  document.body.append(host);
   render();
   startPolling();
 })();
