@@ -67,7 +67,7 @@ Requirements:
 ## API and media
 - POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and optional precise=false. Return HTTP 202 with UUID and status URL.
 - GET /api/jobs/{id} reports state, phase, nullable percentage, timestamps, error, and completed download URL.
-- GET /api/jobs/{id}/clip returns an attachment and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
+- GET /api/jobs/{id}/clip returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
 - video output: VP9 video plus Opus audio in WebM (.webm); audio-only output: Ogg Opus (.opus). No separate resolution limit in v1.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
 - YouTube authentication is configured through YOUTUBE_COOKIES_FILE. An empty Netscape header keeps it disabled. Copy a configured session into a mode-0600 writable job-local file, validate YouTube-only domains, and restrict authenticated exports to public availability. Never expose cookie values in API responses or logs; use safe diagnostic categories for authenticated subprocesses. Provision the initial Podman secret through i2nfra; upload and rotate the session using the ytclip Makefile.
@@ -81,7 +81,7 @@ Requirements:
 ## Client and validation
 - a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
 - a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins.
-- show phase/progress/errors, offer download and copy-share-link actions, and remember the latest accepted job even if the menu closes before submission returns. Derive section download progress from FFmpeg output time.
+- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and remember the latest accepted job even if the menu closes before submission returns. Derive section download progress from FFmpeg output time.
 - invalidate stale polls on new submissions/navigation; back off transient failures and stop on permanent/terminal responses.
 - Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.

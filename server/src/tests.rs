@@ -163,6 +163,11 @@ async fn check_api(pool: PgPool) {
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(response.headers()["content-type"], "video/webm");
+        assert_eq!(
+            response.headers()["content-disposition"],
+            format!("inline; filename=\"{id}.webm\"")
+        );
         assert_eq!(
             &to_bytes(response.into_body(), 1024).await.unwrap()[..],
             expected.as_bytes()
@@ -173,6 +178,11 @@ async fn check_api(pool: PgPool) {
         .oneshot(Request::get(&path).body(Body::empty()).unwrap())
         .await
         .unwrap();
+    assert_eq!(held.status(), StatusCode::OK);
+    assert_eq!(
+        held.headers()["content-disposition"],
+        format!("inline; filename=\"{id}.webm\"")
+    );
     assert_eq!(
         router
             .clone()

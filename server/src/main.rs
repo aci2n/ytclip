@@ -210,7 +210,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     h.insert(
         "content-disposition",
         format!(
-            "attachment; filename=\"{id}.{}\"",
+            "inline; filename=\"{id}.{}\"",
             if audio { "opus" } else { "webm" }
         )
         .parse()

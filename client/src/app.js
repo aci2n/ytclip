@@ -128,9 +128,10 @@
       textContent: "Use current time",
       onclick: () => capture(end),
     });
-    const download = element("button", {
-      type: "button",
-      textContent: "Download",
+    const openClip = element("a", {
+      target: "_blank",
+      rel: "noopener noreferrer",
+      textContent: "Open clip",
       hidden: true,
     });
     const share = element("button", {
@@ -156,7 +157,7 @@
       element("label", {}, precise, " Precise cut (slower)"),
       element("p", {}, submit, " ", close),
       status,
-      download,
+      openClip,
       " ",
       share,
     );
@@ -181,18 +182,10 @@
           job.error ||
           `${job.phase}${job.progress == null ? "" : ` ${job.progress.toFixed(1)}%`}`;
         if (job.state === "completed") {
-          download.hidden = false;
-          share.hidden = false;
           const url = server + job.download_url;
-          download.onclick = () =>
-            GM_download({
-              url,
-              name: `${id}.${job.mode === "audio" ? "opus" : "webm"}`,
-              onerror: () => {
-                status.textContent =
-                  "Download failed; check Tampermonkey download permissions";
-              },
-            });
+          openClip.href = url;
+          openClip.hidden = false;
+          share.hidden = false;
           share.onclick = () => {
             GM_setClipboard(url);
             status.textContent =
@@ -220,7 +213,8 @@
       e.preventDefault();
       clearTimeout(timer);
       const epoch = ++generation;
-      download.hidden = true;
+      openClip.hidden = true;
+      openClip.removeAttribute("href");
       share.hidden = true;
       submit.disabled = true;
       try {

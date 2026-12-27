@@ -8,6 +8,7 @@ const source = ["core.js", "app.js"]
 function setup(saved = {}, respond) {
   const storage = new Map(Object.entries(saved)),
     requests = [],
+    copied = [],
     timers = new Map(),
     listeners = {};
   let menu,
@@ -35,6 +36,9 @@ function setup(saved = {}, respond) {
       setAttribute(name, value) {
         this[name] = value;
       },
+      removeAttribute(name) {
+        delete this[name];
+      },
       descendants() {
         return this.children
           .filter((child) => typeof child !== "string")
@@ -58,7 +62,7 @@ function setup(saved = {}, respond) {
   }
   const context = {
     URL,
-    GM_setClipboard: () => {},
+    GM_setClipboard: (value) => copied.push(value),
     document: {
       createElement,
       body: {
@@ -87,7 +91,6 @@ function setup(saved = {}, respond) {
             };
       r.onload({ status: 200, responseText: JSON.stringify(data) });
     },
-    GM_download: (r) => requests.push(r),
     setTimeout: (fn) => {
       timers.set(++next, fn);
       return next;
@@ -106,11 +109,17 @@ function setup(saved = {}, respond) {
     get status() {
       return dialog.descendants().find((node) => node.role === "status");
     },
-    get download() {
+    get openClip() {
       return dialog
         .descendants()
-        .find((node) => node.textContent === "Download");
+        .find((node) => node.textContent === "Open clip");
     },
+    get share() {
+      return dialog
+        .descendants()
+        .find((node) => node.textContent === "Copy share link");
+    },
+    copied,
     requests,
     storage,
     listeners,
@@ -130,10 +139,13 @@ test("menu initializes playback and submits key only on creation", async () => {
   assert.equal(s.requests[0].headers.Authorization, "Bearer secret");
   assert.equal(JSON.parse(s.requests[0].data).start_ms, 42000);
   assert.equal(s.requests[1].headers.Authorization, undefined);
-  assert.equal(s.download.hidden, false);
-  s.download.onclick();
-  assert.equal(s.requests[2].url, "http://127.0.0.1:8080/api/jobs/job/clip");
-  assert.equal(s.requests[2].headers, undefined);
+  assert.equal(s.openClip.hidden, false);
+  assert.equal(s.openClip.href, "http://127.0.0.1:8080/api/jobs/job/clip");
+  assert.equal(s.openClip.target, "_blank");
+  assert.equal(s.openClip.rel, "noopener noreferrer");
+  s.share.onclick();
+  assert.equal(s.copied[0], s.openClip.href);
+  assert.equal(s.requests.length, 2);
   assert.equal(
     s.form.descendants().find((node) => node.type === "submit").disabled,
     false,
@@ -199,8 +211,9 @@ test("superseded status response cannot replace a new clip", async () => {
     }),
   });
   await Promise.resolve();
-  s.download.onclick();
-  assert.ok(s.requests.at(-1).url.endsWith("/new/clip"));
+  assert.ok(s.openClip.href.endsWith("/new/clip"));
+  s.share.onclick();
+  assert.equal(s.copied[0], s.openClip.href);
   assert.equal(s.timers.size, 0);
 });
 test("expired saved job stops polling and clears saved state", async () => {
