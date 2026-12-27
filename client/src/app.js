@@ -65,7 +65,7 @@
   // Clips belong to the previous key or server.
   function resetClips() {
     jobs = [];
-    notice = "";
+    toastText.textContent = "";
     setPending([]);
     render();
     refresh();
@@ -131,7 +131,7 @@
     refresh();
   });
   const changeKey = button("API key", setKey, "link");
-  const collapseButton = button("–", collapse, "collapse");
+  const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
 
   const form = element(
@@ -161,10 +161,14 @@
     recent,
     showMore,
   );
-  const pillLabel = button("Clip", expand, "label");
-  const copyReady = button("Copy link", copyReadyLink, "link");
-  const pill = element("div", { className: "pill" }, pillLabel, copyReady);
-  const root = element("div", { className: "root" }, pill, form);
+  const pill = button("Clip", expand, "pill");
+  const toastText = element("span");
+  const toastCopy = button("Copy link", copyToastLink, "link");
+  const toastClose = button("✕", dismiss, "icon");
+  toastClose.setAttribute("aria-label", "Dismiss");
+  const toast = element("div", { className: "toast" }, toastText, toastCopy, toastClose);
+  toast.setAttribute("role", "status");
+  const root = element("div", { className: "root" }, toast, pill, form);
   const host = element("div");
   host
     .attachShadow({ mode: "open" })
@@ -184,8 +188,7 @@
   let pendingIds = new Set(storedPending());
   let expanded = false;
   let startFresh = true;
-  let notice = "";
-  let readyLink = "";
+  let toastLink = "";
   let page = currentPage();
   let timer;
   let loading = false;
@@ -288,7 +291,7 @@
     handleNavigation();
     const opening = !expanded;
     expanded = true;
-    notice = "";
+    toastText.textContent = "";
     if (opening && startFresh) {
       end.value = "";
       capture(start);
@@ -297,15 +300,24 @@
     refresh();
   }
 
-  // Copy the link of a finished clip without opening the panel.
-  function copyReadyLink() {
-    GM_setClipboard(readyLink);
-    notice = "Link copied";
+  // Tell the user about a finished clip while the panel is closed.
+  function notify(text, link = "") {
+    if (expanded) return;
+    toastText.textContent = text;
+    toastLink = link;
     render();
+  }
+
+  function dismiss() {
+    toastText.textContent = "";
+    render();
+  }
+
+  function copyToastLink() {
+    GM_setClipboard(toastLink);
+    notify("Link copied");
     setTimeout(() => {
-      if (notice !== "Link copied") return;
-      notice = "";
-      render();
+      if (toastText.textContent === "Link copied") dismiss();
     }, 3000);
   }
 
@@ -459,20 +471,15 @@
   }
 
   function render() {
-    if (pendingIds.size > 0) {
-      const active = jobs.find(
-        (job) => ClipCore.isPending(job) && job.progress != null,
-      );
-      pillLabel.textContent = active
-        ? `Clipping ${active.progress.toFixed(0)}%`
-        : "Clipping…";
-      pill.className = "pill busy";
-    } else {
-      pillLabel.textContent = notice || "Clip";
-      const result = { "Clip ready": "ready", "Clip failed": "failed" }[notice];
-      pill.className = `pill ${result ?? ""}`;
-    }
-    copyReady.hidden = pendingIds.size > 0 || notice !== "Clip ready";
+    const clipping = pendingIds.size > 0;
+    const active = jobs.find(
+      (job) => ClipCore.isPending(job) && job.progress != null,
+    );
+    const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
+    pill.textContent = clipping ? `Clipping${progress}` : "Clip";
+    pill.className = clipping ? "pill busy" : "pill";
+    toast.hidden = expanded || !toastText.textContent;
+    toastCopy.hidden = !toastLink;
     pill.hidden = expanded;
     form.hidden = !expanded;
     const hasKey = Boolean(GM_getValue("key", ""));
@@ -480,7 +487,7 @@
     changeKey.hidden = !hasKey;
     root.hidden =
       Boolean(document.fullscreenElement) ||
-      !(page || expanded || pendingIds.size > 0 || notice);
+      !(page || expanded || pendingIds.size > 0 || toastText.textContent);
     renderJobs();
   }
 
@@ -504,9 +511,8 @@
     jobs = list.jobs.map((job) => ({ ...job, base }));
     for (const job of jobs) {
       if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
-      const completed = job.state === "completed";
-      notice = completed ? "Clip ready" : "Clip failed";
-      if (completed) readyLink = base + job.share_url;
+      if (job.state === "completed") notify("Clip ready", base + job.share_url);
+      else notify(`Clip failed: ${job.error}`);
     }
     // The list can predate clips accepted while it was loading.
     const added = storedPending().filter((id) => !before.has(id));
@@ -580,6 +586,7 @@
       if (page === submittedPage) {
         startFresh = true;
         status.textContent = "";
+        collapse();
       }
       refresh();
     } catch (error) {
@@ -587,8 +594,7 @@
         status.textContent = error.message;
       } else {
         status.textContent = `Previous clip: ${error.message}`;
-        notice = "Clip failed";
-        render();
+        notify(`Clip failed: ${error.message}`);
       }
     } finally {
       submit.disabled = false;

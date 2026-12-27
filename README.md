@@ -40,8 +40,8 @@ You only need to configure the key once. Keep it private.
 2. Click the **Clip** button in the bottom-right corner, or select **Clip this video** in the userscript manager's menu. The video stays usable while the panel is open.
 3. The start time is prefilled. Use **Set start** and **Set end** to capture the playback position, or type times such as `1:23`, `1:23.5` or `1:02:03`. **Preview** plays the selected range.
 4. Select **Video** or **Audio only**. Video clips include sound and play on almost any device.
-5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
-6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. When a clip finishes while the panel is collapsed, the corner button shows **Clip ready** and a **Copy link** shortcut. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
+5. Click **Clip**. The panel closes and the corner button shows progress. Meanwhile you can watch something else or queue another clip. A notification offers the link when the clip is ready.
+6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
 
 **Recent** shows the clips made with your API key in any browser. Click a title to open the original video. Anyone using the same key sees the same list.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.5.1
+// @version      0.5.2
 // @description  Export short YouTube video or audio clips
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -85,7 +85,9 @@ const ClipStyles = `
   /* Reset here: YouTube can still style the host, and its text styles inherit. */
   .root {
     all: initial;
-    display: block;
+    display: grid;
+    justify-items: end;
+    gap: 8px;
     position: fixed;
     right: 16px;
     bottom: 16px;
@@ -141,6 +143,7 @@ const ClipStyles = `
   }
 
   .pill,
+  .toast,
   .panel {
     border: 1px solid #4d4d4d;
     background: #212121;
@@ -148,37 +151,23 @@ const ClipStyles = `
   }
 
   .pill {
-    display: flex;
-    align-items: center;
+    height: 36px;
+    padding: 0 16px;
     border-radius: 18px;
     font-weight: 500;
-  }
-
-  .pill .label {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 17px;
-    background: none;
-  }
-
-  .pill .label:hover {
-    background: #3a3a3a;
-  }
-
-  .pill .link {
-    margin: 0 16px 0 -4px;
   }
 
   .pill.busy {
     border-color: #3ea6ff;
   }
 
-  .pill.ready {
-    border-color: #2ba640;
-  }
-
-  .pill.failed {
-    border-color: #ff6b6b;
+  .toast {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 320px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 12px;
   }
 
   .panel {
@@ -202,7 +191,8 @@ const ClipStyles = `
     font-size: 12px;
   }
 
-  .collapse {
+  .icon {
+    flex: none;
     width: 28px;
     height: 28px;
     padding: 0;
@@ -422,7 +412,7 @@ const ClipStyles = `
   // Clips belong to the previous key or server.
   function resetClips() {
     jobs = [];
-    notice = "";
+    toastText.textContent = "";
     setPending([]);
     render();
     refresh();
@@ -488,7 +478,7 @@ const ClipStyles = `
     refresh();
   });
   const changeKey = button("API key", setKey, "link");
-  const collapseButton = button("–", collapse, "collapse");
+  const collapseButton = button("–", collapse, "icon");
   collapseButton.setAttribute("aria-label", "Collapse");
 
   const form = element(
@@ -518,10 +508,14 @@ const ClipStyles = `
     recent,
     showMore,
   );
-  const pillLabel = button("Clip", expand, "label");
-  const copyReady = button("Copy link", copyReadyLink, "link");
-  const pill = element("div", { className: "pill" }, pillLabel, copyReady);
-  const root = element("div", { className: "root" }, pill, form);
+  const pill = button("Clip", expand, "pill");
+  const toastText = element("span");
+  const toastCopy = button("Copy link", copyToastLink, "link");
+  const toastClose = button("✕", dismiss, "icon");
+  toastClose.setAttribute("aria-label", "Dismiss");
+  const toast = element("div", { className: "toast" }, toastText, toastCopy, toastClose);
+  toast.setAttribute("role", "status");
+  const root = element("div", { className: "root" }, toast, pill, form);
   const host = element("div");
   host
     .attachShadow({ mode: "open" })
@@ -541,8 +535,7 @@ const ClipStyles = `
   let pendingIds = new Set(storedPending());
   let expanded = false;
   let startFresh = true;
-  let notice = "";
-  let readyLink = "";
+  let toastLink = "";
   let page = currentPage();
   let timer;
   let loading = false;
@@ -645,7 +638,7 @@ const ClipStyles = `
     handleNavigation();
     const opening = !expanded;
     expanded = true;
-    notice = "";
+    toastText.textContent = "";
     if (opening && startFresh) {
       end.value = "";
       capture(start);
@@ -654,15 +647,24 @@ const ClipStyles = `
     refresh();
   }
 
-  // Copy the link of a finished clip without opening the panel.
-  function copyReadyLink() {
-    GM_setClipboard(readyLink);
-    notice = "Link copied";
+  // Tell the user about a finished clip while the panel is closed.
+  function notify(text, link = "") {
+    if (expanded) return;
+    toastText.textContent = text;
+    toastLink = link;
     render();
+  }
+
+  function dismiss() {
+    toastText.textContent = "";
+    render();
+  }
+
+  function copyToastLink() {
+    GM_setClipboard(toastLink);
+    notify("Link copied");
     setTimeout(() => {
-      if (notice !== "Link copied") return;
-      notice = "";
-      render();
+      if (toastText.textContent === "Link copied") dismiss();
     }, 3000);
   }
 
@@ -816,20 +818,15 @@ const ClipStyles = `
   }
 
   function render() {
-    if (pendingIds.size > 0) {
-      const active = jobs.find(
-        (job) => ClipCore.isPending(job) && job.progress != null,
-      );
-      pillLabel.textContent = active
-        ? `Clipping ${active.progress.toFixed(0)}%`
-        : "Clipping…";
-      pill.className = "pill busy";
-    } else {
-      pillLabel.textContent = notice || "Clip";
-      const result = { "Clip ready": "ready", "Clip failed": "failed" }[notice];
-      pill.className = `pill ${result ?? ""}`;
-    }
-    copyReady.hidden = pendingIds.size > 0 || notice !== "Clip ready";
+    const clipping = pendingIds.size > 0;
+    const active = jobs.find(
+      (job) => ClipCore.isPending(job) && job.progress != null,
+    );
+    const progress = active ? ` ${active.progress.toFixed(0)}%` : "…";
+    pill.textContent = clipping ? `Clipping${progress}` : "Clip";
+    pill.className = clipping ? "pill busy" : "pill";
+    toast.hidden = expanded || !toastText.textContent;
+    toastCopy.hidden = !toastLink;
     pill.hidden = expanded;
     form.hidden = !expanded;
     const hasKey = Boolean(GM_getValue("key", ""));
@@ -837,7 +834,7 @@ const ClipStyles = `
     changeKey.hidden = !hasKey;
     root.hidden =
       Boolean(document.fullscreenElement) ||
-      !(page || expanded || pendingIds.size > 0 || notice);
+      !(page || expanded || pendingIds.size > 0 || toastText.textContent);
     renderJobs();
   }
 
@@ -861,9 +858,8 @@ const ClipStyles = `
     jobs = list.jobs.map((job) => ({ ...job, base }));
     for (const job of jobs) {
       if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
-      const completed = job.state === "completed";
-      notice = completed ? "Clip ready" : "Clip failed";
-      if (completed) readyLink = base + job.share_url;
+      if (job.state === "completed") notify("Clip ready", base + job.share_url);
+      else notify(`Clip failed: ${job.error}`);
     }
     // The list can predate clips accepted while it was loading.
     const added = storedPending().filter((id) => !before.has(id));
@@ -937,6 +933,7 @@ const ClipStyles = `
       if (page === submittedPage) {
         startFresh = true;
         status.textContent = "";
+        collapse();
       }
       refresh();
     } catch (error) {
@@ -944,8 +941,7 @@ const ClipStyles = `
         status.textContent = error.message;
       } else {
         status.textContent = `Previous clip: ${error.message}`;
-        notice = "Clip failed";
-        render();
+        notify(`Clip failed: ${error.message}`);
       }
     } finally {
       submit.disabled = false;

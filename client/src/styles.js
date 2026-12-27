@@ -3,7 +3,9 @@ const ClipStyles = `
   /* Reset here: YouTube can still style the host, and its text styles inherit. */
   .root {
     all: initial;
-    display: block;
+    display: grid;
+    justify-items: end;
+    gap: 8px;
     position: fixed;
     right: 16px;
     bottom: 16px;
@@ -59,6 +61,7 @@ const ClipStyles = `
   }
 
   .pill,
+  .toast,
   .panel {
     border: 1px solid #4d4d4d;
     background: #212121;
@@ -66,37 +69,23 @@ const ClipStyles = `
   }
 
   .pill {
-    display: flex;
-    align-items: center;
+    height: 36px;
+    padding: 0 16px;
     border-radius: 18px;
     font-weight: 500;
-  }
-
-  .pill .label {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 17px;
-    background: none;
-  }
-
-  .pill .label:hover {
-    background: #3a3a3a;
-  }
-
-  .pill .link {
-    margin: 0 16px 0 -4px;
   }
 
   .pill.busy {
     border-color: #3ea6ff;
   }
 
-  .pill.ready {
-    border-color: #2ba640;
-  }
-
-  .pill.failed {
-    border-color: #ff6b6b;
+  .toast {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 320px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 12px;
   }
 
   .panel {
@@ -120,7 +109,8 @@ const ClipStyles = `
     font-size: 12px;
   }
 
-  .collapse {
+  .icon {
+    flex: none;
     width: 28px;
     height: 28px;
     padding: 0;
