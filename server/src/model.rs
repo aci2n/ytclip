@@ -30,42 +30,46 @@ impl Request {
             let title = title.trim();
             (!title.is_empty()).then(|| title.into())
         });
-        let u = url::Url::parse(&self.url).map_err(|_| "invalid URL")?;
-        if !matches!(u.scheme(), "http" | "https")
-            || !u.username().is_empty()
-            || u.password().is_some()
-        {
-            return Err("invalid YouTube URL".into());
-        }
-        let id = match u.host_str().unwrap_or("") {
-            "youtu.be" => u.path().trim_start_matches('/').to_string(),
-            "youtube.com" | "www.youtube.com" | "m.youtube.com" => {
-                if u.path() == "/watch" {
-                    u.query_pairs()
-                        .find(|(k, _)| k == "v")
-                        .map(|(_, v)| v.into_owned())
-                        .unwrap_or_default()
-                } else {
-                    u.path()
-                        .strip_prefix("/shorts/")
-                        .or_else(|| u.path().strip_prefix("/embed/"))
-                        .unwrap_or("")
-                        .into()
-                }
-            }
-            _ => return Err("YouTube URL required".into()),
-        };
-        if id.len() != 11
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-        {
-            return Err("invalid video ID".into());
-        }
-        self.url = format!("https://www.youtube.com/watch?v={id}");
+        self.url = video_url(&self.url)?;
         Ok(())
     }
 }
+
+/// The canonical form of a YouTube video's URL.
+pub fn video_url(url: &str) -> Result<String, String> {
+    let u = url::Url::parse(url).map_err(|_| "invalid URL")?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
+        return Err("invalid YouTube URL".into());
+    }
+    let id = match u.host_str().unwrap_or("") {
+        "youtu.be" => u.path().trim_start_matches('/').to_string(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" => {
+            if u.path() == "/watch" {
+                u.query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default()
+            } else {
+                u.path()
+                    .strip_prefix("/shorts/")
+                    .or_else(|| u.path().strip_prefix("/embed/"))
+                    .unwrap_or("")
+                    .into()
+            }
+        }
+        _ => return Err("YouTube URL required".into()),
+    };
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return Err("invalid video ID".into());
+    }
+    Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+
 /// One HTTP byte range. Multiple ranges are deliberately unsupported.
 pub fn byte_range(header: &str, size: u64) -> Result<(u64, u64), &'static str> {
     let value = header.strip_prefix("bytes=").ok_or("invalid range")?;

@@ -24,6 +24,8 @@ The default origin is `https://ytclip.i2n.duckdns.org`; local development can co
 
 Times are `M:SS` or `H:MM:SS` with up to three decimals; the API receives integer milliseconds. An end beyond the video is rejected before submitting. Times are not captured while YouTube's player shows an ad (`#movie_player.ad-showing`). A corner button on watch and Shorts pages expands into a non-modal panel, which initializes the start position from the player and offers playback capture buttons for both boundaries. Moving to another video clears the times. The control hides in fullscreen, and `@noframes` keeps it out of embeds.
 
+When the user first sets or types a time or clicks **Preview**, the script asks the server to look the video up, so that the clip starts faster. It ignores failures. Merely opening the panel sends no lookup.
+
 Privileged GM requests send the API key to create clips and to list the clips made with it. The list comes from the server, so every browser using a key shows the same history. The script loads it when the panel opens, then polls while any clip is pending. Pending IDs are kept in GM storage to resume after a page load. Polling stops on terminal errors and backs off on temporary failures. Once complete, **Open** and **Copy link** both use the share page. No API key is embedded in links.
 
 To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).

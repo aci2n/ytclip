@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
-/// The operator's cookie file, as it was when a job started.
+/// The operator's cookie file, as it was when a lookup started.
 pub struct Session {
     source: PathBuf,
     content: String,
 }
 
-/// Copy the session into the job's temporary directory for yt-dlp to update.
-/// A missing file or one without cookies keeps the job unauthenticated.
+/// Copy the session into the lookup's temporary directory for yt-dlp to update.
+/// A missing file or one without cookies keeps the lookup unauthenticated.
 pub async fn prepare(source: &Path, directory: &Path) -> Result<Option<Session>, String> {
     let Some(content) = read_source(source).await? else {
         return Ok(None);
@@ -26,9 +26,9 @@ pub async fn prepare(source: &Path, directory: &Path) -> Result<Option<Session>,
 }
 
 impl Session {
-    /// Write cookies refreshed by the job back to the file: YouTube rejects
+    /// Write cookies refreshed by the lookup back to the file: YouTube rejects
     /// reused older values. Skip jars that YouTube logged out, and never replace
-    /// a file uploaded while the job was running.
+    /// a file uploaded while the lookup was running.
     pub async fn save(&self, directory: &Path) -> Result<(), String> {
         let jar = tokio::fs::read_to_string(directory.join("cookies.txt"))
             .await
@@ -55,7 +55,7 @@ impl Session {
     }
 }
 
-async fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub async fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

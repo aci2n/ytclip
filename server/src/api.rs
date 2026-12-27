@@ -2,13 +2,14 @@ use crate::{
     auth::{self, ApiKey},
     config::Config,
     downloads::Downloads,
+    lookup::Lookups,
     model, share,
 };
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, Path, Query, State},
     http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde_json::json;
@@ -30,6 +31,7 @@ pub struct App {
     pub requests: Arc<Semaphore>,
     /// Tells the worker about new jobs.
     pub submitted: Arc<Notify>,
+    pub lookups: Lookups,
 }
 pub type ApiError = (StatusCode, Json<serde_json::Value>);
 pub type ApiResult = Result<Response, ApiError>;
@@ -54,20 +56,46 @@ pub fn internal(e: sqlx::Error) -> ApiError {
     )
 }
 
+async fn read_body<T: serde::de::DeserializeOwned>(
+    request: axum::extract::Request,
+) -> Result<T, ApiError> {
+    let body = Json::<T>::from_request(request, &());
+    let Json(value) = tokio::time::timeout(BODY_TIMEOUT, body)
+        .await
+        .map_err(|_| error(StatusCode::REQUEST_TIMEOUT, "request body timed out"))?
+        .map_err(|e| error(e.status(), &e.body_text()))?;
+    Ok(value)
+}
+
 async fn create(
     State(app): State<App>,
     ApiKey(key): ApiKey,
     request: axum::extract::Request,
 ) -> ApiResult {
-    let body = Json::<model::Request>::from_request(request, &());
-    let Json(mut request) = tokio::time::timeout(BODY_TIMEOUT, body)
-        .await
-        .map_err(|_| error(StatusCode::REQUEST_TIMEOUT, "request body timed out"))?
-        .map_err(|e| error(e.status(), &e.body_text()))?;
+    let mut request: model::Request = read_body(request).await?;
     request
         .validate(app.config.max_clip_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
     auth::submit(&app, key, &request).await
+}
+
+#[derive(serde::Deserialize)]
+struct LookupRequest {
+    url: String,
+}
+
+/// Look up a video that the caller may clip soon, so that the clip starts faster.
+async fn prepare(
+    State(app): State<App>,
+    ApiKey(key): ApiKey,
+    request: axum::extract::Request,
+) -> ApiResult {
+    let request: LookupRequest = read_body(request).await?;
+    let url = model::video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
+    if !app.lookups.prepare(key, &url) {
+        return Ok(too_many(60, "too many lookups"));
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
 }
 
 fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
@@ -187,6 +215,7 @@ pub fn router(app: App) -> Router {
         .route("/c/{id}/{file}", get(share::clip))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", axum::routing::delete(delete))
+        .route("/api/lookups", post(prepare))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),

@@ -31,6 +31,7 @@ function job(id, state = "running", details = {}) {
 function setup(saved = {}, server = [], respond) {
   const storage = new Map(Object.entries(saved));
   const requests = [];
+  const lookups = [];
   const copied = [];
   const timers = new Map();
   const listeners = {};
@@ -139,6 +140,10 @@ function setup(saved = {}, server = [], respond) {
     GM_setValue: (key, value) => storage.set(key, value),
     GM_xmlhttpRequest: (request) => {
       requests.push(request);
+      if (request.url.endsWith("/api/lookups")) {
+        lookups.push(requests.pop());
+        return request.onerror();
+      }
       if (respond) return respond(request);
       if (request.method === "POST") {
         const id = `job${++nextJob}`;
@@ -173,6 +178,7 @@ function setup(saved = {}, server = [], respond) {
     video,
     storage,
     requests,
+    lookups,
     copied,
     timers,
     listeners,
@@ -370,6 +376,34 @@ test("a full page of clips can be extended", async () => {
   await flush();
   assert.match(s.requests.at(-1).url, /limit=100$/);
   assert.equal(more.hidden, true);
+});
+
+test("the server looks up a video once its times are being chosen", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  await flush();
+  // Opening the panel can also be for copying a link.
+  assert.equal(s.lookups.length, 0);
+  s.field("end").oninput();
+  s.field("end").oninput();
+  s.byText("Set start").onclick();
+  await flush();
+  assert.equal(s.lookups.length, 1);
+  const [{ url, data, headers }] = s.lookups;
+  assert.equal(url, `${BASE}/api/lookups`);
+  assert.deepEqual(JSON.parse(data), {
+    url: "https://www.youtube.com/watch?v=abcdefghijk",
+  });
+  assert.equal(headers.Authorization, "Bearer secret");
+  s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
+  s.open();
+  await s.byText("Preview").onclick();
+  assert.equal(s.lookups.length, 2);
+
+  const keyless = setup();
+  keyless.open();
+  keyless.field("end").oninput();
+  assert.equal(keyless.lookups.length, 0);
 });
 
 test("the pill shows a result until the panel is opened", async () => {

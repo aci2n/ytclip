@@ -24,9 +24,11 @@ impl Status {
 /// How to follow a yt-dlp run that downloads `seconds` of media.
 pub struct Download<'a> {
     pub seconds: f64,
-    pub authenticated: bool,
     pub status: &'a watch::Sender<Status>,
 }
+
+/// Videos with many audio tracks have long lists of formats.
+const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 /// Kill the whole process group when a job finishes, fails or is dropped.
 struct Group(u32);
@@ -40,12 +42,14 @@ impl Drop for Group {
 }
 
 /// Run a media program in `dir` and return its standard output. Fail if the
-/// directory grows beyond four times `limit` bytes.
+/// directory grows beyond four times `limit` bytes. For `authenticated` runs, which
+/// handle a YouTube session, failures omit the details.
 pub async fn run(
     program: &str,
     args: &[String],
     dir: &Path,
     limit: u64,
+    authenticated: bool,
     download: Option<Download<'_>>,
 ) -> Result<String, Failure> {
     let mut child = Command::new(program)
@@ -67,7 +71,6 @@ pub async fn run(
     let mut output = String::new();
     let mut diagnostics = VecDeque::new();
     let mut reason = None;
-    let authenticated = download.as_ref().is_some_and(|d| d.authenticated);
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
@@ -76,7 +79,7 @@ pub async fn run(
                     stdout_open = false;
                     continue;
                 };
-                if output.len() + line.len() > 1024 * 1024 {
+                if output.len() + line.len() > MAX_OUTPUT {
                     return Err(Failure::internal("downloader output too large"));
                 }
                 if let Some(download) = &download {
@@ -304,11 +307,10 @@ mod tests {
             let (status, _) = watch::channel(Status::phase("extracting"));
             let download = Download {
                 seconds: 1.,
-                authenticated,
                 status: &status,
             };
             let args = ["-c".into(), script];
-            let failure = run("/bin/sh", &args, &dir, 100, Some(download))
+            let failure = run("/bin/sh", &args, &dir, 100, authenticated, Some(download))
                 .await
                 .unwrap_err();
             assert_eq!(failure.message, message);
@@ -325,12 +327,11 @@ mod tests {
         let (status, updates) = watch::channel(Status::phase("extracting"));
         let download = Download {
             seconds: 2.,
-            authenticated: false,
             status: &status,
         };
         let script = "echo out_time_us=1000000 >&2; sleep 0.2; echo CLIP_READY 10";
         let args = ["-c".into(), script.into()];
-        run("/bin/sh", &args, &dir, 100, Some(download))
+        run("/bin/sh", &args, &dir, 100, false, Some(download))
             .await
             .unwrap();
         let Status { phase, progress } = *updates.borrow();
@@ -342,7 +343,7 @@ mod tests {
     async fn programs_do_not_inherit_the_environment() {
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
         let dir = temporary_directory();
-        let environment = run("env", &[], &dir, 100, None).await.unwrap();
+        let environment = run("env", &[], &dir, 100, false, None).await.unwrap();
         let mut names: Vec<_> = environment
             .lines()
             .filter_map(|line| Some(line.split_once('=')?.0))
@@ -358,7 +359,7 @@ mod tests {
         let args = vec!["-c".into(), "sleep 30 &\necho $! > child.pid\nwait".into()];
         let result = tokio::time::timeout(
             Duration::from_millis(500),
-            run("/bin/sh", &args, &dir, 100, None),
+            run("/bin/sh", &args, &dir, 100, false, None),
         )
         .await;
         assert!(result.is_err());
@@ -385,7 +386,7 @@ mod tests {
         ];
         let result = tokio::time::timeout(
             Duration::from_secs(3),
-            run("/bin/sh", &args, &dir, 10, None),
+            run("/bin/sh", &args, &dir, 10, false, None),
         )
         .await;
         tokio::fs::remove_dir_all(dir).await.unwrap();

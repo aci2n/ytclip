@@ -16,10 +16,11 @@ fn arguments_keep_safety_filters() {
     assert!(anonymous.starts_with("--ignore-config "));
     assert!(anonymous.contains("*42.817-50.5"));
     assert!(anonymous.contains("duration >= 50 & !is_live"));
-    assert!(!anonymous.contains("--cookies") && !anonymous.contains("-request_size"));
+    assert!(anonymous.ends_with("--load-info-json info.json"));
+    assert!(!anonymous.contains("-request_size"));
     let authenticated = arguments(true, true);
     assert!(authenticated.contains("& availability = public"));
-    assert!(authenticated.contains("--cookies cookies.txt"));
+    assert!(!authenticated.contains("--cookies"));
     assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
@@ -63,6 +64,8 @@ pub(crate) async fn test_queue(pool: PgPool, key: Uuid, other: Uuid) {
         .unwrap()
         .success());
     let script = root.join("fake-downloader");
+    let refused = root.join("refused");
+    let rejected_once = root.join("rejected");
     let cancelled_pid = root.join("cancelled.pid");
     let fake = format!(
         r#"#!/bin/sh
@@ -70,8 +73,29 @@ case "$*" in
     *failfailfai*)
         exit 9
         ;;
+    *--load-info-json*)
+        ;;
+    *)
+        # A lookup. Its result tells the download which video it is for.
+        echo "$*"
+        exit 0
+        ;;
+esac
+case "$* $(cat info.json)" in
+    *refuserefus*)
+        # Fail the first download only.
+        mkdir '{}' && exit 9
+        printf '%s\n' 'CLIP_READY 10'
+        cp '{}' clip.mkv
+        ;;
     *rejectrejec*)
         exit 0
+        ;;
+    *streamended*)
+        # Reject the first download only, as for a live stream that has ended.
+        mkdir '{}' && exit 0
+        printf '%s\n' 'CLIP_READY 10'
+        cp '{}' clip.mkv
         ;;
     *cancelcance*)
         printf '%s\n' 'CLIP_READY 10'
@@ -91,6 +115,10 @@ case "$*" in
         ;;
 esac
 "#,
+        refused.display(),
+        fixture.display(),
+        rejected_once.display(),
+        fixture.display(),
         cancelled_pid.display(),
         audio_fixture.display(),
         fixture.display()
@@ -191,13 +219,37 @@ esac
     .execute(&pool)
     .await
     .unwrap();
+    // Saved lookups that stopped working are replaced.
+    let config = Arc::new(Config::default());
+    let downloader = script.to_string_lossy().into_owned();
+    let lookups = Lookups::new(downloader.clone(), root.join("lookups"), config.clone());
+    for url in [
+        "https://youtu.be/refuserefus",
+        "https://youtu.be/streamended",
+    ] {
+        assert!(lookups.prepare(key, url));
+        lookups.saved(url).await.unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+            VALUES ($1, $2, 0, 1000, 'video', $3)
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(url)
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     let submitted = Arc::new(Notify::new());
     let worker = tokio::spawn(run_inner(
         pool.clone(),
         root.join("jobs"),
-        script.to_string_lossy().into_owned(),
-        Arc::new(Config::default()),
+        downloader,
+        config,
         submitted.clone(),
+        lookups,
     ));
     struct AbortWorker(tokio::task::AbortHandle);
     impl Drop for AbortWorker {
@@ -248,7 +300,7 @@ esac
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            if complete == 2 && failed == 3 {
+            if complete == 4 && failed == 3 {
                 break;
             }
             assert!(!worker.is_finished(), "worker unexpectedly stopped");

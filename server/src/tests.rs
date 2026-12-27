@@ -3,6 +3,7 @@ use crate::{
     auth,
     config::Config,
     downloads::Downloads,
+    lookup::Lookups,
     storage, worker,
 };
 use axum::{
@@ -48,12 +49,16 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    let config = Arc::new(Config {
+        public_url: Some("https://clips.example".into()),
+        key_lookups_per_hour: 1,
+        ..Config::default()
+    });
+    let lookups_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let app = App {
         pool: pool.clone(),
-        config: Arc::new(Config {
-            public_url: Some("https://clips.example".into()),
-            ..Config::default()
-        }),
+        config: config.clone(),
+        lookups: Lookups::new("true".into(), lookups_dir.clone(), config),
         downloads: Downloads::new(1),
         admissions: Arc::new(Semaphore::new(16)),
         requests: Arc::new(Semaphore::new(64)),
@@ -91,6 +96,26 @@ async fn check_api(pool: PgPool) {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    // Advance lookups need a key, accept only YouTube videos and are limited.
+    for (token, url, status) in [
+        ("b".repeat(64), "https://youtu.be/abcdefghijk", 401),
+        (token.clone(), "https://example.com/abcdefghijk", 400),
+        (token.clone(), "https://youtu.be/abcdefghijk", 202),
+        (
+            token.clone(),
+            "https://www.youtube.com/shorts/lmnopqrstuv",
+            429,
+        ),
+    ] {
+        let request = Request::post("/api/lookups")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(format!(r#"{{"url":"{url}"}}"#)))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status, "{url}");
+    }
+    let _ = tokio::fs::remove_dir_all(lookups_dir).await;
     // Invalid keys are rejected without waiting for the body.
     let mut stalled = submit(false);
     *stalled.body_mut() =

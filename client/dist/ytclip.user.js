@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.5.3
+// @version      0.5.4
 // @description  Export short YouTube video or audio clips
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -409,6 +409,7 @@ const ClipStyles = `
   function resetClips() {
     jobs = [];
     result = "";
+    prepared = "";
     setPending([]);
     render();
     refresh();
@@ -487,8 +488,14 @@ const ClipStyles = `
       { className: "times" },
       element("label", {}, "Start", start),
       element("label", {}, "End", end),
-      button("Set start", () => capture(start)),
-      button("Set end", () => capture(end)),
+      button("Set start", () => {
+        capture(start);
+        prepare();
+      }),
+      button("Set end", () => {
+        capture(end);
+        prepare();
+      }),
     ),
     timeError,
     mode,
@@ -527,6 +534,8 @@ const ClipStyles = `
   let startFresh = true;
   let result = "";
   let page = currentPage();
+  // The page whose video the server was last told to look up.
+  let prepared = "";
   let timer;
   let loading = false;
   let reload = false;
@@ -561,6 +570,17 @@ const ClipStyles = `
     return video;
   }
 
+  // Let the server look up the video while the user chooses the times. Clips work
+  // without this, so ignore failures.
+  function prepare() {
+    const key = GM_getValue("key", "");
+    if (!key || !page || prepared === page || currentPage() !== page) return;
+    prepared = page;
+    const base = GM_getValue("server", DEFAULT_SERVER);
+    const body = { url: location.href };
+    api(base, "/api/lookups", "POST", body, key).catch(() => {});
+  }
+
   function capture(field) {
     try {
       field.value = ClipCore.formatTime(currentVideo().currentTime);
@@ -578,6 +598,7 @@ const ClipStyles = `
 
   // Play the selected range once in YouTube's player.
   async function preview() {
+    prepare();
     stopPreview();
     try {
       const video = currentVideo();
@@ -610,6 +631,7 @@ const ClipStyles = `
 
   for (const field of [start, end]) {
     field.oninput = () => {
+      prepare();
       startFresh = false;
       timeError.textContent = "";
     };

@@ -1,6 +1,6 @@
 /// Why a job failed: a message for the clip's creator, and a detail for operator
 /// logs only.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Failure {
     pub message: String,
     pub detail: String,

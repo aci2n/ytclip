@@ -1,6 +1,8 @@
 use crate::{
     config::Config,
+    cookies,
     failure::Failure,
+    lookup::{Info, Lookups},
     media::{self, Format},
     storage::{self, Clip},
     subprocess::{self, Download, Status},
@@ -9,6 +11,8 @@ use sqlx::{postgres::PgRow, PgPool, Row};
 use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
+
+const INFO_FILE: &str = "info.json";
 
 struct Job {
     id: Uuid,
@@ -63,7 +67,7 @@ async fn monitor(
     }
 }
 
-/// Everything yt-dlp needs to download one section.
+/// Everything yt-dlp needs to download one section of a video that was looked up.
 fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -> Vec<String> {
     // YouTube reports whole seconds.
     let mut filter = format!("duration >= {} & !is_live", job.end.floor());
@@ -81,20 +85,12 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
     let mut args = vec![
         "--ignore-config",
         "--no-cache-dir",
-        "--no-playlist",
-        "--no-remote-components",
         "--socket-timeout",
         "20",
         "--retries",
         "2",
-        "--extractor-retries",
-        "2",
         "--retry-sleep",
         "http:exp=1:8",
-        "--retry-sleep",
-        "extractor:exp=1:8",
-        "--sleep-requests",
-        "1",
         "--color",
         "never",
         // Validate before downloading and announce entry into the download phase.
@@ -126,10 +122,8 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
         "clip.%(ext)s",
     ];
     args.extend(job.format.conversion);
-    if authenticated {
-        args.extend(["--cookies", "cookies.txt"]);
-    }
-    args.push(&job.url);
+    // The addresses are signed, so downloading needs no cookies.
+    args.extend(["--load-info-json", INFO_FILE]);
     args.into_iter().map(Into::into).collect()
 }
 
@@ -146,45 +140,61 @@ async fn check_size(path: &Path, limit: u64) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Download the job's section and return the video's reported duration.
+async fn download(
+    job: &Job,
+    dir: &Path,
+    downloader: &str,
+    limit: u64,
+    info: &Info,
+    status: &watch::Sender<Status>,
+) -> Result<String, Failure> {
+    cookies::write_private(&dir.join(INFO_FILE), &info.json).await?;
+    let split_requests = media::supports_request_size().await;
+    let args = arguments(job, limit, info.authenticated, split_requests);
+    let download = Download {
+        seconds: job.end - job.start,
+        status,
+    };
+    let download = Some(download);
+    let output =
+        subprocess::run(downloader, &args, dir, limit, info.authenticated, download).await?;
+    let reported = output
+        .lines()
+        .find_map(|line| line.strip_prefix("CLIP_READY "));
+    reported.map(Into::into).ok_or_else(|| {
+        Failure::new("The video must be public, not live, and contain the requested range")
+    })
+}
+
 /// Download, trim and verify a clip.
 async fn create(
     job: &Job,
     dir: &Path,
     downloader: &str,
     config: &Config,
+    lookups: &Lookups,
     status: &watch::Sender<Status>,
 ) -> Result<Clip, Failure> {
     let limit = config.clip_bytes;
     let seconds = job.end - job.start;
-    let session = match &config.youtube_cookies {
-        Some(path) => crate::cookies::prepare(path, dir)
-            .await
-            .map_err(Failure::internal)?,
-        None => None,
-    };
-    let authenticated = session.is_some();
-    let split_requests = media::supports_request_size().await;
-    let args = arguments(job, limit, authenticated, split_requests);
-    let download = Download {
-        seconds,
-        authenticated,
-        status,
-    };
-    let output = subprocess::run(downloader, &args, dir, limit, Some(download)).await;
-    // yt-dlp also refreshes cookies when a download fails.
-    if let Some(session) = &session {
-        if let Err(error) = session.save(dir).await {
-            tracing::warn!(job_id = %job.id, %error, "YouTube session not updated");
+    let reported = match lookups.saved(&job.url).await {
+        Some(info) => match download(job, dir, downloader, limit, &info, status).await {
+            Ok(reported) => reported,
+            // The addresses may have stopped working, or a live stream ended.
+            Err(failure) => {
+                tracing::warn!(job_id = %job.id, detail = failure.detail, "retrying");
+                tokio::fs::remove_dir_all(dir).await?;
+                tokio::fs::create_dir(dir).await?;
+                status.send_replace(Status::phase("extracting"));
+                let info = lookups.fresh(&job.url).await?;
+                download(job, dir, downloader, limit, &info, status).await?
+            }
+        },
+        None => {
+            let info = lookups.fresh(&job.url).await?;
+            download(job, dir, downloader, limit, &info, status).await?
         }
-    }
-    let output = output?;
-    let Some(reported) = output
-        .lines()
-        .find_map(|line| line.strip_prefix("CLIP_READY "))
-    else {
-        return Err(Failure::new(
-            "The video must be public, not live, and contain the requested range",
-        ));
     };
     let path = dir.join(job.format.source_file);
     check_size(&path, limit).await?;
@@ -247,12 +257,13 @@ async fn process(
     dir: &Path,
     downloader: &str,
     config: &Config,
+    lookups: &Lookups,
 ) -> Result<(), Failure> {
     tokio::fs::create_dir(dir).await?;
     let (status, updates) = watch::channel(Status::phase("extracting"));
     // Dropping the unfinished branch also kills its subprocesses.
     let clip = tokio::select! {
-        clip = create(job, dir, downloader, config, &status) => clip?,
+        clip = create(job, dir, downloader, config, lookups, &status) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
     sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
@@ -263,13 +274,14 @@ async fn process(
 }
 
 /// Run jobs until an error occurs. `submitted` wakes the worker for new ones.
-pub async fn run(pool: PgPool, config: Arc<Config>, submitted: Arc<Notify>) {
+pub async fn run(pool: PgPool, config: Arc<Config>, submitted: Arc<Notify>, lookups: Lookups) {
     if let Err(e) = run_inner(
         pool,
         std::env::temp_dir().join("ytclip-jobs"),
         "yt-dlp".into(),
         config,
         submitted,
+        lookups,
     )
     .await
     {
@@ -283,6 +295,7 @@ async fn run_inner(
     downloader: String,
     config: Arc<Config>,
     submitted: Arc<Notify>,
+    lookups: Lookups,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut lock = pool.acquire().await?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(789631)")
@@ -317,11 +330,12 @@ async fn run_inner(
             let pool = pool.clone();
             let downloader = downloader.clone();
             let config = config.clone();
+            let lookups = lookups.clone();
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
                 let result = tokio::time::timeout(
                     config.job_timeout,
-                    process(&pool, &job, &dir, &downloader, &config),
+                    process(&pool, &job, &dir, &downloader, &config, &lookups),
                 )
                 .await
                 .unwrap_or_else(|_| {

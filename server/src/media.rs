@@ -84,7 +84,7 @@ pub async fn probe(path: &Path, limit: u64) -> Result<serde_json::Value, Failure
         path.to_string_lossy().into_owned(),
     ];
     let dir = path.parent().unwrap();
-    let output = subprocess::run("ffprobe", &args, dir, limit, None).await?;
+    let output = subprocess::run("ffprobe", &args, dir, limit, false, None).await?;
     serde_json::from_str(&output).map_err(|_| Failure::internal("invalid media probe"))
 }
 
@@ -120,7 +120,7 @@ pub async fn trim(
     let mut args: Vec<String> = args.into_iter().map(Into::into).collect();
     args.push(output.to_string_lossy().into_owned());
     let dir = source.parent().unwrap();
-    subprocess::run("ffmpeg", &args, dir, limit, None).await?;
+    subprocess::run("ffmpeg", &args, dir, limit, false, None).await?;
     Ok(output)
 }
 
@@ -145,7 +145,7 @@ pub async fn thumbnail(clip: &Path, limit: u64) -> Result<Vec<u8>, Failure> {
         &output.to_string_lossy(),
     ]
     .map(String::from);
-    subprocess::run("ffmpeg", &args, clip.parent().unwrap(), limit, None).await?;
+    subprocess::run("ffmpeg", &args, clip.parent().unwrap(), limit, false, None).await?;
     Ok(tokio::fs::read(output).await?)
 }
 

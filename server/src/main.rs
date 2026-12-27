@@ -4,6 +4,7 @@ mod config;
 mod cookies;
 mod downloads;
 mod failure;
+mod lookup;
 mod media;
 mod model;
 mod network;
@@ -57,6 +58,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let submitted = Arc::new(Notify::new());
+    let lookups = lookup::Lookups::new(
+        "yt-dlp".into(),
+        std::env::temp_dir().join("ytclip-lookups"),
+        config.clone(),
+    );
     let app = api::App {
         pool,
         config: config.clone(),
@@ -64,6 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         admissions: Arc::new(Semaphore::new(4)),
         requests: Arc::new(Semaphore::new(64)),
         submitted: submitted.clone(),
+        lookups: lookups.clone(),
     };
     // Public requests must not starve the worker of connections. It needs one for
     // its lock, one for the queue and one per job.
@@ -71,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(config.active_downloads as u32 + 2)
         .connect(&url)
         .await?;
-    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted));
+    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted, lookups));
     let router = api::router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
