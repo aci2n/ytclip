@@ -7,7 +7,9 @@ RUN cargo build --release --locked --bin ytclip
 
 FROM docker.io/library/node:22-trixie-slim AS node
 
-FROM docker.io/library/debian:trixie-slim AS runtime
+# Debian testing has FFmpeg 9; Debian 13's 7.1 cannot split downloads, which
+# YouTube then throttles.
+FROM docker.io/library/debian:forky-slim AS runtime
 ARG YT_DLP_VERSION=2026.12.12
 # Changing this value reinstalls packages, which picks up security updates.
 ARG PATCH_DATE=unset
