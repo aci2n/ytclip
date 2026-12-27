@@ -321,7 +321,12 @@ async fn process(
     let probe = probe(&path, pool, id, limit)
         .await
         .map_err(|error| format!("Clip verification: {error}"))?;
-    verify(&probe, audio, duration)?;
+    // YouTube reports whole seconds, so its last second can be incomplete.
+    let reported = output
+        .lines()
+        .find_map(|line| line.strip_prefix("CLIP_READY ")?.parse::<f64>().ok());
+    let at_end = reported.is_some_and(|reported| end > reported - 1.);
+    verify(&probe, audio, duration, at_end)?;
     phase(pool, id, "storing")
         .await
         .map_err(|e| e.to_string())?;
@@ -538,7 +543,7 @@ async fn trim(
     Ok(output)
 }
 
-fn verify(probe: &str, audio: bool, expected: f64) -> Result<(), String> {
+fn verify(probe: &str, audio: bool, expected: f64, at_end: bool) -> Result<(), String> {
     let value: serde_json::Value =
         serde_json::from_str(probe).map_err(|_| "invalid media probe")?;
     let streams = value["streams"].as_array().ok_or("missing media streams")?;
@@ -550,6 +555,11 @@ fn verify(probe: &str, audio: bool, expected: f64) -> Result<(), String> {
         .any(|s| s["codec_name"] == "vp9" && s["codec_type"] == "video");
     let format = value["format"]["format_name"].as_str().unwrap_or("");
     let duration = media_duration(&value)?;
+    let shortfall = if at_end {
+        (expected / 2.).min(1.)
+    } else {
+        0.25
+    };
     if !opus
         || (!audio && !video)
         || (audio && streams.iter().any(|s| s["codec_type"] == "video"))
@@ -561,8 +571,7 @@ fn verify(probe: &str, audio: bool, expected: f64) -> Result<(), String> {
         || !duration.is_finite()
         || duration <= 0.
         || duration - expected > 0.25
-        // YouTube reports whole seconds, so a source can end slightly early.
-        || expected - duration > 1.
+        || expected - duration > shortfall
     {
         return Err("unexpected output codec, container, or duration".into());
     }
@@ -848,14 +857,16 @@ mod tests {
             ],
             "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.05"}
         }"#;
-        assert!(verify(probe, false, 2.).is_ok());
-        // A source can end up to a second before its reported duration.
-        assert!(verify(probe, false, 3.).is_ok());
-        assert!(verify(probe, false, 3.1).is_err());
-        assert!(verify(probe, false, 1.7).is_err());
-        assert!(verify(probe, true, 2.).is_err());
-        assert!(verify(&probe.replace("vp9", "h264"), false, 2.).is_err());
-        assert!(verify(probe, false, 10.).is_err());
+        assert!(verify(probe, false, 2., false).is_ok());
+        // Only a clip reaching the end of the source may be shorter.
+        assert!(verify(probe, false, 3., false).is_err());
+        assert!(verify(probe, false, 3., true).is_ok());
+        assert!(verify(probe, false, 3.1, true).is_err());
+        assert!(verify(&probe.replace("2.05", "0.05"), false, 1., true).is_err());
+        assert!(verify(probe, false, 1.7, false).is_err());
+        assert!(verify(probe, true, 2., false).is_err());
+        assert!(verify(&probe.replace("vp9", "h264"), false, 2., false).is_err());
+        assert!(verify(probe, false, 10., false).is_err());
     }
     #[tokio::test]
     async fn process_failure() {
@@ -951,7 +962,7 @@ mod tests {
         for (path, audio) in [(&source, false), (&audio_source, true)] {
             let clip = trim(path, audio, 1., &pool(), id, 1_000_000).await.unwrap();
             let probe = probe(&clip, &pool(), id, 1_000_000).await.unwrap();
-            assert_eq!(verify(&probe, audio, 1.), Ok(()), "{probe}");
+            assert_eq!(verify(&probe, audio, 1., false), Ok(()), "{probe}");
         }
         let frame = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])

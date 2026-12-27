@@ -357,6 +357,12 @@ const ClipStyles = `
     if (key === null) return;
     GM_setValue("server", base);
     GM_setValue("key", key.trim());
+    // Clips belong to the previous key or server.
+    jobs = [];
+    notice = "";
+    setPending([]);
+    render();
+    refresh();
   }
   // Construct the form using DOM APIs so it works with Trusted Types enforced.
   function element(tag, properties = {}, ...children) {
@@ -452,7 +458,7 @@ const ClipStyles = `
   let jobs = [];
   let limit = 20;
   // Remembered across page loads to resume polling and announce results.
-  let pendingIds = new Set(GM_getValue("pending", []));
+  let pendingIds = new Set(storedPending());
   let expanded = false;
   let startFresh = true;
   let notice = "";
@@ -537,6 +543,11 @@ const ClipStyles = `
       status.textContent = "";
     }
     render();
+  }
+
+  // Tabs share this list, so read it again before changing it.
+  function storedPending() {
+    return GM_getValue("pending", []);
   }
 
   function setPending(ids) {
@@ -663,13 +674,23 @@ const ClipStyles = `
     }
     const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
     const path = `/api/jobs?limit=${limit}`;
+    const before = new Set(storedPending());
     const list = await api(base, path, "GET", undefined, key);
+    if (
+      key !== GM_getValue("key", "") ||
+      base !== GM_getValue("server", DEFAULT_SERVER)
+    ) {
+      return;
+    }
     jobs = list.jobs.map((job) => ({ ...job, base }));
     for (const job of jobs) {
       if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
       notice = job.state === "completed" ? "Clip ready" : "Clip failed";
     }
-    setPending(jobs.filter(ClipCore.isPending).map((job) => job.id));
+    // The list can predate clips accepted while it was loading.
+    const added = storedPending().filter((id) => !before.has(id));
+    const listed = jobs.filter(ClipCore.isPending).map((job) => job.id);
+    setPending([...listed, ...added]);
   }
 
   // Load the clip list, then keep polling while any clip is pending.
@@ -735,7 +756,7 @@ const ClipStyles = `
         key,
       );
       // Track accepted jobs even if the user has moved on.
-      setPending([...pendingIds, id]);
+      setPending([...storedPending(), id]);
       render();
       if (page === submittedPage) {
         startFresh = true;

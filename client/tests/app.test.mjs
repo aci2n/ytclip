@@ -114,6 +114,7 @@ function setup(saved = {}, server = [], respond) {
     URL,
     document,
     location,
+    prompt: (message, value) => (message.startsWith("API") ? "other" : value),
     GM_setClipboard: (value) => copied.push(value),
     GM_registerMenuCommand: (name, listener) => (menu[name] = listener),
     GM_getValue: (key, fallback) =>
@@ -167,6 +168,7 @@ function setup(saved = {}, server = [], respond) {
         .map((node) => node.textContent),
     pending: () => Array.from(storage.get("pending") ?? []),
     open: () => menu["Clip this video"](),
+    configure: () => menu["Configure clip server and API key"](),
     submit() {
       return this.form.onsubmit({ preventDefault() {} });
     },
@@ -404,10 +406,16 @@ test("a clip created while the list loads is fetched right after", async () => {
   reply(lists[0], { jobs: [] });
   await flush();
   assert.equal(lists.length, 2);
-  reply(lists[1], { jobs: [job("new")] });
+  // The outdated list and a failed reload must not stop tracking the clip.
+  lists[1].onerror();
+  await flush();
+  assert.deepEqual(s.pending(), ["new"]);
+  await s.tick();
+  reply(lists[2], { jobs: [job("new", "completed")] });
   await flush();
   assert.deepEqual(s.titles(), ["new"]);
-  assert.deepEqual(s.pending(), ["new"]);
+  s.byText("–").onclick();
+  assert.equal(s.pill.textContent, "Clip ready");
 });
 
 test("rejected keys and unsupported servers stop polling", async () => {
@@ -470,4 +478,37 @@ test("a submission rejected after navigation is reported", async () => {
   assert.equal(s.pill.textContent, "Clip failed");
   s.open();
   assert.match(s.status.textContent, /quota exceeded/);
+});
+
+test("changing the key discards the previous key's clips", async () => {
+  const lists = [];
+  const s = setup({ key: "secret", pending: ["mine"] }, [], (request) =>
+    lists.push(request),
+  );
+  reply(lists[0], { jobs: [job("mine")] });
+  await flush();
+  assert.deepEqual(s.titles(), ["mine"]);
+  await s.tick();
+  s.configure();
+  assert.deepEqual(s.titles(), []);
+  // This response still belongs to the previous key.
+  reply(lists[1], { jobs: [job("mine")] });
+  await flush();
+  assert.deepEqual(s.titles(), []);
+  assert.equal(lists[2].headers.Authorization, "Bearer other");
+  reply(lists[2], { jobs: [job("theirs", "completed")] });
+  await flush();
+  assert.deepEqual(s.titles(), ["theirs"]);
+  assert.deepEqual(s.pending(), []);
+});
+
+test("a clip added by another tab stays pending", async () => {
+  const lists = [];
+  const s = setup({ key: "secret", pending: ["a"] }, [], (request) =>
+    lists.push(request),
+  );
+  s.storage.set("pending", ["a", "b"]);
+  reply(lists[0], { jobs: [job("a")] });
+  await flush();
+  assert.deepEqual(s.pending(), ["a", "b"]);
 });

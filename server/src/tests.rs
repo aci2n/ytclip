@@ -75,6 +75,12 @@ async fn check_api(pool: PgPool) {
         }
         r.body(Body::from(body)).unwrap()
     };
+    let list = |token: &str, limit: i32| {
+        Request::get(format!("/api/jobs?limit={limit}"))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
     assert_eq!(
         router
             .clone()
@@ -117,32 +123,56 @@ async fn check_api(pool: PgPool) {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(id.get_version_num(), 4);
-    // Only the key that created a job can list it.
+    // Keys list only their own unexpired jobs, newest first.
     let other = "c".repeat(64);
+    let other_key = Uuid::new_v4();
     sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'other',$2)")
-        .bind(Uuid::new_v4())
+        .bind(other_key)
         .bind(auth::digest(&other))
         .execute(&pool)
         .await
         .unwrap();
-    for (token, count) in [(&token, 1), (&other, 0)] {
-        let request = Request::get("/api/jobs?limit=5")
-            .header("authorization", format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
+    let [newer, expired, foreign] = [(); 3].map(|_| Uuid::new_v4());
+    for (job, owner, lifetime) in [(newer, key, 1), (expired, key, -1), (foreign, other_key, 1)] {
+        sqlx::query(
+            r#"
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id,created_at,expires_at)
+            VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'failed', $2,
+                    now() + INTERVAL '1 minute', now() + $3 * INTERVAL '1 hour')
+            "#,
+        )
+        .bind(job)
+        .bind(owner)
+        .bind(lifetime)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (token, limit, expected) in [
+        (&token, 5, vec![newer, id]),
+        (&token, 1, vec![newer]),
+        (&other, 5, vec![foreign]),
+    ] {
+        let response = router.clone().oneshot(list(token, limit)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let jobs = value["jobs"].as_array().unwrap();
-        assert_eq!(jobs.len(), count);
-        if let Some(job) = jobs.first() {
-            assert_eq!(job["id"], id.to_string());
+        let ids: Vec<Uuid> = jobs
+            .iter()
+            .map(|job| job["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(ids, expected);
+        if let Some(job) = jobs.iter().find(|job| job["id"] == id.to_string()) {
             assert_eq!(job["title"], "Example");
-            assert_eq!(job["end_ms"], 1000);
             assert_eq!(job["url"], "https://www.youtube.com/watch?v=abcdefghijk");
+            assert_eq!(job["end_ms"], 1000);
         }
     }
+    sqlx::query("DELETE FROM jobs WHERE state = 'failed'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let anonymous = Request::get("/api/jobs").body(Body::empty()).unwrap();
     assert_eq!(
         router.clone().oneshot(anonymous).await.unwrap().status(),
@@ -250,7 +280,23 @@ async fn check_api(pool: PgPool) {
     assert_eq!(response.headers()["referrer-policy"], "no-referrer");
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
     let public: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert!(public.get("url").is_none() && public.get("title").is_none());
+    let mut fields: Vec<_> = public.as_object().unwrap().keys().collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "created_at",
+            "download_url",
+            "error",
+            "expires_at",
+            "finished_at",
+            "id",
+            "mode",
+            "phase",
+            "progress",
+            "state",
+        ]
+    );
     let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
     let results = futures_util::future::join_all(futures).await;
     assert_eq!(
@@ -265,10 +311,10 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        router.clone().oneshot(submit(true)).await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
+    for request in [submit(true), list(&token, 5)] {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
     sqlx::query("UPDATE jobs SET expires_at=now()-interval '1 second' WHERE id=$1")
         .bind(id)
         .execute(&pool)
