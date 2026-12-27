@@ -166,12 +166,7 @@ function setup(saved = {}, server = [], respond) {
 
   const find = (match) => host.shadow.descendants().find(match);
   const byText = (text) => find((node) => node.textContent === text);
-  const rowButton = (text) =>
-    find((node) => node.className === "recent")
-      .descendants()
-      .find((node) => node.textContent === text);
   return {
-    rowButton,
     root: find((node) => node.className === "root"),
     document,
     location,
@@ -185,11 +180,6 @@ function setup(saved = {}, server = [], respond) {
     byText,
     form: find((node) => node.tag === "form"),
     pill: find((node) => node.className?.startsWith("pill")),
-    toast: find((node) => node.className === "toast"),
-    // The visible notification, or nothing.
-    get notification() {
-      return this.toast.hidden ? undefined : this.toast.children[0].textContent;
-    },
     status: find((node) => node.className === "status"),
     field: (name) => find((node) => node.name === name),
     links: (text) =>
@@ -282,12 +272,12 @@ test("completed clip can be opened, shared and traced to its video", async () =>
     "https://www.youtube.com/watch?v=abcdefghijk&t=42s",
   );
   assert.ok(s.byText("00:42–00:50"));
-  s.rowButton("Copy link").onclick();
+  s.byText("Copy link").onclick();
   assert.equal(s.copied[0], link.href);
   assert.equal(s.timers.size, 0);
   // The panel closed when the clip was accepted.
   assert.equal(s.pill.hidden, false);
-  assert.equal(s.notification, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready");
 });
 
 test("invalid input and missing keys send no request", async () => {
@@ -382,44 +372,24 @@ test("a full page of clips can be extended", async () => {
   assert.equal(more.hidden, true);
 });
 
-test("a finished clip is announced until its link is copied", async () => {
-  const start = () =>
-    setup({ key: "secret", pending: ["done"] }, [job("done", "completed")]);
-  const s = start();
-  await flush();
-  assert.equal(s.notification, "Clip ready");
-  assert.equal(s.pill.textContent, "Clip");
-  const [, copy, close] = s.toast.children;
-  copy.onclick();
-  assert.deepEqual(s.copied, [`${BASE}/c/done`]);
-  assert.equal(s.notification, "Link copied");
-  assert.equal(copy.hidden, true);
-  assert.equal(close.hidden, false);
-  const [{ callback }] = s.timers.values();
-  callback();
-  assert.equal(s.notification, undefined);
-
-  // Closing it or opening the panel also removes it.
-  const dismissed = start();
-  await flush();
-  dismissed.toast.children[2].onclick();
-  assert.equal(dismissed.notification, undefined);
-  const opened = start();
-  await flush();
-  opened.pill.onclick();
-  await flush();
-  opened.byText("–").onclick();
-  assert.equal(opened.notification, undefined);
-  assert.ok(opened.byText("3 views"));
-});
-
-test("a failed clip is announced with its reason", async () => {
-  const s = setup({ key: "secret", pending: ["bad"] }, [
-    job("bad", "failed", { error: "YouTube refused the download" }),
-  ]);
-  await flush();
-  assert.equal(s.notification, "Clip failed: YouTube refused the download");
-  assert.equal(s.toast.children[1].hidden, true);
+test("the pill shows a result until the panel is opened", async () => {
+  for (const [states, text] of [
+    [["completed"], "Clip ready"],
+    [["failed"], "Clip failed"],
+    [["completed", "failed"], "Clip failed"],
+    [["failed", "completed"], "Clip failed"],
+  ]) {
+    const jobs = states.map((state, i) => job(`${i}`, state));
+    const s = setup({ key: "secret", pending: jobs.map(({ id }) => id) }, jobs);
+    await flush();
+    assert.equal(s.pill.textContent, text);
+    s.pill.onclick();
+    await flush();
+    assert.equal(s.pill.hidden, true);
+    s.byText("–").onclick();
+    assert.equal(s.pill.textContent, "Clip");
+    assert.deepEqual(s.copied, []);
+  }
 });
 
 test("a page load contacts the server only while clips are pending", async () => {
@@ -432,7 +402,7 @@ test("a page load contacts the server only while clips are pending", async () =>
   ]);
   await flush();
   assert.equal(s.requests.length, 1);
-  assert.equal(s.notification, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready");
   assert.deepEqual(s.pending(), []);
   assert.equal(s.timers.size, 0);
 });
@@ -492,7 +462,7 @@ test("a clip created while the list loads is fetched right after", async () => {
   reply(lists[2], { jobs: [job("new", "completed")] });
   await flush();
   assert.deepEqual(s.titles(), ["new"]);
-  assert.equal(s.notification, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready");
 });
 
 test("rejected keys and unsupported servers stop polling", async () => {
@@ -552,7 +522,7 @@ test("a submission rejected after navigation is reported", async () => {
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
   reply(creation, { error: "API key quota exceeded" }, 429);
   await submitting;
-  assert.equal(s.notification, "Clip failed: API key quota exceeded");
+  assert.equal(s.pill.textContent, "Clip failed");
   s.open();
   assert.match(s.status.textContent, /quota exceeded/);
 });

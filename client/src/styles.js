@@ -3,9 +3,7 @@ const ClipStyles = `
   /* Reset here: YouTube can still style the host, and its text styles inherit. */
   .root {
     all: initial;
-    display: grid;
-    justify-items: end;
-    gap: 8px;
+    display: block;
     position: fixed;
     right: 16px;
     bottom: 16px;
@@ -61,7 +59,6 @@ const ClipStyles = `
   }
 
   .pill,
-  .toast,
   .panel {
     border: 1px solid #4d4d4d;
     background: #212121;
@@ -79,13 +76,12 @@ const ClipStyles = `
     border-color: #3ea6ff;
   }
 
-  .toast {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    max-width: 320px;
-    padding: 8px 8px 8px 16px;
-    border-radius: 12px;
+  .pill.ready {
+    border-color: #2ba640;
+  }
+
+  .pill.failed {
+    border-color: #ff6b6b;
   }
 
   .panel {
