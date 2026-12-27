@@ -50,7 +50,7 @@ async fn check_chunk_migration(pool: &PgPool) {
     migrator.migrations = all.iter().filter(|m| m.version < 5).cloned().collect();
     migrator.run(pool).await.unwrap();
     let mut clips = Vec::new();
-    for size in [1, 1024 * 1024, 1024 * 1024 + 1, 3_000_000] {
+    for size in [1, 1024 * 1024, 1024 * 1024 + 1, 60_000_000] {
         let id = Uuid::new_v4();
         let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
         sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode) VALUES ($1,'',0,1,'video')")
@@ -67,7 +67,13 @@ async fn check_chunk_migration(pool: &PgPool) {
         clips.push((id, content));
     }
     migrator.migrations = all;
-    migrator.run(pool).await.unwrap();
+    // Production limits how long statements can take.
+    let options = pool.connect_options().as_ref().clone();
+    let limited = PgPool::connect_with(options.options([("statement_timeout", "100ms")]))
+        .await
+        .unwrap();
+    migrator.run(&limited).await.unwrap();
+    limited.close().await;
     for (id, content) in clips {
         let (size, stored): (i64, Vec<u8>) = sqlx::query_as(
             r#"

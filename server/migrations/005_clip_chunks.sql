@@ -1,4 +1,6 @@
 -- Store clips in 1 MiB chunks, so neither side holds a whole clip in memory.
+-- Copying gigabytes can take longer than the role's statement timeout.
+SET LOCAL statement_timeout = 0;
 ALTER TABLE jobs ADD COLUMN clip_bytes BIGINT;
 CREATE TABLE clip_chunks (
     job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
