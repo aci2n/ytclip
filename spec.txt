@@ -11,7 +11,7 @@ Components:
 - keeps clips for 7 days, with a gc job (in-process)
 - allow video+audio and audio-only exports
 - optional server-managed YouTube session via a YouTube-only Netscape cookie file in a mounted host directory. Application API keys are separate (see access decisions below).
-- codecs: vp9, opus
+- codecs: vp9, opus; optionally h264, aac
 - clips: start and end at the requested times without re-encoding.
 - initla limits (configurable): 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
 - support range queries in clips? if feasible
@@ -54,35 +54,39 @@ Requirements:
 - quadlets, private networking, database bootstrap, secrets, HTTPS routing, and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
 
 ## Access, sharing, and abuse limits
-- API keys are required for creating jobs and for listing the jobs created with that key. Status and completed clip endpoints are public through unguessable UUID v4 links; no public job listing.
+- API keys are required for creating jobs and for listing or deleting the jobs created with that key. Status and completed clip endpoints are public through unguessable UUID v4 links; no public job listing.
 - anyone holding a clip link may download it until expiry. No additional signing/encryption or key is required for sharing.
-- keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME` and `ytclip key revoke UUID` (also usable through podman exec).
+- keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME`, `ytclip key list` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
-- initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed accepted jobs still count toward submission/duration quotas.
+- initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed, cancelled and deleted jobs still count toward submission/duration quotas. Name the reached quota in the response.
+- authenticate before reading request bodies, and limit bodies to 16 KiB and 10 seconds. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
 - limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
-- global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 4 concurrent public downloads. Reserve the maximum output size per admitted pending job.
+- global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 16 concurrent public downloads, at most half of them for one clip. Reserve the maximum output size per admitted pending job.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
 - do not expose source URLs or API-key information in public job status. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
 
 ## API and media
-- POST /api/jobs accepts URL, integer start_ms/end_ms, and mode (`video`/`audio`). A `precise` flag from older clients is ignored. Return HTTP 202 with UUID and status URL.
+- POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`compatible`/`audio`), and an optional title with a `share_title` flag. A `precise` flag from older clients is ignored. Return HTTP 202 with UUID and status URL.
 - GET /api/jobs lists the unexpired jobs of the caller's API key, newest first, including the optional client-supplied title and the source URL.
+- DELETE /api/jobs/{id} deletes a job created with the caller's key. Its links stop working; a running job is cancelled.
+- GET /c/{id} is the public share page: a player, expiry and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title only when the creator set `share_title`; never show the source URL.
 - GET /api/jobs/{id} reports state, phase, nullable percentage, timestamps, error, and completed download URL.
 - GET /api/jobs/{id}/clip returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
-- video output: VP9 video plus Opus audio in MP4 (.mp4); audio-only output: Ogg Opus (.opus). No separate resolution limit in v1.
+- video output: VP9 video plus Opus audio in MP4 (.mp4); `compatible` output: H.264 plus AAC in MP4; audio-only output: Ogg Opus (.opus). Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
 - YouTube authentication is configured through YOUTUBE_COOKIES_FILE. A missing file or empty Netscape header keeps it disabled. Copy a configured session into a mode-0600 writable job-local file, validate YouTube-only domains, write refreshed cookies back after each yt-dlp run, and restrict authenticated exports to public availability. Never expose cookie values in API responses or logs; use safe diagnostic categories for authenticated subprocesses. Provision the host directory and mount through i2nfra; seed or replace the session using the ytclip Makefile.
 - copy compatible source streams without re-encoding. Downloaded sections start early but end on time, so trim the start afterwards: hide it with an MP4 edit list, or drop audio packets. Frames before the start can remain in the file. Verify output container/codecs/duration/size before publication.
 - limits are configurable: 1 active job, 120 requested seconds, 100,000,000 bytes per result, 900 seconds execution timeout (queue time excluded).
 - use yt-dlp subprocess arguments without a shell, with isolated temporary directories and ambient configuration disabled. Use one extraction/download invocation per job with a duration and live-source filter. Limit yt-dlp/FFmpeg network waits to 20 seconds, use two yt-dlp retries with backoff and a one-second extraction request delay. Limit FFmpeg codec threads to two and apply an emergency output size cap above the accepted clip limit. Include FFmpeg/FFprobe, supported JS runtime, and yt-dlp challenge-solver dependencies in the image.
-- use PostgreSQL as durable queue and clip storage. Publish clip bytes and completed status atomically. A late failure must never overwrite a completed state.
+- report known failures as fixed public messages; keep raw errors in the logs.
+- use PostgreSQL as durable queue and clip storage, with clips in 1 MiB chunks. Publish clip bytes and completed status atomically. A late failure must never overwrite a completed state.
 - successful clips expire seven days after completion; failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation
-- a corner button on watch and Shorts pages, or a Tampermonkey menu command, expands a compact non-modal start/end form that leaves the page usable. Hide it in fullscreen and clear times when the video changes. The form has a video/audio choice. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
-- a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins. Default to https://ytclip.i2n.duckdns.org and preserve existing saved server choices.
-- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and show the key's clip history from the server, linking each title to the source video. Remember pending job IDs across navigation and page loads, even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
+- a corner button on watch and Shorts pages, or a Tampermonkey menu command, expands a compact non-modal start/end form that leaves the page usable. Hide it in fullscreen and clear times when the video changes. The form has a video/audio choice. Initialize start from current playback time where available. Accept M:SS or H:MM:SS with one or two digits in the first field and up to three decimals. Reject an end beyond the video, and do not capture times from ads. Preview plays the range in YouTube's player. Provide capture buttons for both boundaries and inline validation.
+- native dialogs configure the API key, from the panel or the menu, and the server origin, from the menu. Changing the server discards the key. Require HTTPS except for loopback development origins. Default to https://ytclip.i2n.duckdns.org and preserve existing saved server choices.
+- show phase/progress/errors, offer open-clip (media URL), copy-share-link (share page) and delete/cancel actions, and show the key's clip history from the server, linking each title to the source video. Remember pending job IDs across navigation and page loads, even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
 - keep polling pending jobs across navigation and page reloads; back off transient failures and stop on permanent/terminal responses.
 - Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.

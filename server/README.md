@@ -1,8 +1,8 @@
 # ytclip server
 
-A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
+A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus or H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
-Creation requires an API key. Status and clip URLs are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
+Creation requires an API key. Status and clip URLs are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
 ## Development
 
@@ -29,21 +29,24 @@ make run RUN_ARGS='key issue personal'
 make run
 ```
 
-Startup and key commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. Revoke a key using its displayed ID:
+Startup and key commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
 
 ```
+make run RUN_ARGS='key list'
 make run RUN_ARGS='key revoke KEY_UUID'
 ```
 
 ## HTTP API
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Returns `202` with `id` and `status_url`.
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title", "share_title": false }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with `id` and `status_url`.
 - `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has the public status fields plus `title`, `url`, `start_ms` and `end_ms`.
-- `GET /api/jobs/{id}`: public state, phase, nullable percentage, timestamps, error and completed download URL. Source URL and key details are not exposed.
-- `GET /api/jobs/{id}/clip`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in at most 1 MiB chunks and keep a download slot until the body is released.
+- `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
+- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title only if the job set `share_title`.
+- `GET /api/jobs/{id}`: public state, phase, nullable percentage, timestamps, error, and completed download and share URLs. Source URL and key details are not exposed.
+- `GET /api/jobs/{id}/clip`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
-Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots. Creation quota responses include `Retry-After: 60`, or `Retry-After: 1` when all four admission slots are busy. Retrying can still fail until a rolling quota window clears. Malformed JSON follows Axum's standard rejection responses.
+Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs, or deleting another key's job; `408` or `413` for slow or large request bodies; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
 
 Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Each job uses one yt-dlp invocation with a duration/live-source filter before downloading. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
@@ -59,20 +62,23 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `MAX_CLIP_SECONDS` | 120 |
 | `MAX_CLIP_BYTES` | 100000000 |
 | `JOB_TIMEOUT_SECONDS` | 900 |
-| `MAX_DOWNLOADS` | 4 |
+| `MAX_DOWNLOADS` | 16, at most half for one clip |
 | `KEY_JOBS_PER_MINUTE` | 5 |
 | `KEY_PENDING_JOBS` | 20 |
 | `KEY_DAILY_SECONDS` | 1800 |
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
+| `PUBLIC_URL` | optional origin, such as `https://clips.example`, for media in link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each job |
 
-At most four submissions can authenticate or enter admission concurrently. Valid keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
+Keys are checked before the request body is read. At most four submissions enter admission concurrently; others wait up to one second. Keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
 
 ## Image build and push
 
 `make container` builds `localhost/ytclip:latest`; override `IMAGE` and `TAG` as needed.
+It pulls current base images and reinstalls system packages at least once a week. To force that
+after a security update, run `make container PATCH_DATE=$(date +%s)`.
 `make push HOST=i2n@i2nvps` builds the image and transfers it through SSH into the
 remote user's Podman image store. It does not restart or provision services.
 
@@ -81,12 +87,16 @@ are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application an
 database configuration follow the existing i2nclip separation. No production deploy
 is performed by this repository's build/push targets.
 
+### Upgrading to chunked clips
+
+Migration `005` moves stored clips into chunks when the server starts. It needs free disk space for a second copy of all clips and can take minutes with gigabytes of them. Older server versions cannot use the upgraded database, so back it up first.
+
 ## Debugging deployed jobs
 
-Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status and job ID at warning level. Unauthenticated jobs include a bounded, URL-redacted stderr excerpt. Authenticated jobs log only safe error categories to avoid revealing cookie values. Public job status reports the failing stage and subprocess exit status. Collect these diagnostics after updating the server image and reproducing the error.
+Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status and job ID at warning level. Unauthenticated jobs include a bounded, URL-redacted stderr excerpt. Authenticated jobs log only safe error categories to avoid revealing cookie values. Public job status reports only a fixed message for known causes. Collect these diagnostics after updating the server image and reproducing the error.
 
 ## Optional YouTube session
 
-The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A missing file, or one with only the Netscape header, keeps downloads unauthenticated. Each job works on a private copy in its temporary directory. YouTube refreshes cookies as they are used and can end a session that keeps sending old values, so the server writes the refreshed cookies back after every yt-dlp run. A job stopped by the timeout cannot save them. The server skips logged-out cookies and never overwrites a file uploaded during the job. The file is replaced by renaming, so mount its directory, not the file itself. Keep `ACTIVE_DOWNLOADS=1` with a session. Authenticated jobs must explicitly resolve to publicly available videos. The userscript never receives the account credentials.
+The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A missing file, or one with only the Netscape header, keeps downloads unauthenticated. Each job works on a private copy in its temporary directory. YouTube refreshes cookies as they are used and can end a session that keeps sending old values, so the server writes the refreshed cookies back after every yt-dlp run. yt-dlp saves cookies only when it exits, so a job that is cancelled or times out keeps the old ones. The server skips logged-out cookies and never overwrites a file uploaded during the job. The file is replaced by renaming, so mount its directory, not the file itself. Keep `ACTIVE_DOWNLOADS=1` with a session. Authenticated jobs must explicitly resolve to publicly available videos. The userscript never receives the account credentials.
 
 Use a dedicated account and export only cookies for `youtube.com` in Netscape format using the [yt-dlp cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Store the export outside the repositories with permissions `600`, and never use it elsewhere. Run `make ytclip-cookies COOKIE_FILE=/path/to/youtube-cookies.txt` only to seed the session or replace one that YouTube has ended. It writes `~/.local/share/ytclip/youtube/cookies.txt` on the host; the next job uses it without a restart. The directory and mount are provisioned as documented in `~/src/i2nfra/YTCLIP.md`.
