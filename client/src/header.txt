@@ -1,0 +1,15 @@
+// ==UserScript==
+// @name         YouTube clipper
+// @namespace    ytclip
+// @version      0.1.0
+// @description  Export short YouTube video or audio clips
+// @match        https://www.youtube.com/*
+// @grant        GM_registerMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @grant        GM_download
+// @connect      localhost
+// @connect      127.0.0.1
+// @connect      *
+// ==/UserScript==
