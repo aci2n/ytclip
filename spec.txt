@@ -15,6 +15,7 @@ Components:
 - clips: may land near adjacent keyframes by default. Can support optional flag to opt in to precise more expensive clips.
 - initla limits (configurable): 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
 - support range queries in clips? if feasible
+- security: unique ids should be unguessable (uuid v4 work)
 - server/ folder
 
 # client
