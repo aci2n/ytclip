@@ -49,7 +49,7 @@ async fn monitor(
         interval.tick().await;
         let exists = if status.has_changed().unwrap_or(false) {
             let Status { phase, progress } = *status.borrow_and_update();
-            sqlx::query("UPDATE jobs SET phase=$2, progress=$3 WHERE id=$1")
+            sqlx::query("UPDATE jobs SET phase=$2, progress=$3 WHERE id=$1 AND state='running'")
                 .bind(id)
                 .bind(phase)
                 .bind(progress)
@@ -206,12 +206,15 @@ async fn create(
         .parse::<f64>()
         .is_ok_and(|reported| job.end > reported - 1.);
     media::verify(&probe, job.audio, seconds, at_end)?;
-    status.send_replace(Status::phase("storing"));
     Ok(path)
 }
 
 /// Publish the clip and its completed state atomically.
 async fn publish(pool: &PgPool, id: Uuid, path: &Path) -> Result<(), Failure> {
+    sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await?;
     let mut file = tokio::fs::File::open(path).await?;
     let mut size = 0;
     let mut tx = pool.begin().await?;

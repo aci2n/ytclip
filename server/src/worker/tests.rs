@@ -41,6 +41,7 @@ pub(crate) async fn test_queue(pool: PgPool) {
         .unwrap()
         .success());
     let script = root.join("fake-downloader");
+    let cancelled_pid = root.join("cancelled.pid");
     let fake = format!(
         r#"#!/bin/sh
 case "$*" in
@@ -49,6 +50,12 @@ case "$*" in
         ;;
     *rejectrejec*)
         exit 0
+        ;;
+    *cancelcance*)
+        printf '%s\n' 'CLIP_READY 10'
+        printf '%s\n' 'out_time_us=500000' >&2
+        echo $$ > '{}'
+        sleep 30
         ;;
     *--audio-format*)
         printf '%s\n' 'CLIP_READY 10'
@@ -62,6 +69,7 @@ case "$*" in
         ;;
 esac
 "#,
+        cancelled_pid.display(),
         audio_fixture.display(),
         fixture.display()
     );
@@ -119,6 +127,17 @@ esac
     .execute(&pool)
     .await
     .unwrap();
+    let cancelled = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at)
+        VALUES ($1,'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour')
+        "#,
+    )
+    .bind(cancelled)
+    .execute(&pool)
+    .await
+    .unwrap();
     let worker = tokio::spawn(run_inner(
         pool.clone(),
         root.join("jobs"),
@@ -132,7 +151,31 @@ esac
         }
     }
     let _abort = AbortWorker(worker.abort_handle());
-    let outcome = tokio::time::timeout(Duration::from_secs(15), async {
+    let outcome = tokio::time::timeout(Duration::from_secs(20), async {
+        // Deleting a running job must stop its downloader and free the worker.
+        loop {
+            let (phase, progress): (String, Option<f64>) =
+                sqlx::query_as("SELECT phase, progress FROM jobs WHERE id=$1")
+                    .bind(cancelled)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if phase == "downloading" && progress == Some(50.) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let pid = tokio::fs::read_to_string(&cancelled_pid).await.unwrap();
+        let process = PathBuf::from(format!("/proc/{}", pid.trim()));
+        assert!(process.exists());
+        sqlx::query("DELETE FROM jobs WHERE id=$1")
+            .bind(cancelled)
+            .execute(&pool)
+            .await
+            .unwrap();
+        while process.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         loop {
             let running: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM jobs WHERE state='running' AND id<>$1",
