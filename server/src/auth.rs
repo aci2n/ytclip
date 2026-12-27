@@ -48,18 +48,40 @@ pub async fn submit(
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 64)
+        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
+    // Limit admission requests before they can occupy database connections.
+    let _permit = match app.admissions.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                [("retry-after", "1")],
+                axum::Json(serde_json::json!({"error": "submission capacity reached"})),
+            )
+                .into_response());
+        }
+    };
+    let digest = digest(token);
+    let key =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
+            .bind(&digest)
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))?;
+
     let mut tx = app.pool.begin().await.map_err(internal)?;
     // Serialize admissions globally: queue/storage limits must hold across keys.
     sqlx::query("SELECT pg_advisory_xact_lock(789632)")
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    let key = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM api_keys WHERE digest=$1 AND NOT revoked FOR UPDATE",
+    // Recheck under a row lock so revocation cannot race with submission.
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM api_keys WHERE id = $1 AND NOT revoked FOR UPDATE",
     )
-    .bind(digest(token))
+    .bind(key)
     .fetch_optional(&mut *tx)
     .await
     .map_err(internal)?

@@ -1,5 +1,6 @@
 mod auth;
 mod model;
+mod network;
 mod worker;
 use axum::{
     extract::{Path, State},
@@ -18,6 +19,7 @@ pub struct App {
     pool: PgPool,
     max_ms: i64,
     downloads: Arc<Semaphore>,
+    admissions: Arc<Semaphore>,
     limits: Limits,
 }
 type ApiResult = Result<Response, (StatusCode, Json<serde_json::Value>)>;
@@ -149,21 +151,32 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
         (0, size - 1)
     };
     let pool = app.pool.clone();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
     let stream = futures_util::stream::try_unfold((start, permit), move |(offset, permit)| {
         let pool = pool.clone();
         async move {
             if offset > end {
                 return Ok::<_, std::io::Error>(None);
             }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "download timed out",
+                ));
+            }
             let count = (end - offset + 1).min(1024 * 1024);
-            let bytes: Vec<u8> = sqlx::query_scalar(
-                "SELECT substring(content FROM $2 FOR $3) FROM clips WHERE job_id=$1",
+            let bytes: Vec<u8> = tokio::time::timeout_at(
+                deadline,
+                sqlx::query_scalar(
+                    "SELECT substring(content FROM $2 FOR $3) FROM clips WHERE job_id=$1",
+                )
+                .bind(id)
+                .bind((offset + 1) as i32)
+                .bind(count as i32)
+                .fetch_one(&pool),
             )
-            .bind(id)
-            .bind((offset + 1) as i32)
-            .bind(count as i32)
-            .fetch_one(&pool)
             .await
+            .map_err(std::io::Error::other)?
             .map_err(std::io::Error::other)?;
             if bytes.len() != count as usize {
                 return Err(std::io::Error::other("clip expired during download"));
@@ -272,6 +285,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool: pool.clone(),
         max_ms,
         downloads: Arc::new(Semaphore::new(number("MAX_DOWNLOADS", 4) as usize)),
+        admissions: Arc::new(Semaphore::new(4)),
         limits: Limits::default(),
     };
     let mut worker = tokio::spawn(worker::run(pool));
@@ -280,7 +294,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
     )
     .await?;
-    let server = axum::serve(listener, router).with_graceful_shutdown(async {
+    let server = axum::serve(
+        network::TimedListener::new(listener, std::time::Duration::from_secs(30)),
+        router,
+    )
+    .with_graceful_shutdown(async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("SIGTERM handler");
         tokio::select! {

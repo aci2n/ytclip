@@ -21,13 +21,14 @@ async fn command(
     pool: &PgPool,
     id: Uuid,
     limit: u64,
+    duration: Option<f64>,
 ) -> Result<String, String> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(dir)
         .kill_on_drop(true)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::piped());
     cmd.process_group(0);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let pid = child.id().unwrap();
@@ -41,6 +42,8 @@ async fn command(
     }
     let _group = Group(pid);
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut stderr_open = true;
     let mut output = String::new();
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     let mut open = true;
@@ -72,7 +75,22 @@ async fn command(
                     None => open = false,
                 }
             }
-            status = child.wait(), if !open => {
+            line = stderr.next_line(), if stderr_open => {
+                match line.map_err(|e| e.to_string())? {
+                    Some(line) => {
+                        if let Some(percent) = duration.and_then(|seconds| ffmpeg_progress(&line, seconds)) {
+                            sqlx::query("UPDATE jobs SET progress=$2 WHERE id=$1")
+                                .bind(id)
+                                .bind(percent)
+                                .execute(pool)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    None => stderr_open = false,
+                }
+            }
+            status = child.wait(), if !open && !stderr_open => {
                 if !status.map_err(|e| e.to_string())?.success() {
                     return Err("media subprocess failed; source may be unavailable or rate limited".into());
                 }
@@ -93,6 +111,12 @@ async fn command(
         }
     }
     Ok(output)
+}
+
+// FFmpeg's machine-readable progress reports output time in microseconds.
+fn ffmpeg_progress(line: &str, seconds: f64) -> Option<f64> {
+    let micros = line.strip_prefix("out_time_us=")?.parse::<i64>().ok()?;
+    Some((micros as f64 / 1_000_000.0 / seconds * 100.0).clamp(0.0, 99.0))
 }
 
 async fn process(
@@ -121,10 +145,11 @@ async fn process(
         "--skip-download".into(),
         url.clone(),
     ]);
-    let meta = command(downloader, &args, dir, pool, id, limit).await?;
+    let meta = command(downloader, &args, dir, pool, id, limit, None).await?;
     let meta: serde_json::Value =
         serde_json::from_str(&meta).map_err(|_| "invalid source metadata")?;
     let end = row.get::<i64, _>("end_ms") as f64 / 1000.;
+    let duration = (row.get::<i64, _>("end_ms") - row.get::<i64, _>("start_ms")) as f64 / 1000.;
     if meta["is_live"] == true || meta["duration"].as_f64().is_none_or(|d| end > d) {
         return Err("source must be finite and contain requested range".into());
     }
@@ -141,6 +166,8 @@ async fn process(
         "1".into(),
         "--progress-template".into(),
         "download:PROGRESS %(progress)j".into(),
+        "--downloader-args".into(),
+        "ffmpeg:-progress pipe:2 -nostats -stats_period 1".into(),
         "--download-sections".into(),
         format!("*{}-{end}", row.get::<i64, _>("start_ms") as f64 / 1000.),
         "-f".into(),
@@ -162,10 +189,7 @@ async fn process(
         args.push("--force-keyframes-at-cuts".into());
     }
     args.push(url);
-    command(downloader, &args, dir, pool, id, limit).await?;
-    phase(pool, id, "storing")
-        .await
-        .map_err(|e| e.to_string())?;
+    command(downloader, &args, dir, pool, id, limit, Some(duration)).await?;
     let path = dir.join(format!("clip.{ext}"));
     let size = tokio::fs::metadata(&path)
         .await
@@ -192,14 +216,13 @@ async fn process(
         pool,
         id,
         limit,
+        None,
     )
     .await?;
-    verify(
-        &probe,
-        audio,
-        (row.get::<i64, _>("end_ms") - row.get::<i64, _>("start_ms")) as f64 / 1000.,
-        row.get("precise"),
-    )?;
+    verify(&probe, audio, duration, row.get("precise"))?;
+    phase(pool, id, "storing")
+        .await
+        .map_err(|e| e.to_string())?;
     let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
@@ -329,27 +352,34 @@ async fn run_inner(
                 .await;
 
                 if let Err(error) = result {
-                    sqlx::query(
-                        r#"
-                        UPDATE jobs
-                        SET state = 'failed',
-                            phase = 'failed',
-                            error = $2,
-                            finished_at = now(),
-                            expires_at = now()+INTERVAL '7 days'
-                        WHERE id = $1
-                        "#,
-                    )
-                    .bind(id)
-                    .bind(error)
-                    .execute(&pool)
-                    .await?;
+                    mark_failed(&pool, id, &error).await?;
                 }
                 let _ = tokio::fs::remove_dir_all(dir).await;
                 Ok::<(), sqlx::Error>(())
             });
         }
     }
+}
+
+// A timed-out or disconnected COMMIT may already have completed the job.
+// The conditional update preserves a successfully published result.
+pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+        UPDATE jobs
+        SET state = 'failed',
+            phase = 'failed',
+            error = $2,
+            finished_at = now(),
+            expires_at = now() + INTERVAL '7 days'
+        WHERE id = $1 AND state = 'running'
+        "#,
+    )
+    .bind(id)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 fn verify(probe: &str, audio: bool, expected: f64, precise: bool) -> Result<(), String> {
@@ -565,6 +595,45 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn ffmpeg_progress_uses_output_time() {
+        assert_eq!(ffmpeg_progress("out_time_us=500000", 2.0), Some(25.0));
+        assert_eq!(ffmpeg_progress("out_time_us=-1000", 2.0), Some(0.0));
+        assert_eq!(ffmpeg_progress("out_time_us=3000000", 2.0), Some(99.0));
+        assert_eq!(ffmpeg_progress("out_time_us=N/A", 2.0), None);
+        assert_eq!(ffmpeg_progress("progress=continue", 2.0), None);
+    }
+
+    #[tokio::test]
+    async fn ffmpeg_emits_machine_readable_progress() {
+        let output = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-progress",
+                "pipe:2",
+                "-nostats",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr
+            .lines()
+            .filter_map(|line| ffmpeg_progress(line, 1.0))
+            .any(|p| p >= 90.0));
+    }
+
+    #[test]
     fn output_validation() {
         let probe = r#"{
             "streams": [
@@ -589,6 +658,7 @@ mod tests {
             &pool(),
             Uuid::new_v4(),
             100,
+            None,
         )
         .await;
         tokio::fs::remove_dir_all(dir).await.unwrap();
@@ -601,7 +671,7 @@ mod tests {
         let args = vec!["-c".into(), "sleep 30 &\necho $! > child.pid\nwait".into()];
         let result = tokio::time::timeout(
             Duration::from_millis(500),
-            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 100),
+            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 100, None),
         )
         .await;
         assert!(result.is_err());
@@ -628,7 +698,7 @@ mod tests {
         ];
         let result = tokio::time::timeout(
             Duration::from_secs(3),
-            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 10),
+            command("/bin/sh", &args, &dir, &pool(), Uuid::new_v4(), 10, None),
         )
         .await;
         tokio::fs::remove_dir_all(dir).await.unwrap();
@@ -672,9 +742,17 @@ mod tests {
             "json".into(),
             path.to_string_lossy().into_owned(),
         ];
-        let probe = command("ffprobe", &args, &dir, &pool(), Uuid::new_v4(), 1_000_000)
-            .await
-            .unwrap();
+        let probe = command(
+            "ffprobe",
+            &args,
+            &dir,
+            &pool(),
+            Uuid::new_v4(),
+            1_000_000,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(verify(&probe, false, 1., true).is_ok());
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

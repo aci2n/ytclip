@@ -49,6 +49,7 @@ async fn check_api(pool: PgPool) {
         pool: pool.clone(),
         max_ms: 120000,
         downloads: Arc::new(Semaphore::new(1)),
+        admissions: Arc::new(Semaphore::new(16)),
         limits: Limits {
             per_minute: 5,
             pending: 20,
@@ -58,6 +59,7 @@ async fn check_api(pool: PgPool) {
             clip_bytes: 100_000_000,
         },
     };
+    let admissions = app.admissions.clone();
     let router = router(app);
     let body = r#"{
         "url": "https://youtu.be/abcdefghijk",
@@ -81,6 +83,33 @@ async fn check_api(pool: PgPool) {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    let slots = admissions.clone().acquire_many_owned(16).await.unwrap();
+    let busy = router.clone().oneshot(submit(true)).await.unwrap();
+    assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(busy.headers()["retry-after"], "1");
+    drop(slots);
+
+    // Unknown keys must not wait for the global admission lock.
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(789632)")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let invalid = Request::post("/api/jobs")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", "b".repeat(64)))
+        .body(Body::from(body))
+        .unwrap();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        router.clone().oneshot(invalid),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    lock.rollback().await.unwrap();
+
     let response = router.clone().oneshot(submit(true)).await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let value: serde_json::Value =
@@ -108,6 +137,15 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    worker::mark_failed(&pool, id, "ambiguous commit")
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "completed");
     for (range, expected) in [
         ("bytes=2-5", "2345"),
         ("bytes=-3", "789"),
