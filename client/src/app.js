@@ -86,7 +86,6 @@
     element("option", { value: "video", textContent: "Video + audio" }),
     element("option", { value: "audio", textContent: "Audio" }),
   );
-  const precise = element("input", { type: "checkbox", name: "precise" });
   const submit = element("button", { type: "submit", textContent: "Clip" });
   const status = element("div");
   status.setAttribute("role", "status");
@@ -123,16 +122,7 @@
       rowStyle,
     ),
     timeError,
-    styled(
-      element(
-        "div",
-        {},
-        mode,
-        element("label", {}, precise, " Precise cut (slower)"),
-      ),
-      rowStyle,
-    ),
-    submit,
+    styled(element("div", {}, mode, submit), rowStyle),
     status,
     recentTitle,
     recent,
@@ -414,7 +404,6 @@
         start.value,
         end.value,
         mode.value,
-        precise.checked,
       );
       const title = document.title
         .replace(/^\(\d+\+?\) /, "")

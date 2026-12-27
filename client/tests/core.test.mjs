@@ -44,10 +44,10 @@ test("format playback time as a valid timestamp", () => {
 
 test("request range", () => {
   assert.equal(
-    core.request("url", "00:01", "00:02", "audio", false).end_ms,
+    core.request("url", "00:01", "00:02", "audio").end_ms,
     2000,
   );
-  assert.throws(() => core.request("url", "00:02", "00:01", "audio", false));
+  assert.throws(() => core.request("url", "00:02", "00:01", "audio"));
 });
 
 test("trusted server origins", () => {

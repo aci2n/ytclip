@@ -5,6 +5,7 @@ pub struct Request {
     pub start_ms: i64,
     pub end_ms: i64,
     pub mode: String,
+    /// Accepted from older clients and ignored: every cut is exact.
     #[serde(default)]
     pub precise: bool,
 }

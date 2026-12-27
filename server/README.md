@@ -1,6 +1,6 @@
 # ytclip server
 
-A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus WebM) or audio-only (Ogg Opus) clips. Fast cuts may land on adjacent keyframes; precise cuts re-encode and take longer. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
+A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
 Creation requires an API key. Status and clip URLs are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. There is no job listing. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
@@ -37,7 +37,7 @@ make run RUN_ARGS='key revoke KEY_UUID'
 
 ## HTTP API
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "precise": false }`. Returns `202` with `id` and `status_url`.
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video" }`. Returns `202` with `id` and `status_url`.
 - `GET /api/jobs/{id}`: public state, phase, nullable percentage, timestamps, error and completed download URL. Source URL and key details are not exposed.
 - `GET /api/jobs/{id}/clip`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in at most 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
@@ -48,7 +48,7 @@ Jobs progress through queued/running/completed/failed; phases distinguish extrac
 
 ## Configuration
 
-All numeric settings must be positive and have startup validation. Limits apply to requested duration; keyframe cuts can differ slightly in actual length. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. Each admitted job reserves one maximum-size clip against global storage capacity until it finishes or fails.
+All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. Each admitted job reserves one maximum-size clip against global storage capacity until it finishes or fails.
 
 | Variable | Default |
 |---|---:|

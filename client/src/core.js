@@ -41,11 +41,11 @@ const ClipCore = {
     if (hours > 0) parts.unshift(hours);
     return parts.map((part) => String(part).padStart(2, "0")).join(":");
   },
-  request(url, start, end, mode, precise) {
+  request(url, start, end, mode) {
     const start_ms = this.time(start),
       end_ms = this.time(end);
     if (end_ms <= start_ms) throw Error("End must be after start");
-    return { url, start_ms, end_ms, mode, precise };
+    return { url, start_ms, end_ms, mode };
   },
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";

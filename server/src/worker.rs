@@ -1,5 +1,9 @@
 use sqlx::{PgPool, Row};
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -273,9 +277,6 @@ async fn process(
     } else {
         args.extend(["--merge-output-format".into(), "webm".into()]);
     }
-    if row.get::<bool, _>("precise") {
-        args.push("--force-keyframes-at-cuts".into());
-    }
     if authenticated {
         args.extend(["--cookies".into(), "cookies.txt".into()]);
     }
@@ -307,26 +308,20 @@ async fn process(
     phase(pool, id, "verifying")
         .await
         .map_err(|e| e.to_string())?;
-    let probe = command(
-        "ffprobe",
-        &[
-            "-v".into(),
-            "error".into(),
-            "-show_format".into(),
-            "-show_streams".into(),
-            "-of".into(),
-            "json".into(),
-            path.to_string_lossy().into_owned(),
-        ],
-        dir,
-        pool,
-        id,
-        limit,
-        None,
-    )
-    .await
-    .map_err(|error| format!("Clip verification: {error}"))?;
-    verify(&probe, audio, duration, row.get("precise"))?;
+    let path = trim(&path, audio, duration, pool, id, limit)
+        .await
+        .map_err(|error| format!("Clip trimming: {error}"))?;
+    let size = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| e.to_string())?
+        .len();
+    if size == 0 || size > limit {
+        return Err("clip exceeds size limit or is empty".into());
+    }
+    let probe = probe(&path, pool, id, limit)
+        .await
+        .map_err(|error| format!("Clip verification: {error}"))?;
+    verify(&probe, audio, duration)?;
     phase(pool, id, "storing")
         .await
         .map_err(|e| e.to_string())?;
@@ -490,7 +485,60 @@ pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<
     Ok(())
 }
 
-fn verify(probe: &str, audio: bool, expected: f64, precise: bool) -> Result<(), String> {
+async fn probe(path: &Path, pool: &PgPool, id: Uuid, limit: u64) -> Result<String, String> {
+    let args = [
+        "-v".into(),
+        "error".into(),
+        "-show_format".into(),
+        "-show_streams".into(),
+        "-of".into(),
+        "json".into(),
+        path.to_string_lossy().into_owned(),
+    ];
+    let dir = path.parent().ok_or("invalid media path")?;
+    command("ffprobe", &args, dir, pool, id, limit, None).await
+}
+
+fn media_duration(probe: &serde_json::Value) -> Result<f64, String> {
+    probe["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .ok_or_else(|| "missing media duration".into())
+}
+
+/// Sections start several seconds early, at source segment and keyframe
+/// boundaries, but end on time. Cut the start without re-encoding: an MP4 edit
+/// list hides frames before it, and audio packets can simply be dropped.
+async fn trim(
+    source: &Path,
+    audio: bool,
+    duration: f64,
+    pool: &PgPool,
+    id: Uuid,
+    limit: u64,
+) -> Result<PathBuf, String> {
+    let probe = probe(source, pool, id, limit).await?;
+    let probe = serde_json::from_str(&probe).map_err(|_| "invalid media probe")?;
+    let start = (media_duration(&probe)? - duration).max(0.).to_string();
+    let output = source.with_file_name(if audio { "trimmed.opus" } else { "trimmed.mp4" });
+    let input = source.to_string_lossy();
+    let mut args = vec!["-v", "error", "-nostdin"];
+    if audio {
+        args.extend(["-i", &input, "-ss", &start, "-c", "copy"]);
+    } else {
+        // Video can begin long after audio, so probe far enough to identify it.
+        args.extend(["-analyzeduration", "60M", "-probesize", "100M"]);
+        args.extend(["-ss", &start, "-i", &input, "-c", "copy"]);
+        args.extend(["-strict", "experimental", "-movflags", "+faststart"]);
+    }
+    let mut args: Vec<String> = args.into_iter().map(Into::into).collect();
+    args.push(output.to_string_lossy().into_owned());
+    let dir = source.parent().ok_or("invalid media path")?;
+    command("ffmpeg", &args, dir, pool, id, limit, None).await?;
+    Ok(output)
+}
+
+fn verify(probe: &str, audio: bool, expected: f64) -> Result<(), String> {
     let value: serde_json::Value =
         serde_json::from_str(probe).map_err(|_| "invalid media probe")?;
     let streams = value["streams"].as_array().ok_or("missing media streams")?;
@@ -501,22 +549,18 @@ fn verify(probe: &str, audio: bool, expected: f64, precise: bool) -> Result<(), 
         .iter()
         .any(|s| s["codec_name"] == "vp9" && s["codec_type"] == "video");
     let format = value["format"]["format_name"].as_str().unwrap_or("");
-    let duration = value["format"]["duration"]
-        .as_str()
-        .and_then(|s| s.parse::<f64>().ok())
-        .ok_or("missing media duration")?;
-    let tolerance = if precise { 0.25 } else { 10. };
+    let duration = media_duration(&value)?;
     if !opus
         || (!audio && !video)
         || (audio && streams.iter().any(|s| s["codec_type"] == "video"))
         || !(if audio {
             format.contains("ogg")
         } else {
-            format.contains("webm")
+            format.contains("mp4")
         })
         || !duration.is_finite()
         || duration <= 0.
-        || (duration - expected).abs() > tolerance
+        || (duration - expected).abs() > 0.25
     {
         return Err("unexpected output codec, container, or duration".into());
     }
@@ -800,12 +844,12 @@ mod tests {
                 {"codec_type": "audio", "codec_name": "opus"},
                 {"codec_type": "video", "codec_name": "vp9"}
             ],
-            "format": {"format_name": "matroska,webm", "duration": "2.05"}
+            "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.05"}
         }"#;
-        assert!(verify(probe, false, 2., true).is_ok());
-        assert!(verify(probe, true, 2., true).is_err());
-        assert!(verify(&probe.replace("vp9", "h264"), false, 2., true).is_err());
-        assert!(verify(probe, false, 10., true).is_err());
+        assert!(verify(probe, false, 2.).is_ok());
+        assert!(verify(probe, true, 2.).is_err());
+        assert!(verify(&probe.replace("vp9", "h264"), false, 2.).is_err());
+        assert!(verify(probe, false, 10.).is_err());
     }
     #[tokio::test]
     async fn process_failure() {
@@ -868,55 +912,52 @@ mod tests {
         assert!(result.unwrap().unwrap_err().contains("storage limit"));
     }
     #[tokio::test]
-    async fn silent_fixture() {
+    async fn trimming_starts_exactly_without_encoding() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         tokio::fs::create_dir(&dir).await.unwrap();
-        let path = dir.join("fixture.webm");
+        // Audio leads by one second. The only keyframe is black; the picture
+        // turns white two seconds later, exactly where the clip should start.
+        let source = dir.join("source.webm");
         let status = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=black:s=64x64:r=10",
-                "-f",
-                "lavfi",
-                "-i",
-                "anullsrc=r=48000:cl=stereo",
-                "-t",
-                "1",
-                "-c:v",
-                "libvpx-vp9",
-                "-c:a",
-                "libopus",
-            ])
-            .arg(&path)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("anullsrc=r=48000:cl=stereo:d=4")
+            .args(["-itsoffset", "1", "-f", "lavfi", "-i"])
+            .arg("color=c=black:s=64x64:r=10:d=3,drawbox=c=white:t=fill:enable='gte(t,2)'")
+            .args(["-map", "0", "-map", "1", "-c:a", "libopus"])
+            .args(["-c:v", "libvpx-vp9", "-g", "100"])
+            .arg(&source)
             .status()
             .await
             .expect("FFmpeg required for media unit test");
         assert!(status.success());
-        let args = vec![
-            "-v".into(),
-            "error".into(),
-            "-show_format".into(),
-            "-show_streams".into(),
-            "-of".into(),
-            "json".into(),
-            path.to_string_lossy().into_owned(),
-        ];
-        let probe = command(
-            "ffprobe",
-            &args,
-            &dir,
-            &pool(),
-            Uuid::new_v4(),
-            1_000_000,
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(verify(&probe, false, 1., true).is_ok());
+        let audio_source = dir.join("source.opus");
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&source)
+            .args(["-vn", "-c", "copy"])
+            .arg(&audio_source)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+
+        let id = Uuid::new_v4();
+        for (path, audio) in [(&source, false), (&audio_source, true)] {
+            let clip = trim(path, audio, 1., &pool(), id, 1_000_000).await.unwrap();
+            let probe = probe(&clip, &pool(), id, 1_000_000).await.unwrap();
+            assert_eq!(verify(&probe, audio, 1.), Ok(()), "{probe}");
+        }
+        let frame = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(dir.join("trimmed.mp4"))
+            .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            frame.stdout[0] > 200,
+            "clip starts before the requested time"
+        );
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 }

@@ -163,10 +163,10 @@ async fn check_api(pool: PgPool) {
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
-        assert_eq!(response.headers()["content-type"], "video/webm");
+        assert_eq!(response.headers()["content-type"], "video/mp4");
         assert_eq!(
             response.headers()["content-disposition"],
-            format!("inline; filename=\"{id}.webm\"")
+            format!("inline; filename=\"{id}.mp4\"")
         );
         assert_eq!(
             &to_bytes(response.into_body(), 1024).await.unwrap()[..],
@@ -181,7 +181,7 @@ async fn check_api(pool: PgPool) {
     assert_eq!(held.status(), StatusCode::OK);
     assert_eq!(
         held.headers()["content-disposition"],
-        format!("inline; filename=\"{id}.webm\"")
+        format!("inline; filename=\"{id}.mp4\"")
     );
     assert_eq!(
         router

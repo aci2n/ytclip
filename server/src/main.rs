@@ -203,7 +203,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     h.insert("accept-ranges", "bytes".parse().unwrap());
     h.insert(
         "content-type",
-        if audio { "audio/ogg" } else { "video/webm" }
+        if audio { "audio/ogg" } else { "video/mp4" }
             .parse()
             .unwrap(),
     );
@@ -211,7 +211,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
         "content-disposition",
         format!(
             "inline; filename=\"{id}.{}\"",
-            if audio { "opus" } else { "webm" }
+            if audio { "opus" } else { "mp4" }
         )
         .parse()
         .unwrap(),

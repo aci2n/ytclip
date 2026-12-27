@@ -36,7 +36,7 @@ You only need to configure the key once. Keep it private.
 1. Open a public YouTube video and go to the desired start position.
 2. Click the **Clip** button in the bottom-right corner, or select **Clip this video** in the userscript manager's menu. The video stays usable while the panel is open.
 3. The start time is prefilled. Use **Set start** and **Set end** to capture the playback position, or type times in `MM:SS` or `HH:MM:SS` format.
-4. Select **Video + audio** or **Audio**. Enable **Precise cut** if exact clip boundaries matter. It takes longer.
+4. Select **Video + audio** or **Audio**.
 5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
 6. Under **Recent**, select **Open** to play the clip in the browser, or **Copy link** to send the same link to someone else. The browser's media viewer can save the clip.
 
