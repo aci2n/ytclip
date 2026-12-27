@@ -42,3 +42,8 @@ dump-logs:
 	  ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip yt-dlp --version; podman exec ytclip node --version; podman exec ytclip ffmpeg -version; podman exec ytclip ffprobe -version' > server/logs/versions.log 2>&1 || status=1; \
 	  echo 'Diagnostics saved in server/logs/'; \
 	  exit $$status
+
+.PHONY: ytclip-cookies
+ytclip-cookies:
+	@test -n "$(COOKIE_FILE)" && test -s "$(COOKIE_FILE)" || { echo 'Set COOKIE_FILE to a YouTube-only Netscape cookies file' >&2; exit 1; }
+	ssh $(SSH_OPTS) $(HOST) 'podman secret create --replace ytclip-youtube-cookies -' < "$(COOKIE_FILE)"

@@ -12,3 +12,5 @@ UUID v4 clip/status URLs remain public and shareable. Never expose key digests o
 HTTP byte-range support must retain bounded chunk reads and hold concurrency permits until response-body drop.
 
 Construct the userscript UI with DOM APIs (`createElement`, `append`, `textContent`). YouTube enforces Trusted Types and rejects HTML injection sinks such as `innerHTML`.
+
+The ytclip Makefile owns image push, diagnostics collection, and YouTube cookie upload/rotation. Infrastructure provisioning remains in i2nfra.
