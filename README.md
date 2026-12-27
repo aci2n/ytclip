@@ -44,7 +44,7 @@ Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip thi
 
 Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots. Creation quota responses include `Retry-After: 60`, or `Retry-After: 1` when all four admission slots are busy. Retrying can still fail until a rolling quota window clears. Malformed JSON follows Axum's standard rejection responses.
 
-Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
+Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Each job uses one yt-dlp invocation with a duration/live-source filter before downloading. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
 ## Configuration
 
@@ -66,7 +66,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `MAX_STORAGE_BYTES` | 10000000000 |
 | `RUST_LOG` | tracing filter |
 
-At most four submissions can authenticate or enter admission concurrently. Valid keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
+At most four submissions can authenticate or enter admission concurrently. Valid keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
 
 ## Image build and push
 

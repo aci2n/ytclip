@@ -48,6 +48,7 @@ async fn command(
     let mut output = String::new();
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     let mut open = true;
+    let mut downloading = false;
     loop {
         tokio::select! {
             line = lines.next_line(), if open => {
@@ -55,6 +56,10 @@ async fn command(
                     Some(line) => {
                         if output.len() + line.len() > 1024 * 1024 {
                             return Err("downloader output too large".into());
+                        }
+                        if duration.is_some() && line.starts_with("CLIP_READY ") {
+                            phase(pool, id, "downloading").await.map_err(|e| e.to_string())?;
+                            downloading = true;
                         }
                         if let Some(raw) = line.strip_prefix("PROGRESS ") {
                             if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
@@ -97,7 +102,12 @@ async fn command(
                 let status = status.map_err(|e| e.to_string())?;
                 if !status.success() {
                     tracing::warn!(job_id = %id, program, %status, stderr = ?diagnostics, "media subprocess failed");
-                    return Err(format!("{program} failed ({status})"));
+                    let stage = match (duration.is_some(), downloading) {
+                        (true, true) => "Clip download: ",
+                        (true, false) => "Source extraction: ",
+                        _ => "",
+                    };
+                    return Err(format!("{stage}{program} failed ({status})"));
                 }
                 break;
             }
@@ -157,40 +167,42 @@ async fn process(
     let id: Uuid = row.get("id");
     let url: String = row.get("url");
     let limit = super::number("MAX_CLIP_BYTES", 100_000_000);
-    let common = vec![
+    let start = row.get::<i64, _>("start_ms") as f64 / 1000.0;
+    let end = row.get::<i64, _>("end_ms") as f64 / 1000.0;
+    let duration = end - start;
+    let audio = row.get::<String, _>("mode") == "audio";
+    let ext = if audio { "opus" } else { "webm" };
+    phase(pool, id, "extracting")
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut args = vec![
         "--ignore-config".into(),
         "--no-cache-dir".into(),
         "--no-playlist".into(),
         "--no-remote-components".into(),
         "--js-runtimes".into(),
         "node".into(),
-    ];
-    phase(pool, id, "extracting")
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut args = common.clone();
-    args.extend([
-        "--dump-single-json".into(),
-        "--skip-download".into(),
-        url.clone(),
-    ]);
-    let meta = command(downloader, &args, dir, pool, id, limit, None)
-        .await
-        .map_err(|error| format!("Source extraction: {error}"))?;
-    let meta: serde_json::Value =
-        serde_json::from_str(&meta).map_err(|_| "invalid source metadata")?;
-    let end = row.get::<i64, _>("end_ms") as f64 / 1000.;
-    let duration = (row.get::<i64, _>("end_ms") - row.get::<i64, _>("start_ms")) as f64 / 1000.;
-    if meta["is_live"] == true || meta["duration"].as_f64().is_none_or(|d| end > d) {
-        return Err("source must be finite and contain requested range".into());
-    }
-    phase(pool, id, "downloading")
-        .await
-        .map_err(|e| e.to_string())?;
-    let audio = row.get::<String, _>("mode") == "audio";
-    let ext = if audio { "opus" } else { "webm" };
-    let mut args = common;
-    args.extend([
+        "--socket-timeout".into(),
+        "20".into(),
+        "--retries".into(),
+        "2".into(),
+        "--extractor-retries".into(),
+        "2".into(),
+        "--retry-sleep".into(),
+        "http:exp=1:8".into(),
+        "--retry-sleep".into(),
+        "extractor:exp=1:8".into(),
+        "--sleep-requests".into(),
+        "1".into(),
+        "--color".into(),
+        "never".into(),
+        // Validate before downloading and announce entry into the download phase.
+        "--match-filters".into(),
+        format!("duration >= {end} & !is_live"),
+        "--print".into(),
+        "before_dl:CLIP_READY %(duration)s".into(),
+        "--no-simulate".into(),
+        "--no-quiet".into(),
         "--newline".into(),
         "--progress".into(),
         "--progress-delta".into(),
@@ -198,9 +210,16 @@ async fn process(
         "--progress-template".into(),
         "download:PROGRESS %(progress)j".into(),
         "--downloader-args".into(),
-        "ffmpeg:-progress pipe:2 -nostats -stats_period 1".into(),
+        "ffmpeg_i:-rw_timeout 20000000 -threads 2".into(),
+        "--downloader-args".into(),
+        // FFmpeg can stop slightly beyond -fs. Keep its emergency cap above
+        // the actual accepted size so truncated output cannot pass validation.
+        format!(
+            "ffmpeg_o:-progress pipe:2 -nostats -stats_period 1 -nostdin -threads 2 -fs {}",
+            limit + 1_000_000
+        ),
         "--download-sections".into(),
-        format!("*{}-{end}", row.get::<i64, _>("start_ms") as f64 / 1000.),
+        format!("*{start}-{end}"),
         "-f".into(),
         if audio {
             "bestaudio[acodec=opus]"
@@ -210,7 +229,7 @@ async fn process(
         .into(),
         "-o".into(),
         "clip.%(ext)s".into(),
-    ]);
+    ];
     if audio {
         args.extend(["-x".into(), "--audio-format".into(), "opus".into()]);
     } else {
@@ -220,9 +239,10 @@ async fn process(
         args.push("--force-keyframes-at-cuts".into());
     }
     args.push(url);
-    command(downloader, &args, dir, pool, id, limit, Some(duration))
-        .await
-        .map_err(|error| format!("Clip download: {error}"))?;
+    let output = command(downloader, &args, dir, pool, id, limit, Some(duration)).await?;
+    if !output.lines().any(|line| line.starts_with("CLIP_READY ")) {
+        return Err("source must be finite and contain requested range".into());
+    }
     let path = dir.join(format!("clip.{ext}"));
     let size = tokio::fs::metadata(&path)
         .await
@@ -494,17 +514,19 @@ pub(crate) async fn test_queue(pool: PgPool) {
     let fake = format!(
         r#"#!/bin/sh
 case "$*" in
-    *--dump-single-json*)
-        printf '%s\n' '{{"duration":10,"is_live":false}}'
-        ;;
     *failfailfai*)
         exit 9
         ;;
+    *rejectrejec*)
+        exit 0
+        ;;
     *--audio-format*)
+        printf '%s\n' 'CLIP_READY 10'
         sleep 0.3
         cp '{}' clip.opus
         ;;
     *)
+        printf '%s\n' 'CLIP_READY 10'
         sleep 0.3
         cp '{}' clip.webm
         ;;
@@ -556,6 +578,17 @@ esac
     .execute(&pool)
     .await
     .unwrap();
+    let rejected = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise)
+        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video', false)
+        "#,
+    )
+    .bind(rejected)
+    .execute(&pool)
+    .await
+    .unwrap();
     let worker = tokio::spawn(run_inner(
         pool.clone(),
         root.join("jobs"),
@@ -596,7 +629,7 @@ esac
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            if complete == 2 && failed == 2 {
+            if complete == 2 && failed == 3 {
                 break;
             }
             assert!(!worker.is_finished(), "worker unexpectedly stopped");
@@ -614,6 +647,12 @@ esac
         .await
         .unwrap();
     assert_eq!(state, "failed");
+    let error: String = sqlx::query_scalar("SELECT error FROM jobs WHERE id = $1")
+        .bind(rejected)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(error, "source must be finite and contain requested range");
     let bytes: Vec<u8> = sqlx::query_scalar("SELECT content FROM clips LIMIT 1")
         .fetch_one(&pool)
         .await
