@@ -3,6 +3,8 @@ TAG ?= latest
 HOST ?= i2n@i2nvps
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
+# Reinstall system packages in the image at least once a week.
+PATCH_DATE ?= $(shell date +%G-W%V)
 CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/styles.js client/src/app.js
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
@@ -22,7 +24,7 @@ check:
 	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
 	cat $(CLIENT_SOURCES) | cmp - $(CLIENT_BUNDLE)
 container:
-	podman build -t $(IMAGE):$(TAG) -f server/Containerfile .
+	podman build --pull=always --build-arg PATCH_DATE=$(PATCH_DATE) -t $(IMAGE):$(TAG) -f server/Containerfile .
 
 .PHONY: push
 push: SHELL := /bin/bash
