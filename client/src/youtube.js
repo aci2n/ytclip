@@ -5,9 +5,9 @@ const YouTube = {
     shorts: "#shorts-player",
   },
   adClass: "ad-showing",
+  buttonClass: "ytp-button",
   // Groups of buttons in the watch player's control bar, best first.
   buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
-  progressBar: ".ytp-progress-bar",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -57,11 +57,6 @@ const YouTube = {
       document.querySelector(`${this.player.watch} ${group}`),
     );
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
-  },
-
-  // The bar under the watch player's video that shows the playback position.
-  timeline() {
-    return document.querySelector(`${this.player.watch} ${this.progressBar}`);
   },
 
   // YouTube changes videos without loading the page. A new video loading is a

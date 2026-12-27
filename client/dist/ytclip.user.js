@@ -26,9 +26,9 @@ const YouTube = {
     shorts: "#shorts-player",
   },
   adClass: "ad-showing",
+  buttonClass: "ytp-button",
   // Groups of buttons in the watch player's control bar, best first.
   buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
-  progressBar: ".ytp-progress-bar",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -80,11 +80,6 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The bar under the watch player's video that shows the playback position.
-  timeline() {
-    return document.querySelector(`${this.player.watch} ${this.progressBar}`);
-  },
-
   // YouTube changes videos without loading the page. A new video loading is a
   // second sign, in case YouTube's own event goes away. Media events do not
   // bubble, so capture them.
@@ -119,7 +114,6 @@ const ClipServer = {
   request(method, path, data) {
     return new Promise((resolve, reject) => {
       const key = this.key();
-      if (!key) throw Error("An API key is required");
       GM_xmlhttpRequest({
         method,
         url: this.origin() + path,
@@ -158,12 +152,20 @@ const ClipServer = {
     }
   },
 
-  // Make a clip and return its link once it can be opened.
-  async clip(details, onProgress) {
+  // Ask for a clip. The server can refuse it, for example because of a quota.
+  async create(details) {
     const { id } = await this.request("POST", "/api/jobs", details);
+    return id;
+  },
+
+  // Wait for a clip and return its link once it can be opened.
+  async finish(id, onProgress) {
+    const key = this.key();
     let delay = 1000;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, delay));
+      // Another key, or the key of another server, does not have this clip.
+      if (key !== this.key()) throw Error("The API key has changed");
       let list;
       try {
         list = await this.request("GET", "/api/jobs");
@@ -184,6 +186,80 @@ const ClipServer = {
   },
 };
 if (typeof module !== "undefined") module.exports = ClipServer;
+// The part of a video to clip, as { start, end } in seconds. Times are precise
+// to a millisecond, like the server's.
+const ClipRange = {
+  // The longest clip that the server accepts.
+  longest: 120,
+  // How much to suggest of what has just been played.
+  suggested: 30,
+  // How much of the video to show around a selection. On the whole timeline of
+  // a long video, a clip would only be a few pixels wide.
+  visible: 150,
+
+  clamp: (time, first, last) => Math.max(first, Math.min(time, last)),
+  round: (time) => Math.round(time * 1000) / 1000,
+
+  // Whole seconds, with the current one inside.
+  suggest(now, duration) {
+    const start = Math.max(0, Math.floor(now) + 1 - this.suggested);
+    return { start, end: Math.min(start + this.suggested, duration) };
+  },
+
+  // The first and last time for one end while the other one stays in place.
+  limits({ start, end }, edge, duration) {
+    return edge === "start"
+      ? [Math.max(0, end - this.longest), end - 1]
+      : [start + 1, Math.min(start + this.longest, duration)];
+  },
+
+  // Move one end to any time. If the clip would become shorter than this or too
+  // long, the other end follows and keeps its distance.
+  move({ start, end }, edge, time, duration, shortest = 1) {
+    const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
+    const at = this.round(this.clamp(time, first, last));
+    const moved = { start, end, [edge]: at };
+    const length = this.round(moved.end - moved.start);
+    if (length >= shortest && length <= this.longest) return moved;
+    return edge === "start"
+      ? { start: at, end: Math.min(this.round(at + end - start), duration) }
+      : { start: Math.max(0, this.round(at - end + start)), end: at };
+  },
+
+  // The part of the video to show, with the selection in the middle. Keep the
+  // current one until an end reaches its edge: handles should not move alone.
+  view({ start, end }, duration, current) {
+    const last = Math.ceil(duration);
+    if (current) {
+      const { from, to } = current;
+      const before = start > from || from === 0;
+      const after = end < to || to === last;
+      if (before && after) return current;
+    }
+    const length = Math.min(this.visible, last);
+    const centered = Math.round((start + end - length) / 2);
+    const from = this.clamp(centered, 0, last - length);
+    return { from, to: from + length };
+  },
+
+  // Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
+  parse(text) {
+    const parts = text.trim().split(":");
+    const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
+    if (!numbers || parts.length > 3) return NaN;
+    return parts.reduce((total, part) => total * 60 + Number(part), 0);
+  },
+
+  format(seconds) {
+    const ms = Math.round(seconds * 1000);
+    const units = [Math.floor(ms / 60000) % 60, (ms % 60000) / 1000];
+    if (ms >= 3600000) units.unshift(Math.floor(ms / 3600000));
+    // All but the first have two digits before any decimals.
+    const pad = (unit, i) => (i > 0 && unit < 10 ? `0${unit}` : `${unit}`);
+    return units.map(pad).join(":");
+  },
+};
+if (typeof module !== "undefined") module.exports = ClipRange;
 // IDs outrank YouTube's own rules, whichever load first.
 const ClipStyles = `
   #ytclip-button {
@@ -194,7 +270,8 @@ const ClipStyles = `
     anchor-name: --ytclip;
   }
 
-  #ytclip-button:disabled {
+  #ytclip-button:disabled,
+  #ytclip-trimmer[inert] {
     opacity: 0.4;
   }
 
@@ -208,33 +285,21 @@ const ClipStyles = `
   }
 
   #ytclip-button[hidden],
-  #ytclip-range[hidden],
-  #ytclip-rows:empty {
+  #ytclip-trimmer[hidden] {
     display: none;
   }
 
-  /* Above the colors of YouTube's timeline and below its handle. */
-  #ytclip-range {
-    position: absolute;
-    top: 0;
-    z-index: 42;
-    min-width: 3px;
-    height: 100%;
-    background: #3ea6ff;
-    pointer-events: none;
-  }
-
-  /* Above the button, or in the corner without it or once it scrolls away. */
-  #ytclip-rows {
+  /* Above the button. Without it, or in old browsers, near the corner. */
+  #ytclip-bubble {
     position: fixed;
+    left: 16px;
     right: 16px;
-    bottom: 20px;
+    bottom: 80px;
     /* Only the default anchor is followed while the page scrolls. */
     position-anchor: --ytclip;
+    position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    position-try-fallbacks: --ytclip-corner;
-    position-visibility: always;
     z-index: 9999;
     display: flex;
     flex-direction: column;
@@ -245,16 +310,12 @@ const ClipStyles = `
     pointer-events: none;
   }
 
-  @position-try --ytclip-corner {
+  #ytclip-bubble.ytclip-corner {
     right: 16px;
     bottom: 20px;
   }
 
-  #ytclip-rows > * {
-    pointer-events: auto;
-  }
-
-  #ytclip-rows > #ytclip-button {
+  #ytclip-bubble > #ytclip-button {
     order: 1;
     width: 48px;
     height: 48px;
@@ -263,27 +324,134 @@ const ClipStyles = `
     background: #212121;
     color: inherit;
     cursor: pointer;
+    pointer-events: auto;
+  }
+
+  #ytclip-rows {
+    display: contents;
+  }
+
+  .ytclip-row,
+  #ytclip-trimmer {
+    box-sizing: border-box;
+    border-radius: 20px;
+    background: rgb(28 28 28 / 90%);
+    pointer-events: auto;
   }
 
   .ytclip-row {
     display: flex;
     align-items: center;
     gap: 4px;
-    box-sizing: border-box;
     min-height: 40px;
     max-width: 400px;
     padding: 6px 16px;
-    border-radius: 20px;
-    background: rgb(28 28 28 / 90%);
   }
 
-  .ytclip-row [role="timer"] {
-    min-width: 36px;
+  #ytclip-trimmer {
+    width: 480px;
+    max-width: 100%;
+    padding: 16px;
+  }
+
+  /* The handles are outside of the selection, so leave space at both ends. */
+  #ytclip-bar {
+    position: relative;
+    height: 40px;
+    margin: 0 12px 12px;
+    touch-action: none;
+  }
+
+  #ytclip-track {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 4px;
+    background: rgb(255 255 255 / 15%);
+    cursor: pointer;
+  }
+
+  #ytclip-selected,
+  #ytclip-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+
+  #ytclip-selected {
+    left: var(--start);
+    right: calc(100% - var(--end));
+    background: rgb(62 166 255 / 45%);
+  }
+
+  #ytclip-playhead {
+    left: var(--now);
+    width: 2px;
+    background: #fff;
+  }
+
+  .ytclip-handle {
+    position: absolute;
+    top: 0;
+    width: 12px;
+    height: 100%;
+    background: linear-gradient(#0f0f0f, #0f0f0f) center / 2px 14px no-repeat;
+    background-color: #3ea6ff;
+    cursor: ew-resize;
+  }
+
+  .ytclip-start {
+    right: calc(100% - var(--start));
+    border-radius: 6px 0 0 6px;
+  }
+
+  .ytclip-end {
+    left: var(--end);
+    border-radius: 0 6px 6px 0;
+  }
+
+  /* Handles are easier to hit than they look. */
+  .ytclip-handle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .ytclip-start::before {
+    left: -8px;
+  }
+
+  .ytclip-end::before {
+    right: -8px;
+  }
+
+  #ytclip-times {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  #ytclip-times input {
+    box-sizing: border-box;
+    width: 72px;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 10%);
+    color: inherit;
+    font: inherit;
+    text-align: center;
+  }
+
+  #ytclip-length {
+    margin: 0 auto 0 4px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .ytclip-row button,
+  #ytclip-times button,
   .ytclip-row a {
     flex: none;
     padding: 6px 10px;
@@ -297,55 +465,306 @@ const ClipStyles = `
   }
 
   .ytclip-row a {
+    margin-right: -10px;
     color: #3ea6ff;
   }
 
-  .ytclip-row > :last-child {
-    margin-right: -10px;
-  }
-
-  .ytclip-row button:hover,
+  #ytclip-times button:hover,
   .ytclip-row a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
-  .ytclip-row [role="timer"] + button {
+  #ytclip-length + button {
     background: #f1f1f1;
     color: #0f0f0f;
     font-weight: 500;
   }
 
-  .ytclip-row [role="timer"] + button:hover {
+  #ytclip-length + button:hover {
     background: #d9d9d9;
   }
 `;
-// One button in YouTube's player. The first click starts a clip at the playback
-// position and the second one ends it, so YouTube's own controls choose the times.
-(() => {
-  // The longest clip that the server accepts, in seconds.
-  const MAX_LENGTH = 120;
-  // How long results stay on screen, in milliseconds.
-  const RESULT_TIME = 8000;
+// Nodes are made with DOM APIs, because YouTube rejects strings of HTML.
+function element(tag, properties, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, properties);
+  node.append(...children);
+  return node;
+}
 
-  // The clip that has started but not ended, with its times in seconds.
+// Clicks with this on mousedown leave the focus to YouTube, whose shortcuts do
+// not work on other focused controls. They only end typing.
+function keepFocus(event) {
+  event.preventDefault();
+  const { activeElement } = document;
+  if (activeElement?.matches("input, textarea, [contenteditable]")) {
+    activeElement.blur();
+  }
+}
+
+function action(textContent, properties) {
+  return element("button", {
+    type: "button",
+    textContent,
+    onmousedown: keepFocus,
+    ...properties,
+  });
+}
+// Chooses the part of the video to clip, by dragging the ends of a bar or by
+// typing times. Meanwhile the video repeats that part, so YouTube's own controls
+// play and pause the preview.
+function createTrimmer(...buttons) {
+  // How much of a clip to play again after its end moves, in seconds.
+  const LEAD = 3;
+  // YouTube plays the next video at the end of one. Start over before that,
+  // with time for two updates of the playback position.
+  const MARGIN = 0.5;
+
+  // While open, the chosen start and end, the page and duration of the video,
+  // the view of it in the bar, the playback position, and whether it is held.
   let selection = null;
+  // Where to go once the video has finished seeking.
+  let destination = null;
 
-  function element(tag, properties, ...children) {
-    const node = document.createElement(tag);
-    Object.assign(node, properties);
-    node.append(...children);
+  const track = element(
+    "div",
+    { id: "ytclip-track", onmousedown: keepFocus },
+    element("div", { id: "ytclip-selected" }),
+    element("div", { id: "ytclip-playhead" }),
+  );
+  const handles = { start: handle("start"), end: handle("end") };
+  const fields = { start: field("start", "S"), end: field("end", "E") };
+  const length = element("span", { id: "ytclip-length" });
+  const node = element(
+    "div",
+    { id: "ytclip-trimmer", hidden: true },
+    element("div", { id: "ytclip-bar" }, track, handles.start, handles.end),
+    element(
+      "div",
+      { id: "ytclip-times" },
+      fields.start,
+      "–",
+      fields.end,
+      length,
+      ...buttons,
+    ),
+  );
+  draggable(track, {
+    take({ offsetX }) {
+      const time = selection.view.from + offsetX * secondsPerPixel();
+      seek(time);
+      return time;
+    },
+    move: seek,
+  });
+
+  function handle(edge) {
+    const node = element("div", {
+      className: `ytclip-handle ytclip-${edge}`,
+      onmousedown: keepFocus,
+    });
+    draggable(node, {
+      take() {
+        show(edge);
+        return selection[edge];
+      },
+      move: (time) => slide(edge, Math.round(time)),
+      drop: () => show(edge),
+    });
     return node;
   }
 
-  function action(textContent, onclick) {
-    return element("button", {
-      type: "button",
-      textContent,
-      onclick,
-      // Without the focus, the space bar still plays and pauses the video.
-      onmousedown: (event) => event.preventDefault(),
+  function field(edge, key) {
+    const node = element("input", {
+      ariaLabel: `Clip ${edge}`,
+      title:
+        `Clip ${edge}, such as 1:23 or 1:23.5. ` +
+        "Up and Down move it by 1 second, with Shift by 0.1. " +
+        `${key} moves it to the playback position`,
+      onchange() {
+        // A video that was left behind can still have a time half typed.
+        if (!selection) return;
+        const time = ClipRange.parse(node.value);
+        if (!Number.isNaN(time)) move(edge, time);
+        render();
+      },
+      onkeydown(event) {
+        const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+        if (direction) {
+          event.preventDefault();
+          node.onchange();
+          const step = event.shiftKey ? 0.1 : 1;
+          slide(edge, selection[edge] + direction * step);
+        }
+        if (event.key === "Escape") render();
+        if (["Enter", "Escape"].includes(event.key)) node.blur();
+      },
     });
+    return node;
   }
+
+  // Let the pointer take something on the bar and move it to other times. The
+  // video is paused until then, to show the frame at each time.
+  function draggable(node, { take, move, drop }) {
+    node.onpointerdown = (down) => {
+      if (down.button !== 0) return;
+      const video = YouTube.video();
+      const { paused } = video;
+      video.pause();
+      selection.held = true;
+      const taken = take(down);
+      node.setPointerCapture(down.pointerId);
+      node.onpointermove = ({ clientX }) => {
+        if (!selection || clientX === down.clientX) return;
+        const { from, to } = selection.view;
+        const time = taken + (clientX - down.clientX) * secondsPerPixel();
+        move(ClipRange.clamp(time, from, to));
+      };
+      node.onlostpointercapture = () => {
+        node.onpointermove = null;
+        // This fails if the video is paused again before it could start.
+        if (!paused) video.play().catch(() => {});
+        if (!selection) return;
+        selection.held = false;
+        drop?.();
+      };
+    };
+  }
+
+  function jump(time) {
+    const last = selection.duration - 2 * MARGIN;
+    if (!YouTube.adPlaying()) {
+      YouTube.video().currentTime = Math.min(time, last);
+    }
+    destination = null;
+  }
+
+  // Frames only appear once the video has finished seeking, so let it.
+  function seek(time) {
+    if (YouTube.video().seeking) destination = time;
+    else jump(time);
+  }
+
+  // Move one end as far as the other one allows.
+  function slide(edge, time) {
+    const limits = ClipRange.limits(selection, edge, selection.duration);
+    move(edge, ClipRange.clamp(time, ...limits));
+  }
+
+  // Move one end anywhere. The other one can follow.
+  function move(edge, time, shortest) {
+    if (time === selection[edge]) return;
+    const { duration } = selection;
+    const moved = ClipRange.move(selection, edge, time, duration, shortest);
+    Object.assign(selection, moved);
+    show(edge);
+  }
+
+  // Move one end to the playback position, with that moment in the clip.
+  function moveHere(edge) {
+    if (!selection) return;
+    const round = edge === "start" ? Math.floor : Math.ceil;
+    // At first, this position is just before the end. Starting a clip there
+    // means the seconds that follow, not the last one.
+    move(edge, round(YouTube.video().currentTime), 2);
+  }
+
+  // Go to the end that has changed or, to hear it, play what leads to it.
+  function show(edge) {
+    const { start, end } = selection;
+    const lead = edge === "end" && !YouTube.video().paused;
+    seek(lead ? Math.max(start, end - LEAD) : selection[edge]);
+    render();
+  }
+
+  function secondsPerPixel() {
+    const { from, to } = selection.view;
+    return (to - from) / track.clientWidth;
+  }
+
+  // Tell the stylesheet where a time is on the bar.
+  function place(name, time) {
+    const { from, to } = selection.view;
+    const position = (100 * (time - from)) / (to - from);
+    node.style.setProperty(name, `${position}%`);
+  }
+
+  function render() {
+    const { start, end, duration, view, held } = selection;
+    // The bar must not move under the pointer.
+    if (!held) selection.view = ClipRange.view(selection, duration, view);
+    place("--start", start);
+    place("--end", end);
+    place("--now", YouTube.video().currentTime);
+    fields.start.value = ClipRange.format(start);
+    fields.end.value = ClipRange.format(end);
+    const seconds = ClipRange.round(end - start);
+    const full = seconds === ClipRange.longest ? " max" : "";
+    length.textContent = `${seconds} s${full}`;
+  }
+
+  function open(now, videoDuration) {
+    // The clip must not end after the video, not even by a fraction.
+    const duration = Math.floor(videoDuration * 1000) / 1000;
+    selection = {
+      ...ClipRange.suggest(now, duration),
+      duration,
+      page: YouTube.page(),
+      position: now,
+    };
+    node.hidden = false;
+    render();
+  }
+
+  // Follow the playback position, and start over at the end of the clip.
+  function update(event) {
+    if (!selection) return;
+    const { currentTime, seeking } = YouTube.video();
+    if (destination !== null && !seeking) return jump(destination);
+    const { start, end, duration, position } = selection;
+    const last = Math.min(end, duration - MARGIN);
+    // The user can still go past the end, to look for another one.
+    const played = event?.type === "timeupdate" && !seeking;
+    if (played && position <= last && currentTime > last) jump(start);
+    selection.position = currentTime;
+    place("--now", currentTime);
+  }
+
+  function close() {
+    selection = null;
+    destination = null;
+    node.hidden = true;
+  }
+
+  // Close, and go on after the clip instead of somewhere in the middle of it.
+  function leave() {
+    if (!selection) return;
+    const { start, end } = selection;
+    const { currentTime } = YouTube.video();
+    if (currentTime >= start && currentTime < end) jump(end);
+    close();
+  }
+
+  return {
+    node,
+    open,
+    update,
+    moveHere,
+    close,
+    leave,
+    get selection() {
+      return selection;
+    },
+  };
+}
+// One button in YouTube's player. The first click selects what was just played,
+// which can be adjusted, and the second one makes the clip.
+(() => {
+  // How long results stay on screen, in milliseconds.
+  const RESULT_TIME = 8000;
+
+  // Whether the server is being asked for a clip.
+  let asking = false;
 
   function scissors() {
     const svg = "http://www.w3.org/2000/svg";
@@ -360,15 +779,22 @@ const ClipStyles = `
     return icon;
   }
 
-  const button = action("", () => clip("video"));
-  button.id = "ytclip-button";
-  button.className = "ytp-button";
-  button.title = "Clip (x)";
+  const button = action("", {
+    id: "ytclip-button",
+    className: YouTube.buttonClass,
+    title: "Clip (x)",
+    // A double click only opens the trimmer.
+    onclick: ({ detail }) => detail < 2 && clip(),
+  });
   button.append(scissors());
-  // Shows the selection on YouTube's timeline.
-  const range = element("div", { id: "ytclip-range", hidden: true });
-  // Shows the selection and the clips being made, with a row for each.
+  const trimmer = createTrimmer(
+    action("Clip", { title: "Clip (x)", onclick: () => finish("video") }),
+    action("Audio only", { onclick: () => finish("audio") }),
+    action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
+  );
+  // The clips being made, then their links or errors.
   const rows = element("div", { id: "ytclip-rows", role: "status" });
+  const bubble = element("div", { id: "ytclip-bubble" }, rows, trimmer.node);
 
   function addRow(...children) {
     const row = element("div", { className: "ytclip-row" }, ...children);
@@ -386,115 +812,87 @@ const ClipStyles = `
     }
   }
 
-  function formatLength(seconds) {
-    const rest = String(Math.floor(seconds % 60)).padStart(2, "0");
-    return `${Math.floor(seconds / 60)}:${rest}`;
-  }
-
   // Moving a node that is already in place would interrupt clicks on it.
   function place(node, parent, method) {
-    if (parent && node.parentElement !== parent) parent[method](node);
+    if (node.parentElement !== parent) parent[method](node);
   }
 
-  // Follow the page and the playback position.
-  function update() {
+  // Follow the page and the video.
+  function update(event) {
     const page = YouTube.page();
     const video = page && YouTube.video();
     // Neither ads nor livestreams can be clipped.
     const playable = Number.isFinite(video?.duration) && !YouTube.adPlaying();
     // Only this element and its children are visible in fullscreen.
-    place(rows, document.fullscreenElement ?? document.body, "append");
-    place(button, YouTube.controls() ?? rows, "prepend");
-    place(range, YouTube.timeline(), "append");
+    place(bubble, document.fullscreenElement ?? document.body, "append");
+    place(button, YouTube.controls() ?? bubble, "prepend");
     button.hidden = !video;
-    button.disabled = !playable;
-    if (selection && selection.page !== page) cancel();
-    if (!selection || !playable) return;
-
-    const { start, timer } = selection;
-    const { currentTime, duration } = video;
-    const length = Math.max(0, Math.min(currentTime - start, MAX_LENGTH));
-    const full = length === MAX_LENGTH ? " max" : "";
-    selection.length = length;
-    timer.textContent = formatLength(length) + full;
-    range.style.left = `${(100 * start) / duration}%`;
-    range.style.width = `${(100 * length) / duration}%`;
+    button.disabled = !playable || asking;
+    trimmer.node.inert = button.disabled;
+    if (trimmer.selection?.page !== page) trimmer.close();
+    if (playable) trimmer.update(event);
   }
 
-  function clip(mode) {
+  function clip() {
     update();
-    if (selection?.length >= 1) finish(mode);
-    // There is nothing to clip yet, so start here instead.
-    else if (!button.disabled) begin();
+    if (button.disabled) return;
+    if (trimmer.selection) finish("video");
+    else open();
   }
 
-  function begin() {
+  function open() {
+    // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
-    cancel();
-    const timer = element("span", { role: "timer" });
-    const row = addRow(
-      timer,
-      action("Clip", () => clip("video")),
-      action("Audio only", () => clip("audio")),
-      action("Cancel", cancel),
-    );
-    selection = {
-      page: YouTube.page(),
-      start: currentTime,
-      length: 0,
-      duration,
-      timer,
-      row,
-    };
-    range.hidden = false;
-    update();
+    trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(({ message }) => {
       expire(addRow(message));
     });
   }
 
-  function cancel() {
-    selection?.row.remove();
-    selection = null;
-    range.hidden = true;
-  }
-
   async function finish(mode) {
     if (!hasKey()) return;
-    const { start, length, duration } = selection;
-    cancel();
-    // Whole seconds, with the moments of both clicks inside the clip.
-    const first = Math.floor(start);
-    const last = Math.min(
-      Math.ceil(start + length),
-      first + MAX_LENGTH,
-      duration,
-    );
+    const { start, end } = trimmer.selection;
     const row = addRow("Clipping…");
     try {
-      const link = await ClipServer.clip(
-        {
-          url: location.href,
-          title: YouTube.title(),
-          mode,
-          start_ms: first * 1000,
-          end_ms: Math.floor(last * 1000),
-        },
-        (progress) => row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
+      const id = await ask({
+        url: location.href,
+        title: YouTube.title(),
+        mode,
+        start_ms: Math.round(start * 1000),
+        end_ms: Math.round(end * 1000),
+      });
+      const link = await ClipServer.finish(id, (progress) =>
+        row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
-      GM_setClipboard(link);
-      const open = element("a", {
+      const anchor = element("a", {
         href: link,
         target: "_blank",
         rel: "noopener noreferrer",
         textContent: "Open",
       });
-      row.replaceChildren("Link copied", open);
+      row.replaceChildren("Link copied", anchor);
+      // Another clip may have finished before its link was pasted.
+      const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
+      GM_setClipboard(links.join("\n"));
     } catch (error) {
       row.replaceChildren(error.message);
     }
     expire(row);
+  }
+
+  // The selection stays until the server accepts it, for another try.
+  async function ask(details) {
+    asking = true;
+    update();
+    try {
+      const id = await ClipServer.create(details);
+      trimmer.leave();
+      return id;
+    } finally {
+      asking = false;
+      update();
+    }
   }
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -524,14 +922,18 @@ const ClipStyles = `
     }
   }
 
-  // Like YouTube's own shortcuts, X works everywhere except while typing.
+  // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
-    const { target } = event;
-    if (!["x", "X"].includes(event.key) || event.repeat) return;
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+    // Look inside other extensions' components too.
+    const [target] = event.composedPath();
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
-    clip("video");
+    const key = event.key.toLowerCase();
+    if (key === "x") clip();
+    if (key === "escape") trimmer.leave();
+    if (key === "s" && !button.disabled) trimmer.moveHere("start");
+    if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }
 
   GM_registerMenuCommand("Set API key", setKey);
@@ -540,5 +942,14 @@ const ClipStyles = `
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);
+  // Leave the place above the button when that scrolls away, with some room for
+  // the trimmer. CSS alone would not return to it.
+  new IntersectionObserver(
+    (changes) => {
+      const { isIntersecting } = changes.at(-1);
+      bubble.classList.toggle("ytclip-corner", !isIntersecting);
+    },
+    { rootMargin: "-160px 0px 0px" },
+  ).observe(button);
   update();
 })();

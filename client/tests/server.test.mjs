@@ -32,7 +32,8 @@ async function clip(...lists) {
   mock.timers.enable({ apis: ["setTimeout"] });
   const progress = [];
   respond = (request) => reply(request, 202, { id: "a" });
-  const link = ClipServer.clip({ mode: "video" }, (n) => progress.push(n));
+  const id = await ClipServer.create({ mode: "video" });
+  const link = ClipServer.finish(id, (n) => progress.push(n));
   const settled = link.then(
     (value) => ({ value }),
     ({ message }) => ({ message }),
@@ -66,9 +67,6 @@ test("requests go to the default server with the key", async () => {
   assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs");
   assert.equal(headers.Authorization, "Bearer secret");
   assert.equal(data, undefined);
-  storage.delete("key");
-  await assert.rejects(ClipServer.request("GET", "/api/jobs"), /API key/);
-  assert.equal(requests.length, 1);
 });
 
 test("another server never receives the previous one's key", () => {
@@ -163,4 +161,14 @@ test("temporary failures are retried less and less often", async () => {
 test("a refusal ends the wait", async () => {
   const revoked = (request) => reply(request, 401, { error: "invalid API key" });
   assert.equal((await clip(revoked)).message, "invalid API key");
+});
+
+test("another key is not used to look for the clip", async () => {
+  const replaced = (request) => {
+    storage.set("key", "newer");
+    request.onerror();
+  };
+  const { message } = await clip(replaced, []);
+  assert.equal(message, "The API key has changed");
+  assert.equal(requests.length, 2);
 });

@@ -8,7 +8,8 @@ const ClipStyles = `
     anchor-name: --ytclip;
   }
 
-  #ytclip-button:disabled {
+  #ytclip-button:disabled,
+  #ytclip-trimmer[inert] {
     opacity: 0.4;
   }
 
@@ -22,33 +23,21 @@ const ClipStyles = `
   }
 
   #ytclip-button[hidden],
-  #ytclip-range[hidden],
-  #ytclip-rows:empty {
+  #ytclip-trimmer[hidden] {
     display: none;
   }
 
-  /* Above the colors of YouTube's timeline and below its handle. */
-  #ytclip-range {
-    position: absolute;
-    top: 0;
-    z-index: 42;
-    min-width: 3px;
-    height: 100%;
-    background: #3ea6ff;
-    pointer-events: none;
-  }
-
-  /* Above the button, or in the corner without it or once it scrolls away. */
-  #ytclip-rows {
+  /* Above the button. Without it, or in old browsers, near the corner. */
+  #ytclip-bubble {
     position: fixed;
+    left: 16px;
     right: 16px;
-    bottom: 20px;
+    bottom: 80px;
     /* Only the default anchor is followed while the page scrolls. */
     position-anchor: --ytclip;
+    position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    position-try-fallbacks: --ytclip-corner;
-    position-visibility: always;
     z-index: 9999;
     display: flex;
     flex-direction: column;
@@ -59,16 +48,12 @@ const ClipStyles = `
     pointer-events: none;
   }
 
-  @position-try --ytclip-corner {
+  #ytclip-bubble.ytclip-corner {
     right: 16px;
     bottom: 20px;
   }
 
-  #ytclip-rows > * {
-    pointer-events: auto;
-  }
-
-  #ytclip-rows > #ytclip-button {
+  #ytclip-bubble > #ytclip-button {
     order: 1;
     width: 48px;
     height: 48px;
@@ -77,27 +62,134 @@ const ClipStyles = `
     background: #212121;
     color: inherit;
     cursor: pointer;
+    pointer-events: auto;
+  }
+
+  #ytclip-rows {
+    display: contents;
+  }
+
+  .ytclip-row,
+  #ytclip-trimmer {
+    box-sizing: border-box;
+    border-radius: 20px;
+    background: rgb(28 28 28 / 90%);
+    pointer-events: auto;
   }
 
   .ytclip-row {
     display: flex;
     align-items: center;
     gap: 4px;
-    box-sizing: border-box;
     min-height: 40px;
     max-width: 400px;
     padding: 6px 16px;
-    border-radius: 20px;
-    background: rgb(28 28 28 / 90%);
   }
 
-  .ytclip-row [role="timer"] {
-    min-width: 36px;
+  #ytclip-trimmer {
+    width: 480px;
+    max-width: 100%;
+    padding: 16px;
+  }
+
+  /* The handles are outside of the selection, so leave space at both ends. */
+  #ytclip-bar {
+    position: relative;
+    height: 40px;
+    margin: 0 12px 12px;
+    touch-action: none;
+  }
+
+  #ytclip-track {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 4px;
+    background: rgb(255 255 255 / 15%);
+    cursor: pointer;
+  }
+
+  #ytclip-selected,
+  #ytclip-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+
+  #ytclip-selected {
+    left: var(--start);
+    right: calc(100% - var(--end));
+    background: rgb(62 166 255 / 45%);
+  }
+
+  #ytclip-playhead {
+    left: var(--now);
+    width: 2px;
+    background: #fff;
+  }
+
+  .ytclip-handle {
+    position: absolute;
+    top: 0;
+    width: 12px;
+    height: 100%;
+    background: linear-gradient(#0f0f0f, #0f0f0f) center / 2px 14px no-repeat;
+    background-color: #3ea6ff;
+    cursor: ew-resize;
+  }
+
+  .ytclip-start {
+    right: calc(100% - var(--start));
+    border-radius: 6px 0 0 6px;
+  }
+
+  .ytclip-end {
+    left: var(--end);
+    border-radius: 0 6px 6px 0;
+  }
+
+  /* Handles are easier to hit than they look. */
+  .ytclip-handle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .ytclip-start::before {
+    left: -8px;
+  }
+
+  .ytclip-end::before {
+    right: -8px;
+  }
+
+  #ytclip-times {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  #ytclip-times input {
+    box-sizing: border-box;
+    width: 72px;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 10%);
+    color: inherit;
+    font: inherit;
+    text-align: center;
+  }
+
+  #ytclip-length {
+    margin: 0 auto 0 4px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .ytclip-row button,
+  #ytclip-times button,
   .ytclip-row a {
     flex: none;
     padding: 6px 10px;
@@ -111,25 +203,22 @@ const ClipStyles = `
   }
 
   .ytclip-row a {
+    margin-right: -10px;
     color: #3ea6ff;
   }
 
-  .ytclip-row > :last-child {
-    margin-right: -10px;
-  }
-
-  .ytclip-row button:hover,
+  #ytclip-times button:hover,
   .ytclip-row a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
-  .ytclip-row [role="timer"] + button {
+  #ytclip-length + button {
     background: #f1f1f1;
     color: #0f0f0f;
     font-weight: 500;
   }
 
-  .ytclip-row [role="timer"] + button:hover {
+  #ytclip-length + button:hover {
     background: #d9d9d9;
   }
 `;

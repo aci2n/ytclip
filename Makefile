@@ -5,7 +5,7 @@ SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
-CLIENT_SOURCES := client/src/header.txt client/src/youtube.js client/src/server.js client/src/styles.js client/src/app.js
+CLIENT_SOURCES := $(addprefix client/src/,header.txt youtube.js server.js range.js styles.js dom.js trimmer.js app.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
 .PHONY: build bundle run test test-client test-browser check container test-db clean

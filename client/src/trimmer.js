@@ -1,0 +1,247 @@
+// Chooses the part of the video to clip, by dragging the ends of a bar or by
+// typing times. Meanwhile the video repeats that part, so YouTube's own controls
+// play and pause the preview.
+function createTrimmer(...buttons) {
+  // How much of a clip to play again after its end moves, in seconds.
+  const LEAD = 3;
+  // YouTube plays the next video at the end of one. Start over before that,
+  // with time for two updates of the playback position.
+  const MARGIN = 0.5;
+
+  // While open, the chosen start and end, the page and duration of the video,
+  // the view of it in the bar, the playback position, and whether it is held.
+  let selection = null;
+  // Where to go once the video has finished seeking.
+  let destination = null;
+
+  const track = element(
+    "div",
+    { id: "ytclip-track", onmousedown: keepFocus },
+    element("div", { id: "ytclip-selected" }),
+    element("div", { id: "ytclip-playhead" }),
+  );
+  const handles = { start: handle("start"), end: handle("end") };
+  const fields = { start: field("start", "S"), end: field("end", "E") };
+  const length = element("span", { id: "ytclip-length" });
+  const node = element(
+    "div",
+    { id: "ytclip-trimmer", hidden: true },
+    element("div", { id: "ytclip-bar" }, track, handles.start, handles.end),
+    element(
+      "div",
+      { id: "ytclip-times" },
+      fields.start,
+      "–",
+      fields.end,
+      length,
+      ...buttons,
+    ),
+  );
+  draggable(track, {
+    take({ offsetX }) {
+      const time = selection.view.from + offsetX * secondsPerPixel();
+      seek(time);
+      return time;
+    },
+    move: seek,
+  });
+
+  function handle(edge) {
+    const node = element("div", {
+      className: `ytclip-handle ytclip-${edge}`,
+      onmousedown: keepFocus,
+    });
+    draggable(node, {
+      take() {
+        show(edge);
+        return selection[edge];
+      },
+      move: (time) => slide(edge, Math.round(time)),
+      drop: () => show(edge),
+    });
+    return node;
+  }
+
+  function field(edge, key) {
+    const node = element("input", {
+      ariaLabel: `Clip ${edge}`,
+      title:
+        `Clip ${edge}, such as 1:23 or 1:23.5. ` +
+        "Up and Down move it by 1 second, with Shift by 0.1. " +
+        `${key} moves it to the playback position`,
+      onchange() {
+        // A video that was left behind can still have a time half typed.
+        if (!selection) return;
+        const time = ClipRange.parse(node.value);
+        if (!Number.isNaN(time)) move(edge, time);
+        render();
+      },
+      onkeydown(event) {
+        const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+        if (direction) {
+          event.preventDefault();
+          node.onchange();
+          const step = event.shiftKey ? 0.1 : 1;
+          slide(edge, selection[edge] + direction * step);
+        }
+        if (event.key === "Escape") render();
+        if (["Enter", "Escape"].includes(event.key)) node.blur();
+      },
+    });
+    return node;
+  }
+
+  // Let the pointer take something on the bar and move it to other times. The
+  // video is paused until then, to show the frame at each time.
+  function draggable(node, { take, move, drop }) {
+    node.onpointerdown = (down) => {
+      if (down.button !== 0) return;
+      const video = YouTube.video();
+      const { paused } = video;
+      video.pause();
+      selection.held = true;
+      const taken = take(down);
+      node.setPointerCapture(down.pointerId);
+      node.onpointermove = ({ clientX }) => {
+        if (!selection || clientX === down.clientX) return;
+        const { from, to } = selection.view;
+        const time = taken + (clientX - down.clientX) * secondsPerPixel();
+        move(ClipRange.clamp(time, from, to));
+      };
+      node.onlostpointercapture = () => {
+        node.onpointermove = null;
+        // This fails if the video is paused again before it could start.
+        if (!paused) video.play().catch(() => {});
+        if (!selection) return;
+        selection.held = false;
+        drop?.();
+      };
+    };
+  }
+
+  function jump(time) {
+    const last = selection.duration - 2 * MARGIN;
+    if (!YouTube.adPlaying()) {
+      YouTube.video().currentTime = Math.min(time, last);
+    }
+    destination = null;
+  }
+
+  // Frames only appear once the video has finished seeking, so let it.
+  function seek(time) {
+    if (YouTube.video().seeking) destination = time;
+    else jump(time);
+  }
+
+  // Move one end as far as the other one allows.
+  function slide(edge, time) {
+    const limits = ClipRange.limits(selection, edge, selection.duration);
+    move(edge, ClipRange.clamp(time, ...limits));
+  }
+
+  // Move one end anywhere. The other one can follow.
+  function move(edge, time, shortest) {
+    if (time === selection[edge]) return;
+    const { duration } = selection;
+    const moved = ClipRange.move(selection, edge, time, duration, shortest);
+    Object.assign(selection, moved);
+    show(edge);
+  }
+
+  // Move one end to the playback position, with that moment in the clip.
+  function moveHere(edge) {
+    if (!selection) return;
+    const round = edge === "start" ? Math.floor : Math.ceil;
+    // At first, this position is just before the end. Starting a clip there
+    // means the seconds that follow, not the last one.
+    move(edge, round(YouTube.video().currentTime), 2);
+  }
+
+  // Go to the end that has changed or, to hear it, play what leads to it.
+  function show(edge) {
+    const { start, end } = selection;
+    const lead = edge === "end" && !YouTube.video().paused;
+    seek(lead ? Math.max(start, end - LEAD) : selection[edge]);
+    render();
+  }
+
+  function secondsPerPixel() {
+    const { from, to } = selection.view;
+    return (to - from) / track.clientWidth;
+  }
+
+  // Tell the stylesheet where a time is on the bar.
+  function place(name, time) {
+    const { from, to } = selection.view;
+    const position = (100 * (time - from)) / (to - from);
+    node.style.setProperty(name, `${position}%`);
+  }
+
+  function render() {
+    const { start, end, duration, view, held } = selection;
+    // The bar must not move under the pointer.
+    if (!held) selection.view = ClipRange.view(selection, duration, view);
+    place("--start", start);
+    place("--end", end);
+    place("--now", YouTube.video().currentTime);
+    fields.start.value = ClipRange.format(start);
+    fields.end.value = ClipRange.format(end);
+    const seconds = ClipRange.round(end - start);
+    const full = seconds === ClipRange.longest ? " max" : "";
+    length.textContent = `${seconds} s${full}`;
+  }
+
+  function open(now, videoDuration) {
+    // The clip must not end after the video, not even by a fraction.
+    const duration = Math.floor(videoDuration * 1000) / 1000;
+    selection = {
+      ...ClipRange.suggest(now, duration),
+      duration,
+      page: YouTube.page(),
+      position: now,
+    };
+    node.hidden = false;
+    render();
+  }
+
+  // Follow the playback position, and start over at the end of the clip.
+  function update(event) {
+    if (!selection) return;
+    const { currentTime, seeking } = YouTube.video();
+    if (destination !== null && !seeking) return jump(destination);
+    const { start, end, duration, position } = selection;
+    const last = Math.min(end, duration - MARGIN);
+    // The user can still go past the end, to look for another one.
+    const played = event?.type === "timeupdate" && !seeking;
+    if (played && position <= last && currentTime > last) jump(start);
+    selection.position = currentTime;
+    place("--now", currentTime);
+  }
+
+  function close() {
+    selection = null;
+    destination = null;
+    node.hidden = true;
+  }
+
+  // Close, and go on after the clip instead of somewhere in the middle of it.
+  function leave() {
+    if (!selection) return;
+    const { start, end } = selection;
+    const { currentTime } = YouTube.video();
+    if (currentTime >= start && currentTime < end) jump(end);
+    close();
+  }
+
+  return {
+    node,
+    open,
+    update,
+    moveHere,
+    close,
+    leave,
+    get selection() {
+      return selection;
+    },
+  };
+}

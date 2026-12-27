@@ -2,7 +2,7 @@
 
 Create short video or audio clips from YouTube and share a link that plays directly in the browser. They stay available until the server needs the space.
 
-<img src="doc/clipper.png" width="560" alt="The scissors button in the player's control bar, with a clip being selected">
+<img src="doc/clipper.png" width="560" alt="The scissors in the player's control bar, and above them a bar with two handles around the selected part">
 
 ## 1. Install a userscript manager
 
@@ -36,16 +36,25 @@ You only need to configure the key once. Keep it private.
 
 ## 4. Create and share clips
 
-1. Go to the moment where the clip should start and click the scissors, or press **X**.
-2. Keep watching, or go to the moment where it should end. The clip is marked in blue on the timeline, and its length appears above the scissors.
-3. Click the scissors or press **X** again. For a clip without the picture, click **Audio only** instead.
+1. When something worth sharing has just happened, click the scissors or press **X**. This selects the last 30 seconds, and the video repeats them.
+2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag, and plays the clip when you let go.
+3. Click **Clip**, or **Audio only** for a clip without the picture. If the 30 seconds were right from the beginning, clicking the scissors again is enough.
 4. When the clip is done, its link is copied for you: just paste it. Click **Open** to see the clip's page, where anyone can play and download it and find the original video.
 
-Use YouTube's own controls to find the right moment: **←** and **→** move by 5 seconds, **J** and **L** by 10. To start earlier, go back and click the scissors again. To start later, click **Cancel** first.
+YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or go to another part of the video. There are also shortcuts to choose the times:
 
-While a clip is being made, you can watch something else or make another one, but keep the tab open until the link is copied. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
+| | |
+|---|---|
+| **S** or **E** | Start or end the clip at the current moment |
+| **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
+| **X** | Make the clip |
+| **Esc** | Cancel |
 
-Clips can be up to two minutes long, in 1080p at most when available. They start and end on whole seconds. Anyone with a share link can play the clip without an API key. The page's link preview shows the video's title and an image from the clip.
+You can also type a time, such as 1:23 or 1:23.5.
+
+While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
+
+Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an API key. The page's link preview shows the video's title and an image from the clip.
 
 Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without their page being opened, starting with the API keys that store the most. Clips of keys unused for 90 days go first.
 

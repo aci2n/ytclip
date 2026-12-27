@@ -11,9 +11,10 @@ const KEYS = {
   Alt: "\uE00A",
   ArrowDown: "\uE015",
   ArrowUp: "\uE013",
+  Control: "\uE009",
   Enter: "\uE007",
+  Escape: "\uE00C",
   Shift: "\uE008",
-  Tab: "\uE004",
 };
 
 export async function launch() {
@@ -130,10 +131,26 @@ async function connect(url) {
     throw Error(`Timed out: ${callback} ${JSON.stringify(args)}`);
   }
 
+  /** Press the middle of a node and release after moving to the right. */
+  async function drag({ sharedId }, x) {
+    const origin = { type: "element", element: { sharedId } };
+    const last = Math.sign(x);
+    const actions = [
+      { type: "pointerMove", x: 0, y: 0, origin },
+      { type: "pointerDown", button: 0 },
+      { type: "pointerMove", x: x - last, y: 0, origin: "pointer" },
+      { type: "pointerMove", x: last, y: 0, origin: "pointer" },
+      { type: "pointerUp", button: 0 },
+    ];
+    const mouse = { type: "pointer", id: "mouse", actions };
+    await send("input.performActions", { context, actions: [mouse] });
+  }
+
   return {
     errors,
     run,
     wait,
+    drag,
     open(url) {
       errors.length = 0;
       return send("browsingContext.navigate", { context, url, wait: "complete" });
@@ -141,16 +158,7 @@ async function connect(url) {
     /** Text to enter in the next dialogs. Without it, they are cancelled. */
     answer: (text) => (answer = text),
     /** Click the middle of a node, like a user. */
-    async click({ sharedId }) {
-      const origin = { type: "element", element: { sharedId } };
-      const actions = [
-        { type: "pointerMove", x: 0, y: 0, origin },
-        { type: "pointerDown", button: 0 },
-        { type: "pointerUp", button: 0 },
-      ];
-      const mouse = { type: "pointer", id: "mouse", actions };
-      await send("input.performActions", { context, actions: [mouse] });
-    },
+    click: (node) => drag(node, 0),
     /** Press keys together, such as "Alt", "c". */
     async press(...names) {
       const values = names.map((name) => KEYS[name] ?? name);

@@ -21,7 +21,6 @@ const ClipServer = {
   request(method, path, data) {
     return new Promise((resolve, reject) => {
       const key = this.key();
-      if (!key) throw Error("An API key is required");
       GM_xmlhttpRequest({
         method,
         url: this.origin() + path,
@@ -60,12 +59,20 @@ const ClipServer = {
     }
   },
 
-  // Make a clip and return its link once it can be opened.
-  async clip(details, onProgress) {
+  // Ask for a clip. The server can refuse it, for example because of a quota.
+  async create(details) {
     const { id } = await this.request("POST", "/api/jobs", details);
+    return id;
+  },
+
+  // Wait for a clip and return its link once it can be opened.
+  async finish(id, onProgress) {
+    const key = this.key();
     let delay = 1000;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, delay));
+      // Another key, or the key of another server, does not have this clip.
+      if (key !== this.key()) throw Error("The API key has changed");
       let list;
       try {
         list = await this.request("GET", "/api/jobs");
