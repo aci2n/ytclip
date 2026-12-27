@@ -8,7 +8,7 @@ Creation requires an API key. Share pages and clips are public bearer links with
 
 Run commands from the repository root. See [client development](../client/README.md) for userscript details.
 
-Install stable Rust, Node.js 22+, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and a supported JavaScript runtime. The server explicitly enables Node for yt-dlp. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
+Install stable Rust, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and Deno, plus Node.js 22+ for the client tests. yt-dlp runs YouTube's JavaScript in Deno, which denies it access to files, environment variables and the network. Media programs start with only `PATH` and `HOME` set, so they do not see `DATABASE_URL`. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
 
 ```
 make build

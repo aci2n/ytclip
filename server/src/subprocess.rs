@@ -51,6 +51,10 @@ pub async fn run(
     let mut child = Command::new(program)
         .args(args)
         .current_dir(dir)
+        // Downloaders handle untrusted input: hide secrets such as DATABASE_URL.
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", dir)
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -331,6 +335,20 @@ mod tests {
             .unwrap();
         let Status { phase, progress } = *updates.borrow();
         assert_eq!((phase, progress), ("downloading", Some(50.)));
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn programs_do_not_inherit_the_environment() {
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let dir = temporary_directory();
+        let environment = run("env", &[], &dir, 100, None).await.unwrap();
+        let mut names: Vec<_> = environment
+            .lines()
+            .filter_map(|line| Some(line.split_once('=')?.0))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["HOME", "PATH"]);
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 

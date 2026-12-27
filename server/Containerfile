@@ -5,7 +5,9 @@ COPY server/src ./src
 COPY server/migrations ./migrations
 RUN cargo build --release --locked --bin ytclip
 
-FROM docker.io/library/node:22-trixie-slim AS node
+# yt-dlp runs YouTube's JavaScript in Deno, without access to files, the
+# environment or the network.
+FROM docker.io/denoland/deno:bin-2.9.10 AS deno
 
 # Debian testing has FFmpeg 9; Debian 13's 7.1 cannot split downloads, which
 # YouTube then throttles.
@@ -19,7 +21,7 @@ RUN echo "Packages as of ${PATCH_DATE}" \
     && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]==${YT_DLP_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home ytclip
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=deno /deno /usr/local/bin/deno
 COPY --from=build /src/target/release/ytclip /usr/local/bin/ytclip
 ENV PATH=/opt/yt-dlp/bin:$PATH LISTEN_ADDR=0.0.0.0:8080
 USER ytclip

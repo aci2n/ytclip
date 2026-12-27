@@ -43,7 +43,7 @@ dump-logs:
 	@umask 077; status=0; \
 	  ssh $(SSH_OPTS) $(HOST) 'journalctl --user -u ytclip.service -n $(LOG_LINES) --no-pager' > server/logs/journal.log 2>&1 || status=1; \
 	  ssh $(SSH_OPTS) $(HOST) 'podman logs --tail $(LOG_LINES) ytclip' > server/logs/container.log 2>&1 || status=1; \
-	  ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip yt-dlp --version; podman exec ytclip node --version; podman exec ytclip ffmpeg -version; podman exec ytclip ffprobe -version' > server/logs/versions.log 2>&1 || status=1; \
+	  ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip yt-dlp --version; podman exec ytclip deno --version; podman exec ytclip ffmpeg -version; podman exec ytclip ffprobe -version' > server/logs/versions.log 2>&1 || status=1; \
 	  echo 'Diagnostics saved in server/logs/'; \
 	  exit $$status
 

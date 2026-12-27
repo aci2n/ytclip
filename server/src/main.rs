@@ -39,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return auth::admin(&pool, &args[1..]).await;
     }
     let config = Arc::new(config::Config::from_env()?);
-    for program in ["yt-dlp", "ffmpeg", "ffprobe", "node"] {
+    for program in ["yt-dlp", "ffmpeg", "ffprobe", "deno"] {
         let flag = if program == "ffmpeg" || program == "ffprobe" {
             "-version"
         } else {

@@ -83,8 +83,6 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
         "--no-cache-dir",
         "--no-playlist",
         "--no-remote-components",
-        "--js-runtimes",
-        "node",
         "--socket-timeout",
         "20",
         "--retries",
