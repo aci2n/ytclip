@@ -1,0 +1,142 @@
+// Test the userscript in real Firefox with a mock YouTube page and clip server.
+import { after, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { launch } from "./firefox.mjs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const html = read("page.html");
+const script = ["core.js", "styles.js", "app.js"]
+  .map((name) => read(`../src/${name}`))
+  .join("\n");
+
+let firefox;
+let origin;
+let jobs;
+let requests;
+
+const server = createServer(async (request, response) => {
+  const { method, url } = request;
+  if (url.startsWith("/watch")) {
+    response.setHeader("content-type", "text/html");
+    // Like YouTube, reject HTML injection.
+    response.setHeader(
+      "content-security-policy",
+      "require-trusted-types-for 'script'",
+    );
+    return response.end(html);
+  }
+  if (url === "/ytclip.user.js") {
+    response.setHeader("content-type", "text/javascript");
+    return response.end(script);
+  }
+  if (!url.startsWith("/api/")) return response.writeHead(404).end();
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  const key = request.headers.authorization;
+  requests.push({ method, url, key, body: body && JSON.parse(body) });
+  if (method === "POST" && url === "/api/jobs") {
+    const { title, start_ms, end_ms } = JSON.parse(body);
+    const source = "https://www.youtube.com/watch?v=abcdefghijk";
+    const job = { id: "new", title, url: source, start_ms, end_ms };
+    jobs = [{ ...job, state: "running", phase: "downloading", progress: 42 }];
+    return response.writeHead(202).end('{"id":"new"}');
+  }
+  response.end(JSON.stringify({ jobs }));
+});
+
+before(async () => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  firefox = await launch();
+});
+
+after(async () => {
+  await firefox?.close();
+  server.closeAllConnections();
+  server.close();
+});
+
+beforeEach(async () => {
+  jobs = [];
+  requests = [];
+  await firefox.open(`${origin}/watch?v=abcdefghijk`);
+  await firefox.wait(() => video.readyState >= 1);
+});
+
+/** Wait for a visible control with this text or field name. */
+const control = (name) =>
+  firefox.wait((name) => {
+    const { shadowRoot } = document.body.lastElementChild;
+    return [...shadowRoot.querySelectorAll("button, a, input")].find(
+      (node) =>
+        node.checkVisibility() &&
+        (node.textContent === name || node.name === name),
+    );
+  }, name);
+
+const click = async (name) => firefox.click(await control(name));
+
+const posted = (path) =>
+  requests.filter(({ method, url }) => method === "POST" && url === path);
+
+test("a clip can be created, followed and shared", async () => {
+  await firefox.run(() => (video.currentTime = 5));
+  await click("Clip");
+  firefox.answer("secret");
+  await click("Set API key");
+  await firefox.wait(() => storage.key === "secret");
+
+  // Firefox itself rejects the empty end time.
+  await click("Clip");
+  await click("end");
+  await firefox.type("0:12");
+  assert.deepEqual(await firefox.run(() => shortcuts), []);
+  await click("Clip");
+  await control("Clipping 42%");
+  assert.equal(posted("/api/lookups").length, 1);
+  assert.deepEqual(posted("/api/jobs"), [
+    {
+      method: "POST",
+      url: "/api/jobs",
+      key: "Bearer secret",
+      body: {
+        url: `${origin}/watch?v=abcdefghijk`,
+        start_ms: 5000,
+        end_ms: 12000,
+        mode: "video",
+        title: "Example video",
+      },
+    },
+  ]);
+
+  jobs = [{ ...jobs[0], state: "completed", share_url: "/c/new", views: 0 }];
+  await click("Clip ready");
+  await click("Copy link");
+  assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/new`]);
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("preview plays the selected range", async () => {
+  await click("Clip");
+  await click("end");
+  await firefox.type("0:01");
+  await click("Preview");
+  await firefox.wait(() => !video.paused);
+  await firefox.wait(() => video.paused);
+  const stopped = await firefox.run(() => video.currentTime);
+  assert.ok(stopped >= 1 && stopped < 2, `stopped at ${stopped}`);
+});
+
+test("the button hides in fullscreen", async () => {
+  await control("Clip");
+  const fullscreen = () => document.querySelector("#fullscreen");
+  await firefox.click(await firefox.run(fullscreen));
+  await firefox.wait(() => {
+    const { shadowRoot } = document.body.lastElementChild;
+    return !shadowRoot.querySelector(".pill").checkVisibility();
+  });
+  await firefox.run(() => document.exitFullscreen());
+  await control("Clip");
+});

@@ -28,7 +28,7 @@ Components:
 Requirements:
 - Makefile at top for building and running unit tests; `make clean` removes server build artifacts while preserving source, dependency caches and the committed installable userscript
 - integraiton unit tests run with podman
-- client unit tests only (no e2e tests with playwright and such)
+- client unit tests, plus a few fast tests in headless Firefox without dependencies (no playwright and such)
 - simple, readable code; well-formatted source and tests, never minified code
 - commit in atomic steps
 - have a unbiased subagent review code after 3 steps (to token usage manageable)
@@ -93,7 +93,7 @@ Requirements:
 - native dialogs configure the API key, from the panel or the menu, and the server origin, from the menu. Changing the server discards the key. Require HTTPS except for loopback development origins. Default to https://ytclip.i2n.duckdns.org and preserve existing saved server choices.
 - show phase/progress/errors, offer open and copy-link actions for the share page, and delete/cancel, and show the key's clip history from the server, linking each title to the source video. Show each clip's view count. Close the panel when a clip is accepted. The corner button always opens the panel. Its label shows progress, then whether the clip is ready or failed, until the panel is opened. Remember pending job IDs across navigation and page loads, even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
 - keep polling pending jobs across navigation and page reloads; back off transient failures and stop on permanent/terminal responses.
-- Firefox with Violentmonkey is primary; retain compatibility with Tampermonkey and Chrome without browser E2E testing.
+- Firefox with Violentmonkey is primary; retain compatibility with Tampermonkey and Chrome without testing them.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.
 - build/check/test relevant changes before cohesive atomic commits; obtain independent subagent reviews after every three implementation steps and address concrete findings.
 - prepare deployment configuration without performing a production deploy. Container/Podman runtime validation remains pending when host capabilities prevent it.

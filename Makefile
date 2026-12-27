@@ -8,7 +8,7 @@ PATCH_DATE ?= $(shell date +%G-W%V)
 CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/styles.js client/src/app.js
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
-.PHONY: build run test test-client check container test-db clean
+.PHONY: build run test test-client test-browser check container test-db clean
 build:
 	cargo build --manifest-path server/Cargo.toml --locked
 	mkdir -p client/dist
@@ -19,6 +19,8 @@ test: test-client
 	cargo test --manifest-path server/Cargo.toml --locked
 test-client:
 	node --test client/tests/*.test.mjs
+test-browser:
+	node --test client/e2e/*.test.mjs
 check:
 	cargo fmt --manifest-path server/Cargo.toml --all -- --check
 	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings

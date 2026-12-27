@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Example video - YouTube</title>
+<button id="fullscreen">Fullscreen</button>
+<div id="movie_player"><video muted></video></div>
+<script>
+  // A minute of silence, which plays and seeks like a video.
+  function silence() {
+    const rate = 8000;
+    const size = 60 * rate;
+    const header = new DataView(new ArrayBuffer(44));
+    const text = (offset, value) =>
+      [...value].forEach((c, i) => header.setUint8(offset + i, c.charCodeAt()));
+    text(0, "RIFF");
+    header.setUint32(4, 36 + size, true);
+    text(8, "WAVEfmt ");
+    header.setUint32(16, 16, true);
+    header.setUint16(20, 1, true);
+    header.setUint16(22, 1, true);
+    header.setUint32(24, rate, true);
+    header.setUint32(28, rate, true);
+    header.setUint16(32, 1, true);
+    header.setUint16(34, 8, true);
+    text(36, "data");
+    header.setUint32(40, size, true);
+    const samples = new Uint8Array(size).fill(128);
+    return new Blob([header, samples], { type: "audio/wav" });
+  }
+  const video = document.querySelector("video");
+  video.src = URL.createObjectURL(silence());
+
+  // YouTube's keyboard shortcuts listen on the document.
+  const shortcuts = [];
+  document.addEventListener("keydown", ({ key }) => shortcuts.push(key));
+  document.querySelector("#fullscreen").onclick = () =>
+    document.documentElement.requestFullscreen();
+
+  // The userscript manager.
+  const storage = { server: location.origin };
+  const menu = {};
+  const copied = [];
+  const GM_getValue = (name, fallback) => storage[name] ?? fallback;
+  const GM_setValue = (name, value) => (storage[name] = value);
+  const GM_registerMenuCommand = (name, run) => (menu[name] = run);
+  const GM_setClipboard = (text) => copied.push(text);
+  async function GM_xmlhttpRequest({ url, method, headers, data, onload, onerror }) {
+    try {
+      const response = await fetch(url, { method, headers, body: data });
+      onload({
+        status: response.status,
+        responseText: await response.text(),
+      });
+    } catch {
+      onerror();
+    }
+  }
+</script>
+<script src="/ytclip.user.js"></script>
