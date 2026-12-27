@@ -10,7 +10,7 @@ Components:
 - stores downloaded clips inside the postgresql db
 - keeps clips for 7 days, with a gc job (in-process)
 - allow video+audio and audio-only exports
-- no token needed, just use yt-dlp from the server. If rate limit becomes a problem, we can add user provided tokens later.
+- no YouTube credentials/cookies needed in v1; user-provided YouTube credentials may be added later if upstream rate limiting becomes a problem. Application API keys are separate (see access decisions below).
 - codecs: webm, opus
 - clips: may land near adjacent keyframes by default. Can support optional flag to opt in to precise more expensive clips.
 - initla limits (configurable): 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
@@ -32,10 +32,57 @@ Requirements:
 - simple, readable code
 - commit in atomic steps
 - have a unbiased subagent review code after 3 steps (to token usage manageable)
-- Containerfile at the top with a lean image build for the server application
+- lean server image Containerfile under server/; root Makefile provides image build and push commands
 - deployable quadlet definition for the server application and the database (with private subnetwork)
 - add AGENTS.md with development patterns
 
 # Reference patterns
 - deployment: ~/src/i2nfra
 - architecture: ~/src/i2nclip
+
+# deployment
+- image build and push commands in this repo
+- quadlet and pyinfra config in i2nfra (see i2nclip separation)
+
+# Agreed implementation decisions
+
+## Organization
+- server/ owns all Rust code, Cargo.toml, Cargo.lock, migrations, server tests, build artifacts, and Containerfile.
+- client/ owns modern JavaScript source, client unit tests, and generated installable userscript.
+- keep the repository root mostly clean: Makefile, AGENTS.md, README.md, spec.txt, and repository ignore files.
+- image build and SSH push targets live in this repo; pushing loads the remote image but does not deploy/restart services.
+- quadlets, private networking, database bootstrap, secrets, HTTPS routing, and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
+
+## Access, sharing, and abuse limits
+- API keys are required only for creating jobs. Status and completed clip endpoints are public through unguessable UUID v4 links; no public job listing.
+- anyone holding a clip link may download it until expiry. No additional signing/encryption or key is required for sharing.
+- keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME` and `ytclip key revoke UUID` (also usable through podman exec).
+- show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
+- initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed accepted jobs still count toward submission/duration quotas.
+- serialize admission checks transactionally so concurrent requests cannot bypass quotas.
+- global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 4 concurrent public downloads. Reserve the maximum output size per admitted pending job.
+- report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
+- do not expose source URLs or API-key information in public job status. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
+
+## API and media
+- POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and optional precise=false. Return HTTP 202 with UUID and status URL.
+- GET /api/jobs/{id} reports state, phase, nullable percentage, timestamps, error, and completed download URL.
+- GET /api/jobs/{id}/clip returns an attachment and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released.
+- video output: VP9 video plus Opus audio in WebM (.webm); audio-only output: Ogg Opus (.opus). No separate resolution limit in v1.
+- public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, account credentials, or private-video support in v1.
+- prefer compatible source streams and fast stream-copy cuts by default. precise=true opts into more expensive re-encoding; verify output container/codecs/duration/size before publication.
+- limits are configurable: 1 active job, 120 requested seconds, 100,000,000 bytes per result, 900 seconds execution timeout (queue time excluded).
+- use yt-dlp subprocess arguments without a shell, with isolated temporary directories and ambient configuration disabled. Include FFmpeg/FFprobe, supported JS runtime, and yt-dlp challenge-solver dependencies in the image.
+- use PostgreSQL as durable queue and clip storage. Publish clip bytes and completed status atomically.
+- successful clips expire seven days after completion; failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
+- support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
+
+## Client and validation
+- a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available.
+- a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins.
+- show phase/progress/errors, offer download and copy-share-link actions, and remember the latest job for reload recovery.
+- invalidate stale polls on new submissions/navigation; back off transient failures and stop on permanent/terminal responses.
+- Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
+- unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.
+- build/check/test relevant changes before cohesive atomic commits; obtain independent subagent reviews after every three implementation steps and address concrete findings.
+- prepare deployment configuration without performing a production deploy. Container/Podman runtime validation remains pending when host capabilities prevent it.
