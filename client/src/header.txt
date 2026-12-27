@@ -1,8 +1,10 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.1.4
+// @version      0.1.5
 // @description  Export short YouTube video or audio clips
+// @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
+// @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @match        https://www.youtube.com/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue

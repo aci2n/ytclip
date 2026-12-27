@@ -15,9 +15,9 @@ Firefox with Tampermonkey is the primary supported setup. Other compatible users
 
 ## 2. Install ytclip
 
-[**Install the ytclip userscript**](client/dist/ytclip.user.js?raw=1)
+[**Install the ytclip userscript**](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js)
 
-Accept the installation prompt from your userscript manager. If your browser displays the source instead, save the `.user.js` file and import it through the manager's dashboard.
+Accept the installation prompt from your userscript manager. It will check for updates automatically if updates are enabled. If your browser displays the source instead, save the `.user.js` file and import it through the manager's dashboard.
 
 ## 3. Configure your API key
 
