@@ -1,0 +1,40 @@
+YouTube clipper application
+
+Components:
+# server
+- rust HTTP server (axum)
+- use yt-dlp (library bindings if available, otherwise just call out to the subprocess)
+- receives a range and a youtube URL
+- stores "jobs" in a postgresql db
+- the url reports download progress
+- stores downloaded clips inside the postgresql db
+- keeps clips for 7 days, with a gc job (in-process)
+- allow video+audio and audio-only exports
+- no token needed, just use yt-dlp from the server. If rate limit becomes a problem, we can add user provided tokens later.
+- codecs: webm, opus
+- clips: may land near adjacent keyframes by default. Can support optional flag to opt in to precise more expensive clips.
+- initla limits (configurable): 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
+- support range queries in clips? if feasible
+- server/ folder
+
+# client
+- firefox/chrome tampermonkey compatible userscript (firefox mainly, chrome optional)
+- modern javascript only
+- minimal menu with start/end times. ideally start time populated with current time if feasible.
+- let user choose video+audio/audio
+- client/ folder
+
+Requirements:
+- Makefile at top for building and running unit tests
+- integraiton unit tests run with podman
+- client unit tests only (no e2e tests with playwright and such)
+- simple, readable code
+- commit in atomic steps
+- have a unbiased subagent review code after 3 steps (to token usage manageable)
+- Containerfile at the top with a lean image build for the server application
+- deployable quadlet definition for the server application and the database (with private subnetwork)
+- add AGENTS.md with development patterns
+
+# Reference patterns
+- deployment: ~/src/i2nfra
+- architecture: ~/src/i2nclip
