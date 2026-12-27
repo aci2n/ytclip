@@ -45,6 +45,7 @@ async fn command(
     let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
     let mut stderr_open = true;
     let mut diagnostics = VecDeque::new();
+    let authenticated = args.iter().any(|arg| arg == "--cookies");
     let mut output = String::new();
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     let mut open = true;
@@ -92,7 +93,15 @@ async fn command(
                                 .await
                                 .map_err(|e| e.to_string())?;
                         } else {
-                            remember_diagnostic(&mut diagnostics, &line);
+                            if authenticated {
+                                // yt-dlp can include cookie contents in diagnostic errors.
+                                // Log only known error categories for authenticated runs.
+                                if let Some(message) = authenticated_diagnostic(&line) {
+                                    remember_diagnostic(&mut diagnostics, message);
+                                }
+                            } else {
+                                remember_diagnostic(&mut diagnostics, &line);
+                            }
                         }
                     }
                     None => stderr_open = false,
@@ -101,7 +110,7 @@ async fn command(
             status = child.wait(), if !open && !stderr_open => {
                 let status = status.map_err(|e| e.to_string())?;
                 if !status.success() {
-                    tracing::warn!(job_id = %id, program, %status, stderr = ?diagnostics, "media subprocess failed");
+                    tracing::warn!(job_id = %id, program, %status, authenticated, stderr = ?diagnostics, "media subprocess failed");
                     let stage = match (duration.is_some(), downloading) {
                         (true, true) => "Clip download: ",
                         (true, false) => "Source extraction: ",
@@ -152,6 +161,25 @@ fn remember_diagnostic(tail: &mut VecDeque<String>, line: &str) {
     tail.push_back(redacted.chars().take(512).collect());
 }
 
+fn authenticated_diagnostic(line: &str) -> Option<&'static str> {
+    let line = line.to_ascii_lowercase();
+    if line.contains("sign in to confirm") || line.contains("cookies are no longer valid") {
+        Some("YouTube session rejected or expired")
+    } else if line.contains("requested format is not available") {
+        Some("requested format is not available")
+    } else if line.contains("http error 403") || line.contains("403 forbidden") {
+        Some("HTTP 403 Forbidden")
+    } else if line.contains("http error 429") {
+        Some("HTTP 429 Too Many Requests")
+    } else if line.contains("timed out") {
+        Some("network or media operation timed out")
+    } else if line.starts_with("error:") {
+        Some("yt-dlp error (details omitted for authenticated job)")
+    } else {
+        None
+    }
+}
+
 // FFmpeg's machine-readable progress reports output time in microseconds.
 fn ffmpeg_progress(line: &str, seconds: f64) -> Option<f64> {
     let micros = line.strip_prefix("out_time_us=")?.parse::<i64>().ok()?;
@@ -175,6 +203,16 @@ async fn process(
     phase(pool, id, "extracting")
         .await
         .map_err(|e| e.to_string())?;
+    let authenticated = if let Some(path) = std::env::var_os("YOUTUBE_COOKIES_FILE") {
+        crate::cookies::prepare(Path::new(&path), dir).await?
+    } else {
+        false
+    };
+    let mut filter = format!("duration >= {end} & !is_live");
+    if authenticated {
+        // Never publish videos accessible only through the shared account.
+        filter.push_str(" & availability = public");
+    }
     let mut args = vec![
         "--ignore-config".into(),
         "--no-cache-dir".into(),
@@ -198,7 +236,7 @@ async fn process(
         "never".into(),
         // Validate before downloading and announce entry into the download phase.
         "--match-filters".into(),
-        format!("duration >= {end} & !is_live"),
+        filter,
         "--print".into(),
         "before_dl:CLIP_READY %(duration)s".into(),
         "--no-simulate".into(),
@@ -238,10 +276,18 @@ async fn process(
     if row.get::<bool, _>("precise") {
         args.push("--force-keyframes-at-cuts".into());
     }
+    if authenticated {
+        args.extend(["--cookies".into(), "cookies.txt".into()]);
+    }
     args.push(url);
     let output = command(downloader, &args, dir, pool, id, limit, Some(duration)).await?;
     if !output.lines().any(|line| line.starts_with("CLIP_READY ")) {
-        return Err("source must be finite and contain requested range".into());
+        return Err(if authenticated {
+            "source must be public, finite and contain requested range"
+        } else {
+            "source must be finite and contain requested range"
+        }
+        .into());
     }
     let path = dir.join(format!("clip.{ext}"));
     let size = tokio::fs::metadata(&path)
@@ -668,6 +714,22 @@ mod tests {
             .connect_lazy("postgresql://unused:unused@127.0.0.1:1/unused")
             .unwrap()
     }
+    #[test]
+    fn authenticated_diagnostics_do_not_include_raw_cookie_lines() {
+        assert_eq!(
+            authenticated_diagnostic("WARNING: invalid cookie SESSION=private"),
+            None
+        );
+        assert_eq!(
+            authenticated_diagnostic("ERROR: cookie value private"),
+            Some("yt-dlp error (details omitted for authenticated job)")
+        );
+        assert_eq!(
+            authenticated_diagnostic("ERROR: sign in to confirm, cookie private"),
+            Some("YouTube session rejected or expired")
+        );
+    }
+
     #[test]
     fn diagnostic_tail_is_bounded_and_redacts_urls() {
         let mut tail = VecDeque::new();

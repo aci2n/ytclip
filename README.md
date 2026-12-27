@@ -1,6 +1,6 @@
 # ytclip
 
-A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus WebM) or audio-only (Ogg Opus) clips. Fast cuts may land on adjacent keyframes; precise cuts re-encode and take longer. Only public finite videos with compatible source streams are supported; there is no cookie/account integration.
+A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus WebM) or audio-only (Ogg Opus) clips. Fast cuts may land on adjacent keyframes; precise cuts re-encode and take longer. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
 Creation requires an API key. Status and clip URLs are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. There is no job listing. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
@@ -65,6 +65,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
 | `RUST_LOG` | tracing filter |
+| `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file |
 
 At most four submissions can authenticate or enter admission concurrently. Valid keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
 
@@ -81,4 +82,10 @@ is performed by this repository's build/push targets.
 
 ## Debugging deployed jobs
 
-Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status, job ID and a bounded, URL-redacted stderr excerpt at warning level. Public job status reports the failing stage and subprocess exit status. Collect these diagnostics after updating the server image and reproducing the error.
+Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Failed subprocesses log their exit status and job ID at warning level. Unauthenticated jobs include a bounded, URL-redacted stderr excerpt. Authenticated jobs log only safe error categories to avoid revealing cookie values. Public job status reports the failing stage and subprocess exit status. Collect these diagnostics after updating the server image and reproducing the error.
+
+## Optional YouTube session
+
+The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A file containing only the Netscape header keeps downloads unauthenticated. A nonempty session is copied to a private writable file in each job's temporary directory because yt-dlp can update its cookie jar. Authenticated jobs must explicitly resolve to publicly available videos. The local cookie copy is removed with the job's temporary files. The userscript never receives the account credentials.
+
+Use a dedicated account and export only cookies for `youtube.com` in Netscape format using the [yt-dlp cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Store the file outside the repositories with permissions `600`. Deployment and secret rotation are documented in `~/src/i2nfra/YTCLIP.md` and use `make ytclip-cookies COOKIE_FILE=/path/to/youtube-cookies.txt` from that repository. Replacing the mounted Podman secret requires recreating the service container.
