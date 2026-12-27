@@ -10,3 +10,5 @@ Never log database passwords or introduce authentication without a requirement.
 Creation now requires issued API keys with per-key quotas (user-approved clarification).
 UUID v4 clip/status URLs remain public and shareable. Never expose key digests or source URLs in public status.
 HTTP byte-range support must retain bounded chunk reads and hold concurrency permits until response-body drop.
+
+Construct the userscript UI with DOM APIs (`createElement`, `append`, `textContent`). YouTube enforces Trusted Types and rejects HTML injection sinks such as `innerHTML`.

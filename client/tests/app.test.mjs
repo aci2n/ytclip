@@ -13,38 +13,58 @@ function setup(saved = {}, respond) {
   let menu,
     next = 0,
     removed = 0;
-  const elements = Object.fromEntries(
-    ["server", "key", "start", "end", "mode", "precise"].map((name) => [
-      name,
-      { value: "", checked: false },
-    ]),
-  );
-  elements.mode.value = "video";
-  const submit = { disabled: false },
-    status = { textContent: "" },
-    download = { hidden: true },
-    share = { hidden: true };
-  const form = { elements, querySelector: () => submit };
-  const dialog = {
-    querySelector: (s) =>
-      ({
-        form: form,
-        "[role=status]": status,
-        "#download": download,
-        "#share": share,
-        "#close": {},
-      })[s],
-    showModal() {},
-    remove() {
-      removed++;
-    },
-  };
+  let dialog;
+  // Model the small DOM surface used by the userscript, with Trusted Types enforced.
+  function createElement(tag) {
+    return {
+      tag,
+      children: [],
+      value: "",
+      checked: false,
+      disabled: false,
+      hidden: false,
+      textContent: "",
+      set innerHTML(_value) {
+        throw new TypeError("Trusted Types: HTML injection blocked");
+      },
+      append(...children) {
+        this.children.push(...children);
+        if (tag === "select" && children.length) this.value = children[0].value;
+      },
+      setAttribute(name, value) {
+        this[name] = value;
+      },
+      descendants() {
+        return this.children
+          .filter((child) => typeof child !== "string")
+          .flatMap((child) => [child, ...child.descendants()]);
+      },
+      get elements() {
+        return Object.fromEntries(
+          this.descendants()
+            .filter((node) => node.name)
+            .map((node) => [node.name, node]),
+        );
+      },
+      querySelector(tag) {
+        return this.descendants().find((node) => node.tag === tag);
+      },
+      showModal() {},
+      remove() {
+        removed++;
+      },
+    };
+  }
   const context = {
     URL,
     GM_setClipboard: () => {},
     document: {
-      createElement: () => dialog,
-      body: { append() {} },
+      createElement,
+      body: {
+        append(node) {
+          dialog = node;
+        },
+      },
       querySelector: () => ({ currentTime: 42.8 }),
       addEventListener: (name, fn) => (listeners[name] = fn),
     },
@@ -76,9 +96,17 @@ function setup(saved = {}, respond) {
   vm.runInNewContext(source, context);
   return {
     open: () => menu(),
-    form,
-    status,
-    download,
+    get form() {
+      return dialog.querySelector("form");
+    },
+    get status() {
+      return dialog.descendants().find((node) => node.role === "status");
+    },
+    get download() {
+      return dialog
+        .descendants()
+        .find((node) => node.textContent === "Download");
+    },
     requests,
     storage,
     listeners,
@@ -93,7 +121,6 @@ test("menu initializes playback and submits key only on creation", async () => {
   s.open();
   assert.equal(s.form.elements.start.value, "42");
   s.form.elements.end.value = "50";
-  s.form.elements.key.value = "secret";
   await s.form.onsubmit({ preventDefault() {} });
   await Promise.resolve();
   assert.equal(s.requests[0].headers.Authorization, "Bearer secret");

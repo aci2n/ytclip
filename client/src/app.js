@@ -52,6 +52,14 @@
     GM_setValue("server", base);
     GM_setValue("key", key.trim());
   }
+  // Construct the form using DOM APIs so it works with Trusted Types enforced.
+  function element(tag, properties = {}, ...children) {
+    const node = document.createElement(tag);
+    Object.assign(node, properties);
+    node.append(...children);
+    return node;
+  }
+
   function open() {
     generation++;
     clearTimeout(timer);
@@ -61,38 +69,53 @@
       GM_getValue("server", "http://127.0.0.1:8080"),
     );
     const key = GM_getValue("key", "");
-    panel = document.createElement("dialog");
-    panel.innerHTML = `
-      <form>
-        <p>YouTube clipper</p>
-        <p>
-          <label>Start <input name="start" required></label>
-          <label>End <input name="end" required></label>
-        </p>
-        <select name="mode">
-          <option value="video">Video + audio</option>
-          <option value="audio">Audio</option>
-        </select>
-        <label>
-          <input type="checkbox" name="precise">
-          Precise cut (slower)
-        </label>
-        <p>
-          <button>Clip</button>
-          <button type="button" id="close">Close</button>
-        </p>
-        <p role="status"></p>
-        <button type="button" id="download" hidden>Download</button>
-        <button type="button" id="share" hidden>Copy share link</button>
-      </form>
-    `;
+    const start = element("input", { name: "start", required: true });
+    const end = element("input", { name: "end", required: true });
+    const mode = element(
+      "select",
+      { name: "mode" },
+      element("option", { value: "video", textContent: "Video + audio" }),
+      element("option", { value: "audio", textContent: "Audio" }),
+    );
+    const precise = element("input", { type: "checkbox", name: "precise" });
+    const submit = element("button", { type: "submit", textContent: "Clip" });
+    const close = element("button", { type: "button", textContent: "Close" });
+    const status = element("p");
+    status.setAttribute("role", "status");
+    const download = element("button", {
+      type: "button",
+      textContent: "Download",
+      hidden: true,
+    });
+    const share = element("button", {
+      type: "button",
+      textContent: "Copy share link",
+      hidden: true,
+    });
+    const form = element(
+      "form",
+      {},
+      element("p", { textContent: "YouTube clipper" }),
+      element(
+        "p",
+        {},
+        element("label", {}, "Start ", start),
+        " ",
+        element("label", {}, "End ", end),
+      ),
+      mode,
+      " ",
+      element("label", {}, precise, " Precise cut (slower)"),
+      element("p", {}, submit, " ", close),
+      status,
+      download,
+      " ",
+      share,
+    );
+    panel = element("dialog", {}, form);
     document.body.append(panel);
     panel.showModal();
-    const form = panel.querySelector("form"),
-      status = panel.querySelector("[role=status]");
-    const download = panel.querySelector("#download"),
-      share = panel.querySelector("#share");
-    form.elements.start.value = String(
+    start.value = String(
       Math.floor(document.querySelector("video")?.currentTime || 0),
     );
     const stop = () => {
@@ -100,7 +123,7 @@
       clearTimeout(timer);
       panel.remove();
     };
-    panel.querySelector("#close").onclick = stop;
+    close.onclick = stop;
     panel.oncancel = stop;
     async function poll(server, id, delay = 1000, epoch = generation) {
       if (epoch !== generation) return;
@@ -152,7 +175,7 @@
       const epoch = ++generation;
       download.hidden = true;
       share.hidden = true;
-      form.querySelector("button").disabled = true;
+      submit.disabled = true;
       try {
         if (!key)
           throw Error(
@@ -160,10 +183,10 @@
           );
         const body = ClipCore.request(
           location.href,
-          form.elements.start.value,
-          form.elements.end.value,
-          form.elements.mode.value,
-          form.elements.precise.checked,
+          start.value,
+          end.value,
+          mode.value,
+          precise.checked,
         );
         status.textContent = "Submitting";
         const sequence = ++submission;
@@ -178,7 +201,7 @@
       } catch (e) {
         if (epoch === generation) status.textContent = e.message;
       } finally {
-        form.querySelector("button").disabled = false;
+        submit.disabled = false;
       }
     };
     const last = GM_getValue("lastJob", null);
