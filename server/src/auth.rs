@@ -210,7 +210,7 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     tx.commit().await.map_err(internal)?;
     Ok((
         StatusCode::ACCEPTED,
-        axum::Json(serde_json::json!({"id":id,"status_url":format!("/api/jobs/{id}")})),
+        axum::Json(serde_json::json!({"id": id})),
     )
         .into_response())
 }

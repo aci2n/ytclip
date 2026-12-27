@@ -56,6 +56,19 @@ impl Format {
         FORMATS.iter().find(|format| format.mode == mode)
     }
 
+    /// The format of a row from the jobs table.
+    pub fn of(row: &sqlx::postgres::PgRow) -> &'static Self {
+        Self::find(sqlx::Row::get(row, "mode")).expect("mode allowed by the database")
+    }
+
+    pub fn clip_file(&self) -> String {
+        format!("clip.{}", self.extension)
+    }
+
+    pub fn clip_url(&self, id: uuid::Uuid) -> String {
+        format!("/c/{id}/{}", self.clip_file())
+    }
+
     pub fn is_audio(&self) -> bool {
         self.video_codec.is_none()
     }

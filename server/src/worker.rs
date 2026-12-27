@@ -32,7 +32,7 @@ impl From<PgRow> for Job {
             url: row.get("url"),
             start: row.get::<i64, _>("start_ms") as f64 / 1000.0,
             end: row.get::<i64, _>("end_ms") as f64 / 1000.0,
-            format: Format::find(row.get("mode")).expect("mode allowed by the database"),
+            format: Format::of(&row),
         }
     }
 }

@@ -2,7 +2,7 @@
 
 A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (VP9/Opus or H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
-Creation requires an API key. Status and clip URLs are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
+Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
 ## Development
 
@@ -38,13 +38,14 @@ make run RUN_ARGS='key revoke KEY_UUID'
 
 ## HTTP API
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with `id` and `status_url`.
-- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has the public status fields plus `title`, `url`, `start_ms` and `end_ms`.
+Everything under `/c` is public; everything under `/api` requires an API key.
+
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with the `id`.
+- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has its state, phase, nullable percentage, timestamps, error, download and share URLs, mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
 - `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
-- `GET /api/jobs/{id}`: public state, phase, nullable percentage, timestamps, error, and completed download and share URLs. Source URL and key details are not exposed.
-- `GET /api/jobs/{id}/clip`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
+- `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
 Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs, or deleting another key's job; `408` or `413` for slow or large request bodies; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.

@@ -224,7 +224,7 @@ async fn check_api(pool: PgPool) {
         router.clone().oneshot(anonymous).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
-    let path = format!("/api/jobs/{id}/clip");
+    let path = format!("/c/{id}/clip.mp4");
     assert_eq!(
         router
             .clone()
@@ -315,37 +315,23 @@ async fn check_api(pool: PgPool) {
         .unwrap();
     assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(r.headers()["content-range"], format!("bytes */{size}"));
-    let response = router
-        .clone()
-        .oneshot(
-            Request::get(format!("/api/jobs/{id}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
-    let body = to_bytes(response.into_body(), 4096).await.unwrap();
-    let public: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let mut fields: Vec<_> = public.as_object().unwrap().keys().collect();
-    fields.sort();
-    assert_eq!(
-        fields,
-        [
-            "created_at",
-            "download_url",
-            "error",
-            "expires_at",
-            "finished_at",
-            "id",
-            "mode",
-            "phase",
-            "progress",
-            "share_url",
-            "state",
-        ]
-    );
+    // A clip has one address, and jobs have no public status.
+    for (path, expected) in [
+        (format!("/c/{id}/clip.opus"), StatusCode::NOT_FOUND),
+        (format!("/api/jobs/{id}"), StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    }
+    let response = router.clone().oneshot(list(&token, 100)).await.unwrap();
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let jobs = value["jobs"].as_array().unwrap();
+    let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
+    assert_eq!(job["download_url"], path);
+    assert_eq!(job["share_url"], format!("/c/{id}"));
     // The share page shows the title and an image, never the source.
     let page = |id: Uuid| {
         let request = Request::get(format!("/c/{id}"))

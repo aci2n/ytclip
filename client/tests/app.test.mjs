@@ -21,7 +21,7 @@ function job(id, state = "running", details = {}) {
     url: "https://www.youtube.com/watch?v=abcdefghijk",
     start_ms: 42000,
     end_ms: 50000,
-    download_url: state === "completed" ? `/api/jobs/${id}/clip` : null,
+    download_url: state === "completed" ? `/c/${id}/clip.mp4` : null,
     share_url: state === "completed" ? `/c/${id}` : null,
     ...details,
   };
@@ -264,7 +264,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
   const [link] = s.links("Open");
   assert.equal(link.hidden, false);
-  assert.equal(link.href, `${BASE}/api/jobs/job1/clip`);
+  assert.equal(link.href, `${BASE}/c/job1/clip.mp4`);
   assert.equal(link.rel, "noopener noreferrer");
   const [source] = s.links("Example video");
   assert.equal(

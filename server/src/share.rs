@@ -1,11 +1,13 @@
-//! The public page behind a share link. Never show the source video here.
+//! Everything a share link makes public. Never show the source video here.
 use crate::{
-    api::{error, internal, ApiError, App},
+    api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,
+    model,
+    worker::CHUNK_BYTES,
 };
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
@@ -34,7 +36,7 @@ pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respon
             let html = clip_page(
                 id,
                 title.as_deref().unwrap_or("Shared clip"),
-                Format::find(row.get("mode")).expect("mode allowed by the database"),
+                Format::of(&row),
                 row.get("expires_at"),
                 row.get("has_image"),
                 app.config.public_url.as_deref(),
@@ -64,6 +66,125 @@ pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respo
     Ok(([("content-type", "image/jpeg")], image).into_response())
 }
 
+/// Serve the media file, with single byte ranges.
+pub async fn clip(
+    State(app): State<App>,
+    Path((id, file)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let row = sqlx::query(
+        r#"
+        SELECT state, mode, clip_bytes
+        FROM jobs
+        WHERE id = $1
+          AND (expires_at IS NULL OR expires_at > now())
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip not found"))?;
+    let format = Format::of(&row);
+    if file != format.clip_file() {
+        return Err(error(StatusCode::NOT_FOUND, "clip not found"));
+    }
+    if row.get::<String, _>("state") != "completed" {
+        return Err(error(StatusCode::CONFLICT, "clip is not ready"));
+    }
+    let size = row.get::<i64, _>("clip_bytes") as u64;
+    let Some(slot) = app.downloads.acquire(id) else {
+        return Ok(too_many(5, "download capacity reached"));
+    };
+    let range = headers.get("range");
+    let (start, end) = if let Some(range) = range {
+        match range
+            .to_str()
+            .ok()
+            .and_then(|r| model::byte_range(r, size).ok())
+        {
+            Some(r) => r,
+            None => {
+                return Ok((
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    [
+                        ("content-range", format!("bytes */{size}")),
+                        ("accept-ranges", "bytes".into()),
+                    ],
+                )
+                    .into_response())
+            }
+        }
+    } else {
+        (0, size - 1)
+    };
+    let pool = app.pool.clone();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
+    let stream = futures_util::stream::try_unfold((start, slot), move |(offset, slot)| {
+        let pool = pool.clone();
+        async move {
+            if offset > end {
+                return Ok::<_, std::io::Error>(None);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "download timed out",
+                ));
+            }
+            let chunk = CHUNK_BYTES as u64;
+            let count = (end - offset + 1).min(chunk - offset % chunk);
+            let bytes: Vec<u8> = tokio::time::timeout_at(
+                deadline,
+                sqlx::query_scalar(
+                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE job_id=$1 AND n=$2",
+                )
+                .bind(id)
+                .bind((offset / chunk) as i32)
+                .bind((offset % chunk + 1) as i32)
+                .bind(count as i32)
+                .fetch_one(&pool),
+            )
+            .await
+            .map_err(std::io::Error::other)?
+            .map_err(std::io::Error::other)?;
+            if bytes.len() != count as usize {
+                return Err(std::io::Error::other("clip expired during download"));
+            }
+            Ok(Some((bytes, (offset + count, slot))))
+        }
+    });
+    let mut response = (
+        if range.is_some() {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        },
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response();
+    let h = response.headers_mut();
+    h.insert(
+        "content-length",
+        (end - start + 1).to_string().parse().unwrap(),
+    );
+    h.insert("accept-ranges", "bytes".parse().unwrap());
+    h.insert("content-type", format.content_type.parse().unwrap());
+    h.insert(
+        "content-disposition",
+        format!("inline; filename=\"{id}.{}\"", format.extension)
+            .parse()
+            .unwrap(),
+    );
+    if range.is_some() {
+        h.insert(
+            "content-range",
+            format!("bytes {start}-{end}/{size}").parse().unwrap(),
+        );
+    }
+    Ok(response)
+}
+
 fn clip_page(
     id: Uuid,
     title: &str,
@@ -75,7 +196,7 @@ fn clip_page(
     let title = escape(title);
     let kind = if format.is_audio() { "audio" } else { "video" };
     let content_type = format.content_type;
-    let clip = format!("/api/jobs/{id}/clip");
+    let clip = format.clip_url(id);
     let expires = expires.format("%-d %B %Y, %H:%M UTC");
     let image = format!("/c/{id}/image.jpg");
     let poster = if has_image {
@@ -183,8 +304,8 @@ mod tests {
         );
         assert!(!page.contains("<script"));
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);
-        assert!(page.contains(r#"<audio controls preload="metadata" src="/api/jobs/"#));
-        assert!(page.contains(r#"og:audio" content="https://clips.example/api/jobs/"#));
+        assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
+        assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
         assert!(!page.contains("image.jpg"));
         assert!(page.contains("1 January 1970, 00:00 UTC"));
     }
