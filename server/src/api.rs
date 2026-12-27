@@ -2,7 +2,6 @@ use crate::{
     auth::{self, ApiKey},
     config::Config,
     downloads::Downloads,
-    media::Format,
     model, share,
 };
 use axum::{
@@ -72,9 +71,7 @@ async fn create(
 fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     let id: Uuid = row.get("id");
     let state: String = row.get("state");
-    let completed = state == "completed";
-    let download_url = completed.then(|| Format::of(row).clip_url(id));
-    let share_url = completed.then(|| format!("/c/{id}"));
+    let share_url = (state == "completed").then(|| format!("/c/{id}"));
     json!({
         "id": id,
         "state": state,
@@ -85,7 +82,6 @@ fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
         "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
         "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
-        "download_url": download_url,
         "share_url": share_url,
     })
 }

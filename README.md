@@ -37,7 +37,7 @@ You only need to configure the key once. Keep it private.
 3. The start time is prefilled. Use **Set start** and **Set end** to capture the playback position, or type times such as `1:23`, `1:23.5` or `1:02:03`. **Preview** plays the selected range.
 4. Select **Video** or **Audio only**. Video clips include sound and play on almost any device.
 5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
-6. Under **Recent**, select **Open** to play the clip in the browser, or **Copy link** to share a page where anyone can play and download it. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
+6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
 
 **Recent** shows the clips made with your API key in any browser, until they expire. Click a title to open the original video. Anyone using the same key sees the same list.
 

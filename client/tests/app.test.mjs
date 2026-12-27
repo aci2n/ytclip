@@ -21,7 +21,6 @@ function job(id, state = "running", details = {}) {
     url: "https://www.youtube.com/watch?v=abcdefghijk",
     start_ms: 42000,
     end_ms: 50000,
-    download_url: state === "completed" ? `/c/${id}/clip.mp4` : null,
     share_url: state === "completed" ? `/c/${id}` : null,
     ...details,
   };
@@ -264,7 +263,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
   const [link] = s.links("Open");
   assert.equal(link.hidden, false);
-  assert.equal(link.href, `${BASE}/c/job1/clip.mp4`);
+  assert.equal(link.href, `${BASE}/c/job1`);
   assert.equal(link.rel, "noopener noreferrer");
   const [source] = s.links("Example video");
   assert.equal(
@@ -273,7 +272,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   );
   assert.ok(s.byText("00:42–00:50"));
   s.byText("Copy link").onclick();
-  assert.equal(s.copied[0], `${BASE}/c/job1`);
+  assert.equal(s.copied[0], link.href);
   assert.equal(s.timers.size, 0);
   s.byText("–").onclick();
   assert.equal(s.pill.textContent, "Clip ready");

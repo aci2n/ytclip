@@ -330,7 +330,6 @@ async fn check_api(pool: PgPool) {
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let jobs = value["jobs"].as_array().unwrap();
     let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
-    assert_eq!(job["download_url"], path);
     assert_eq!(job["share_url"], format!("/c/{id}"));
     // The share page shows the title and an image, never the source.
     let page = |id: Uuid| {

@@ -382,7 +382,7 @@
         openClip.hidden = !completed;
         share.hidden = !completed;
         remove.textContent = ClipCore.isPending(job) ? "Cancel" : "Delete";
-        if (completed) openClip.href = job.base + job.download_url;
+        if (completed) openClip.href = job.base + job.share_url;
       },
     };
   }
