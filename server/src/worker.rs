@@ -1,7 +1,7 @@
 use crate::{
     config::Config,
     failure::Failure,
-    media,
+    media::{self, Format},
     subprocess::{self, Download, Status},
 };
 use sqlx::{postgres::PgRow, PgPool, Row};
@@ -22,7 +22,7 @@ struct Job {
     /// Seconds from the beginning of the video.
     start: f64,
     end: f64,
-    audio: bool,
+    format: &'static Format,
 }
 
 impl From<PgRow> for Job {
@@ -32,7 +32,7 @@ impl From<PgRow> for Job {
             url: row.get("url"),
             start: row.get::<i64, _>("start_ms") as f64 / 1000.0,
             end: row.get::<i64, _>("end_ms") as f64 / 1000.0,
-            audio: row.get::<String, _>("mode") == "audio",
+            format: Format::find(row.get("mode")).expect("mode allowed by the database"),
         }
     }
 }
@@ -71,22 +71,12 @@ async fn monitor(
 
 /// Everything yt-dlp needs to download one section.
 fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
-    let mut filter = format!("duration >= {} & !is_live", job.end);
+    // YouTube reports whole seconds.
+    let mut filter = format!("duration >= {} & !is_live", job.end.floor());
     if authenticated {
         // Never publish videos accessible only through the shared account.
         filter.push_str(" & availability = public");
     }
-    let (format, conversion) = if job.audio {
-        (
-            "bestaudio[acodec=opus]",
-            ["-x", "--audio-format", "opus"].as_slice(),
-        )
-    } else {
-        (
-            "bestvideo[vcodec^=vp9]+bestaudio[acodec=opus]/best[vcodec^=vp9][acodec=opus]",
-            ["--merge-output-format", "webm"].as_slice(),
-        )
-    };
     let section = format!("*{}-{}", job.start, job.end);
     // FFmpeg can stop slightly beyond -fs. Keep its emergency cap above the
     // actual accepted size so truncated output cannot pass validation.
@@ -131,11 +121,15 @@ fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
         "--download-sections",
         &section,
         "-f",
-        format,
+        job.format.selector,
+        // Prefer 1080p or less: larger sources waste bandwidth and hit the size
+        // limit. Unlike a height filter, this treats vertical videos the same.
+        "-S",
+        "res:1080",
         "-o",
         "clip.%(ext)s",
     ];
-    args.extend(conversion);
+    args.extend(job.format.conversion);
     if authenticated {
         args.extend(["--cookies", "cookies.txt"]);
     }
@@ -195,17 +189,17 @@ async fn create(
             "The video must be public, not live, and contain the requested range",
         ));
     };
-    let path = dir.join(if job.audio { "clip.opus" } else { "clip.webm" });
+    let path = dir.join(job.format.source_file);
     check_size(&path, limit).await?;
     status.send_replace(Status::phase("verifying"));
-    let path = media::trim(&path, job.audio, seconds, limit).await?;
+    let path = media::trim(&path, job.format, seconds, limit).await?;
     check_size(&path, limit).await?;
     let probe = media::probe(&path, limit).await?;
     // YouTube reports whole seconds, so its last second can be incomplete.
     let at_end = reported
         .parse::<f64>()
         .is_ok_and(|reported| job.end > reported - 1.);
-    media::verify(&probe, job.audio, seconds, at_end)?;
+    media::verify(&probe, job.format, seconds, at_end)?;
     Ok(path)
 }
 

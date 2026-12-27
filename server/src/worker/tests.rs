@@ -31,15 +31,21 @@ pub(crate) async fn test_queue(pool: PgPool) {
         .unwrap()
         .success());
     let audio_fixture = root.join("source.opus");
-    assert!(Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(&fixture)
-        .args(["-vn", "-c:a", "copy"])
-        .arg(&audio_fixture)
-        .status()
-        .await
-        .unwrap()
-        .success());
+    let compatible_fixture = root.join("source.mkv");
+    for (output, codecs) in [
+        (&audio_fixture, ["-vn", "-c:a", "copy"].as_slice()),
+        (&compatible_fixture, &["-c:v", "libx264", "-c:a", "aac"]),
+    ] {
+        assert!(Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&fixture)
+            .args(codecs)
+            .arg(output)
+            .status()
+            .await
+            .unwrap()
+            .success());
+    }
     let script = root.join("fake-downloader");
     let cancelled_pid = root.join("cancelled.pid");
     let fake = format!(
@@ -62,6 +68,10 @@ case "$*" in
         sleep 0.3
         cp '{}' clip.opus
         ;;
+    *mkv*)
+        printf '%s\n' 'CLIP_READY 10'
+        cp '{}' clip.mkv
+        ;;
     *)
         printf '%s\n' 'CLIP_READY 10'
         sleep 0.3
@@ -71,6 +81,7 @@ esac
 "#,
         cancelled_pid.display(),
         audio_fixture.display(),
+        compatible_fixture.display(),
         fixture.display()
     );
     tokio::fs::write(&script, fake).await.unwrap();
@@ -93,7 +104,7 @@ esac
         .execute(&pool)
         .await
         .unwrap();
-    for mode in ["video", "audio"] {
+    for mode in ["video", "compatible", "audio"] {
         sqlx::query(
             r#"
             INSERT INTO jobs(id,url,start_ms,end_ms,mode)
@@ -202,7 +213,7 @@ esac
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            if complete == 2 && failed == 3 {
+            if complete == 3 && failed == 3 {
                 break;
             }
             assert!(!worker.is_finished(), "worker unexpectedly stopped");

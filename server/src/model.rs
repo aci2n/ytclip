@@ -1,5 +1,7 @@
-use serde::{Deserialize, Serialize};
-#[derive(Debug, Deserialize, Serialize)]
+use crate::media::Format;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
 pub struct Request {
     pub url: String,
     pub start_ms: i64,
@@ -10,12 +12,14 @@ pub struct Request {
 }
 impl Request {
     pub fn validate(&mut self, max_ms: i64) -> Result<(), String> {
-        if self.start_ms < 0 || self.end_ms <= self.start_ms || self.end_ms - self.start_ms > max_ms
-        {
+        if self.start_ms < 0 || self.end_ms <= self.start_ms {
             return Err("invalid clip range".into());
         }
-        if !matches!(self.mode.as_str(), "video" | "audio") {
-            return Err("mode must be video or audio".into());
+        if self.end_ms - self.start_ms > max_ms {
+            return Err(format!("Clips can be up to {} seconds long", max_ms / 1000));
+        }
+        if Format::find(&self.mode).is_none() {
+            return Err("mode must be video, compatible or audio".into());
         }
         self.title = self.title.take().and_then(|title| {
             let title: String = title

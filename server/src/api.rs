@@ -2,6 +2,7 @@ use crate::{
     auth::{self, ApiKey},
     config::Config,
     downloads::Downloads,
+    media::Format,
     model,
     worker::CHUNK_BYTES,
 };
@@ -227,7 +228,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
             Ok(Some((bytes, (offset + count, slot))))
         }
     });
-    let audio = row.get::<String, _>("mode") == "audio";
+    let format = Format::find(row.get("mode")).expect("mode allowed by the database");
     let mut response = (
         if range.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -243,20 +244,12 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
         (end - start + 1).to_string().parse().unwrap(),
     );
     h.insert("accept-ranges", "bytes".parse().unwrap());
-    h.insert(
-        "content-type",
-        if audio { "audio/ogg" } else { "video/mp4" }
-            .parse()
-            .unwrap(),
-    );
+    h.insert("content-type", format.content_type.parse().unwrap());
     h.insert(
         "content-disposition",
-        format!(
-            "inline; filename=\"{id}.{}\"",
-            if audio { "opus" } else { "mp4" }
-        )
-        .parse()
-        .unwrap(),
+        format!("inline; filename=\"{id}.{}\"", format.extension)
+            .parse()
+            .unwrap(),
     );
     if range.is_some() {
         h.insert(
