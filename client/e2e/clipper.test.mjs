@@ -151,6 +151,14 @@ const selects = (...expected) =>
     expected,
   );
 
+/** Wait until the trimmer gives this reason for not making the clip. */
+const refuses = (reason) =>
+  becomes(
+    () =>
+      firefox.run(() => document.querySelector("#ytclip-refusal").textContent),
+    reason,
+  );
+
 /** Drag a handle. The bar shows 150 seconds. */
 async function drag(edge, seconds) {
   const width = await firefox.run(
@@ -349,7 +357,7 @@ test("the video repeats the clip while it is being chosen", async () => {
   assert.ok(await firefox.run(() => !video.paused && video.currentTime > 176));
 });
 
-test("the bubble is above the button while that is in view", async () => {
+test("the trimmer is above the button while that is in view", async () => {
   await clickButton();
   /** Wait until it is this far from the button or the corner of the window. */
   const near = (place, right, bottom) =>
@@ -357,18 +365,18 @@ test("the bubble is above the button while that is in view", async () => {
       (place, right, bottom) => {
         const box = (selector) =>
           document.querySelector(selector).getBoundingClientRect();
-        const bubble = box("#ytclip-trimmer");
+        const trimmer = box("#ytclip-trimmer");
         const button = box("#ytclip-button");
         const { clientWidth, clientHeight } = document.documentElement;
         const [x, y] =
           place === "button"
             ? [button.right, button.top]
             : [clientWidth, clientHeight];
-        const seen = document.elementFromPoint(bubble.left + 20, bubble.top + 9);
+        const seen = document.elementFromPoint(trimmer.left + 20, trimmer.top + 9);
         return (
           seen?.closest("#ytclip-trimmer") &&
-          Math.round(x - bubble.right) === right &&
-          Math.round(y - bubble.bottom) === bottom
+          Math.round(x - trimmer.right) === right &&
+          Math.round(y - trimmer.bottom) === bottom
         );
       },
       place,
@@ -385,6 +393,27 @@ test("the bubble is above the button while that is in view", async () => {
   await near("corner", 16, 20);
   await firefox.run(() => scrollTo(0, 0));
   await near("button", 0, 20);
+});
+
+test("clips are in the corner, where they do not cover the video", async () => {
+  for (const count of [1, 2, 3]) {
+    await firefox.press("x");
+    await firefox.press("x");
+    await shows(...Array(count).fill("Clipping 42%"));
+  }
+  const places = await firefox.run(() => {
+    const { clientHeight } = document.documentElement;
+    return [...document.querySelectorAll(".ytclip-row")].map((row) => {
+      const { left, bottom } = row.getBoundingClientRect();
+      return [left > 16, clientHeight - bottom];
+    });
+  });
+  // The third one is beside the others, because a third row could reach it.
+  assert.deepEqual(places, [
+    [false, 64],
+    [false, 16],
+    [true, 64],
+  ]);
 });
 
 test("links that finish together are copied together", async () => {
@@ -543,40 +572,22 @@ test("the key is requested when it is missing or wrong", async () => {
   await selects();
   firefox.answer("wrong");
   await firefox.press("x");
-  await shows("invalid API key");
+  await refuses("invalid API key");
   await selects("0:00", "0:30", "30 s");
   firefox.answer("secret");
   await firefox.press("x");
-  await shows("invalid API key", "Clipping 42%");
+  await shows("Clipping 42%");
   assert.equal(posted("/api/jobs")[0].key, "Bearer secret");
 });
 
-test("a refused clip stays selected and its error waits to be seen", async () => {
+test("a refused clip stays selected with the reason", async () => {
   refusal = '{"error":"API key quota reached: 5 clips per minute"}';
   await seek(50.5);
   await firefox.press("x");
-  await firefox.press("e");
-  await firefox.run(() =>
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: true,
-    }),
-  );
   await click("Clip");
-  await shows("API key quota reached: 5 clips per minute");
-  // Results stay for 8 seconds, here 0.8, once the tab is visible.
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  await shows("API key quota reached: 5 clips per minute");
-  await firefox.run(() => {
-    delete document.hidden;
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  await shows("API key quota reached: 5 clips per minute");
-  await shows();
-  assert.deepEqual(await firefox.run(() => copied), []);
-
+  await refuses("API key quota reached: 5 clips per minute");
   await selects("0:21", "0:51", "30 s");
+  await shows();
   refusal = "";
   // Pressing X twice asks for one clip.
   await firefox.run(() => {
@@ -587,5 +598,34 @@ test("a refused clip stays selected and its error waits to be seen", async () =>
   });
   await shows("Clipping 42%");
   await selects();
+  await refuses("");
   assert.equal(ranges().length, 2);
+});
+
+test("results wait until they can be seen", async () => {
+  await firefox.press("x");
+  await firefox.press("x");
+  await shows("Clipping 42%");
+  // They would cover the video.
+  await firefox.click(await find("#fullscreen"));
+  await shows();
+  complete("clip1");
+  await firefox.wait(() => copied.length);
+  // Results stay for 8 seconds in view, which are 0.8 here.
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await pause(1000);
+  await firefox.run(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    return document.exitFullscreen();
+  });
+  await shows("Link copiedOpen");
+  await pause(1000);
+  await shows("Link copiedOpen");
+  await firefox.run(() => delete document.hidden);
+  await pause(300);
+  await shows("Link copiedOpen");
+  await shows();
 });

@@ -286,13 +286,26 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-recent[hidden],
+  #ytclip-refusal:empty,
+  #ytclip-rows[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
+  #ytclip-bubble,
+  #ytclip-rows {
+    position: fixed;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: #f1f1f1;
+    color-scheme: dark;
+    font: 14px Roboto, Arial, sans-serif;
+  }
+
   /* Above the button. Without it, or in old browsers, near the corner. */
   #ytclip-bubble {
-    position: fixed;
     left: 16px;
     right: 16px;
     bottom: 80px;
@@ -301,14 +314,7 @@ const ClipStyles = `
     position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
     align-items: flex-end;
-    gap: 8px;
-    color: #f1f1f1;
-    color-scheme: dark;
-    font: 14px Roboto, Arial, sans-serif;
     pointer-events: none;
   }
 
@@ -329,31 +335,42 @@ const ClipStyles = `
     pointer-events: auto;
   }
 
-  #ytclip-rows {
-    display: contents;
-  }
-
-  .ytclip-row,
   #ytclip-trimmer {
     box-sizing: border-box;
+    width: 480px;
+    max-width: 100%;
+    padding: 16px;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
+  }
+
+  #ytclip-refusal {
+    margin-bottom: 12px;
+    color: #ff8a80;
+  }
+
+  /* Below the video, where YouTube says that a link was copied. Theater mode
+     has space for two rows, so the next ones go beside them. */
+  #ytclip-rows {
+    left: 16px;
+    bottom: 16px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    max-height: 90px;
   }
 
   .ytclip-row {
     display: flex;
     align-items: center;
     gap: 4px;
+    box-sizing: border-box;
     min-height: 40px;
     max-width: 400px;
     padding: 6px 16px;
-  }
-
-  #ytclip-trimmer {
-    width: 480px;
-    max-width: 100%;
-    padding: 16px;
+    border-radius: 20px;
+    background: #282828;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 40%);
   }
 
   /* About four clips. */
@@ -862,9 +879,6 @@ function createRecent() {
 // One button in YouTube's player. The first click selects what was just played,
 // which can be adjusted, and the second one makes the clip.
 (() => {
-  // How long results stay on screen, in milliseconds.
-  const RESULT_TIME = 8000;
-
   // Whether the server is being asked for a clip.
   let asking = false;
 
@@ -899,11 +913,13 @@ function createRecent() {
     }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
-  // Above the bar, so that nothing moves when the list opens.
-  trimmer.node.prepend(recent.list);
+  // Why the server refused a clip, which can be tried again.
+  const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
+  // Above the bar, so that nothing else moves when they appear.
+  trimmer.node.prepend(recent.list, refusal);
+  const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
   // The clips being made, then their links or errors.
   const rows = element("div", { id: "ytclip-rows", role: "status" });
-  const bubble = element("div", { id: "ytclip-bubble" }, rows, trimmer.node);
 
   function addRow(...children) {
     const row = element("div", { className: "ytclip-row" }, ...children);
@@ -911,14 +927,17 @@ function createRecent() {
     return row;
   }
 
-  // Remove a result or an error once the user has had time to see it.
-  function expire(row) {
-    if (document.hidden) {
-      const seen = () => expire(row);
-      document.addEventListener("visibilitychange", seen, { once: true });
-    } else {
-      setTimeout(() => row.remove(), RESULT_TIME);
-    }
+  // Remove a result once it has been in view for some seconds.
+  function expire(row, seconds = 8) {
+    if (seconds === 0) return row.remove();
+    const seen = !document.hidden && !rows.hidden;
+    setTimeout(() => expire(row, seen ? seconds - 1 : seconds), 1000);
+  }
+
+  function refuse({ message }) {
+    if (trimmer.selection) refusal.textContent = message;
+    // The user has left the video in the meantime.
+    else expire(addRow(message));
   }
 
   // Moving a node that is already in place would interrupt clicks on it.
@@ -933,8 +952,11 @@ function createRecent() {
     // Neither ads nor livestreams can be clipped.
     const playable = Number.isFinite(video?.duration) && !YouTube.adPlaying();
     // Only this element and its children are visible in fullscreen.
-    place(bubble, document.fullscreenElement ?? document.body, "append");
+    const { fullscreenElement } = document;
+    place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
+    // Results must not cover the video, so they wait for the end of fullscreen.
+    rows.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
     trimmer.node.inert = button.disabled;
@@ -954,24 +976,39 @@ function createRecent() {
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
     recent.toggle(false);
+    refusal.textContent = "";
     trimmer.open(currentTime, duration);
-    ClipServer.prepare(location.href).catch(({ message }) => {
-      expire(addRow(message));
-    });
+    ClipServer.prepare(location.href).catch(refuse);
   }
 
+  // Ask the server for the clip. The trimmer stays open until it accepts.
   async function finish() {
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
-    const row = addRow("Clipping…");
+    asking = true;
+    refusal.textContent = "";
+    update();
     try {
-      const id = await ask({
+      const id = await ClipServer.create({
         url: location.href,
         title: YouTube.title(),
         mode: "video",
         start_ms: Math.round(start * 1000),
         end_ms: Math.round(end * 1000),
       });
+      trimmer.leave();
+      follow(id);
+    } catch (error) {
+      refuse(error);
+    }
+    asking = false;
+    update();
+  }
+
+  // Show how a clip is made and copy its link.
+  async function follow(id) {
+    const row = addRow("Clipping…");
+    try {
       const link = await ClipServer.finish(id, (progress) =>
         row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
@@ -990,20 +1027,6 @@ function createRecent() {
       row.replaceChildren(error.message);
     }
     expire(row);
-  }
-
-  // The selection stays until the server accepts it, for another try.
-  async function ask(details) {
-    asking = true;
-    update();
-    try {
-      const id = await ClipServer.create(details);
-      trimmer.leave();
-      return id;
-    } finally {
-      asking = false;
-      update();
-    }
   }
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -1051,17 +1074,18 @@ function createRecent() {
   GM_registerMenuCommand("Set API key", setKey);
   GM_registerMenuCommand("Set clip server", setServer);
   document.head.append(element("style", { textContent: ClipStyles }));
+  document.body.append(rows);
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);
-  // Leave the place above the button when that scrolls away, with some room for
-  // the trimmer. CSS alone would not return to it.
+  // Leave the place above the button when that scrolls away, or when the trimmer
+  // with its list open would not fit there. CSS alone would not return to it.
   new IntersectionObserver(
     (changes) => {
       const { isIntersecting } = changes.at(-1);
       bubble.classList.toggle("ytclip-corner", !isIntersecting);
     },
-    { rootMargin: "-160px 0px 0px" },
+    { rootMargin: "-310px 0px 0px" },
   ).observe(button);
   update();
 })();

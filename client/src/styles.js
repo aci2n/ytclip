@@ -24,13 +24,26 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-recent[hidden],
+  #ytclip-refusal:empty,
+  #ytclip-rows[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
+  #ytclip-bubble,
+  #ytclip-rows {
+    position: fixed;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: #f1f1f1;
+    color-scheme: dark;
+    font: 14px Roboto, Arial, sans-serif;
+  }
+
   /* Above the button. Without it, or in old browsers, near the corner. */
   #ytclip-bubble {
-    position: fixed;
     left: 16px;
     right: 16px;
     bottom: 80px;
@@ -39,14 +52,7 @@ const ClipStyles = `
     position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
     align-items: flex-end;
-    gap: 8px;
-    color: #f1f1f1;
-    color-scheme: dark;
-    font: 14px Roboto, Arial, sans-serif;
     pointer-events: none;
   }
 
@@ -67,31 +73,42 @@ const ClipStyles = `
     pointer-events: auto;
   }
 
-  #ytclip-rows {
-    display: contents;
-  }
-
-  .ytclip-row,
   #ytclip-trimmer {
     box-sizing: border-box;
+    width: 480px;
+    max-width: 100%;
+    padding: 16px;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
+  }
+
+  #ytclip-refusal {
+    margin-bottom: 12px;
+    color: #ff8a80;
+  }
+
+  /* Below the video, where YouTube says that a link was copied. Theater mode
+     has space for two rows, so the next ones go beside them. */
+  #ytclip-rows {
+    left: 16px;
+    bottom: 16px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    max-height: 90px;
   }
 
   .ytclip-row {
     display: flex;
     align-items: center;
     gap: 4px;
+    box-sizing: border-box;
     min-height: 40px;
     max-width: 400px;
     padding: 6px 16px;
-  }
-
-  #ytclip-trimmer {
-    width: 480px;
-    max-width: 100%;
-    padding: 16px;
+    border-radius: 20px;
+    background: #282828;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 40%);
   }
 
   /* About four clips. */
