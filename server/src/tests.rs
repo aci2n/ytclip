@@ -232,6 +232,38 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // Only the key that created a job can delete it.
+    let doomed = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'',0,1,'video',$2)",
+    )
+    .bind(doomed)
+    .bind(key)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(&other), StatusCode::NOT_FOUND),
+        (Some(&token), StatusCode::OK),
+        (Some(&token), StatusCode::NOT_FOUND),
+    ] {
+        let mut request = Request::delete(format!("/api/jobs/{doomed}"));
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    for (args, valid) in [
+        (["list"].as_slice(), true),
+        (&["issue"], false),
+        (&["issue", "example"], true),
+    ] {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        assert_eq!(auth::admin(&pool, &args).await.is_ok(), valid);
+    }
     let anonymous = Request::get("/api/jobs").body(Body::empty()).unwrap();
     assert_eq!(
         router.clone().oneshot(anonymous).await.unwrap().status(),
@@ -367,6 +399,10 @@ async fn check_api(pool: PgPool) {
             .count(),
         4
     );
+    let limited = router.clone().oneshot(submit(true)).await.unwrap();
+    let body = to_bytes(limited.into_body(), 4096).await.unwrap();
+    let message = String::from_utf8(body.to_vec()).unwrap();
+    assert!(message.contains("5 clips per minute"), "{message}");
     sqlx::query("UPDATE api_keys SET revoked=true WHERE id=$1")
         .bind(key)
         .execute(&pool)

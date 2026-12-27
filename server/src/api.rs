@@ -149,6 +149,22 @@ async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
     Ok(Json(job_json(&row)).into_response())
 }
 
+/// Delete a clip, or cancel it: the worker stops when a running job disappears.
+/// Quotas still count it.
+async fn delete(State(app): State<App>, ApiKey(key): ApiKey, Path(id): Path<Uuid>) -> ApiResult {
+    let deleted = sqlx::query("DELETE FROM jobs WHERE id = $1 AND key_id = $2")
+        .bind(id)
+        .bind(key)
+        .execute(&app.pool)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+    if deleted == 0 {
+        return Err(error(StatusCode::NOT_FOUND, "job not found"));
+    }
+    Ok(Json(json!({ "id": id })).into_response())
+}
+
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
     let row = sqlx::query(
         r#"
@@ -287,7 +303,7 @@ pub fn router(app: App) -> Router {
             }),
         )
         .route("/api/jobs", get(list).post(create))
-        .route("/api/jobs/{id}", get(status))
+        .route("/api/jobs/{id}", get(status).delete(delete))
         .route("/api/jobs/{id}/clip", get(clip))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(axum::middleware::from_fn_with_state(

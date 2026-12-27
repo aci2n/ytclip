@@ -15,11 +15,12 @@ pub fn digest(key: &str) -> String {
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("issue") => {
+            let name = args.get(1).ok_or("key issue requires a name")?;
             let id = Uuid::new_v4();
             let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
             sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,$2,$3)")
                 .bind(id)
-                .bind(args.get(1).map(String::as_str).unwrap_or("default"))
+                .bind(name)
                 .bind(digest(&token))
                 .execute(pool)
                 .await?;
@@ -36,7 +37,41 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
             }
             println!("Revoked {id}");
         }
-        _ => return Err("usage: ytclip key issue NAME | key revoke UUID".into()),
+        Some("list") => {
+            let keys = sqlx::query(
+                r#"
+                SELECT id, name, revoked,
+                       count(submissions) AS clips,
+                       COALESCE(sum(duration_ms), 0)::bigint / 1000 AS seconds
+                FROM api_keys
+                LEFT JOIN (
+                    SELECT key_id, duration_ms
+                    FROM submissions
+                    WHERE created_at > now() - INTERVAL '24 hours'
+                ) submissions ON key_id = id
+                GROUP BY id
+                ORDER BY name, id
+                "#,
+            )
+            .fetch_all(pool)
+            .await?;
+            println!("{:36}  STATUS   CLIPS/24H  SECONDS/24H  NAME", "ID");
+            for key in keys {
+                println!(
+                    "{}  {:7}  {:9}  {:11}  {}",
+                    key.get::<Uuid, _>("id"),
+                    if key.get("revoked") {
+                        "revoked"
+                    } else {
+                        "active"
+                    },
+                    key.get::<i64, _>("clips"),
+                    key.get::<i64, _>("seconds"),
+                    key.get::<String, _>("name"),
+                );
+            }
+        }
+        _ => return Err("usage: ytclip key issue NAME | key list | key revoke UUID".into()),
     }
     Ok(())
 }
@@ -111,11 +146,26 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     .await
     .map_err(internal)?;
     let duration = request.end_ms - request.start_ms;
-    if usage.get::<i64, _>("recent") >= app.config.key_jobs_per_minute
-        || pending >= app.config.key_pending_jobs
-        || usage.get::<i64, _>("duration") + duration > app.config.key_daily_ms
-    {
-        return Ok(too_many(60, "API key quota exceeded"));
+    if usage.get::<i64, _>("recent") >= app.config.key_jobs_per_minute {
+        let limit = app.config.key_jobs_per_minute;
+        return Ok(too_many(
+            60,
+            &format!("Limit of {limit} clips per minute reached. Wait a minute"),
+        ));
+    }
+    if pending >= app.config.key_pending_jobs {
+        let limit = app.config.key_pending_jobs;
+        return Ok(too_many(
+            60,
+            &format!("Limit of {limit} unfinished clips reached. Wait for one to finish"),
+        ));
+    }
+    if usage.get::<i64, _>("duration") + duration > app.config.key_daily_ms {
+        let minutes = app.config.key_daily_ms / 60_000;
+        return Ok(too_many(
+            3600,
+            &format!("Limit of {minutes} clip minutes in 24 hours reached. Try again later"),
+        ));
     }
     let queued: i64 =
         sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued','running')")
