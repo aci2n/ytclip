@@ -544,11 +544,22 @@ test("a missing key is requested in the panel", async () => {
   s.open();
   const prompt = s.find((node) => node.className === "setup");
   assert.equal(prompt.hidden, false);
+  assert.equal(s.byText("API key").hidden, true);
   s.byText("Set API key").onclick();
   await flush();
   assert.equal(prompt.hidden, true);
   assert.equal(s.storage.get("key"), "other");
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer other");
+});
+
+test("a saved key can be replaced from the panel", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  const change = s.byText("API key");
+  assert.equal(change.hidden, false);
+  change.onclick();
+  await flush();
+  assert.equal(s.storage.get("key"), "other");
 });
 
 test("a key is never sent to another server", async () => {

@@ -26,7 +26,7 @@ Request an API key from the ytclip administrator. You need it to create clips.
 1. Open or refresh a YouTube video page and click the **Clip** button in the bottom-right corner.
 2. Click **Set API key**, paste the key and confirm. Allow the connection to the clip server if prompted.
 
-To replace the key later, select **Set API key** in your userscript manager's toolbar menu. **Set clip server** there switches to another server.
+To replace the key later, click **API key** at the top of the panel. To use another server, select **Set clip server** in your userscript manager's toolbar menu.
 
 You only need to configure the key once. Keep it private.
 

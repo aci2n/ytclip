@@ -100,6 +100,11 @@ const ClipStyles = `
     font-weight: 500;
   }
 
+  .header .link {
+    margin: 0 12px 0 auto;
+    font-size: 12px;
+  }
+
   .collapse {
     width: 28px;
     height: 28px;

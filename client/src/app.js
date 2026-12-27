@@ -130,13 +130,14 @@
     limit = MAX_LISTED;
     refresh();
   });
+  const changeKey = button("API key", setKey, "link");
   const collapseButton = button("–", collapse, "collapse");
   collapseButton.setAttribute("aria-label", "Collapse");
 
   const form = element(
     "form",
     { className: "panel", onsubmit: submitClip },
-    element("div", { className: "header" }, "YouTube clipper", collapseButton),
+    element("div", { className: "header" }, "YouTube clipper", changeKey, collapseButton),
     setup,
     element(
       "div",
@@ -449,7 +450,9 @@
     }
     pill.hidden = expanded;
     form.hidden = !expanded;
-    setup.hidden = Boolean(GM_getValue("key", ""));
+    const hasKey = Boolean(GM_getValue("key", ""));
+    setup.hidden = hasKey;
+    changeKey.hidden = !hasKey;
     root.hidden =
       Boolean(document.fullscreenElement) ||
       !(page || expanded || pendingIds.size > 0 || notice);
