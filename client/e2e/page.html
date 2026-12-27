@@ -2,7 +2,25 @@
 <meta charset="utf-8">
 <title>Example video - YouTube</title>
 <button id="fullscreen">Fullscreen</button>
-<div id="movie_player"><video muted></video></div>
+<style>
+  .ytp-right-controls {
+    height: 48px;
+    background: #222;
+  }
+
+  .ytp-button {
+    display: inline-block;
+    width: 48px;
+    height: 100%;
+    border: 0;
+    background: none;
+    color: #fff;
+  }
+</style>
+<div id="movie_player">
+  <video muted></video>
+  <div class="ytp-right-controls"><button class="ytp-button">CC</button></div>
+</div>
 <script>
   // A minute of silence, which plays and seeks like a video.
   function silence() {

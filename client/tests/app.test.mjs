@@ -97,6 +97,7 @@ function setup(saved = {}, server = [], respond) {
         }
       },
       remove() {
+        if (!this.parent) return;
         this.parent.children.splice(this.parent.children.indexOf(this), 1);
       },
       attachShadow() {
@@ -127,6 +128,7 @@ function setup(saved = {}, server = [], respond) {
     title: "(2) Example video - YouTube",
     fullscreenElement: null,
     createElement,
+    createElementNS: (_namespace, tag) => createElement(tag),
     body: {
       append(node) {
         host = node;
@@ -136,6 +138,7 @@ function setup(saved = {}, server = [], respond) {
     querySelector(selector) {
       if (selector === "#movie_player.ad-showing") return this.ad ? {} : null;
       if (selector === "#shorts-player.ad-showing") return null;
+      if (selector.includes("controls")) return null;
       return selector === "#shorts-player video" ? shortsVideo : video;
     },
     addEventListener: (name, listener) => (listeners[name] = listener),

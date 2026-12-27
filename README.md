@@ -25,7 +25,7 @@ Accept the installation prompt from your userscript manager. It will check for u
 
 Request an API key from the ytclip administrator. You need it to create clips.
 
-1. Open or refresh a YouTube video page and click the **Clip** button in the bottom-right corner.
+1. Open or refresh a YouTube video page and click the scissors button in the player's control bar. On Shorts, click **Clip** in the bottom-right corner.
 2. Click **Set API key**, paste the key and confirm. Allow the connection to the clip server if prompted.
 
    <img src="doc/key.png" width="375" alt="The dialog that asks for the API key">
@@ -37,10 +37,10 @@ You only need to configure the key once. Keep it private.
 ## 4. Create and share clips
 
 1. Open a public YouTube video and go to the desired start position.
-2. Click the **Clip** button in the bottom-right corner, or select **Clip this video** in the userscript manager's menu. The video stays usable while the panel is open.
+2. Click the scissors button in the player's control bar (on Shorts, **Clip** in the bottom-right corner), or select **Clip this video** in the userscript manager's menu. The video stays usable while the panel is open.
 3. To share what you just watched, click **15s**, **30s** or **60s**: this clips the last seconds right away. Otherwise choose the times. The start time is prefilled. Use **Now** in either field to capture the playback position, or type times such as `1:23`, `1:23.5` or `1:02:03`. **Preview** plays the selected range. In a time field, press Up or Down to move it by a second, or by a tenth with Shift; the video follows.
 4. Select **Video** or **Audio only**, which also applies to the quick clips. Video clips include sound and play on almost any device.
-5. Click **Clip**. The panel closes and the corner button shows progress. Meanwhile you can watch something else or queue another clip. When the clip is done, its link is copied for you and the button says **Link copied**: just paste it. If you reloaded the page or closed the tab meanwhile, it says **Clip ready** instead; click it and use **Copy link**.
+5. Click **Clip**. The panel closes and a button in the bottom-right corner shows progress. Meanwhile you can watch something else or queue another clip. When the clip is done, its link is copied for you and the button says **Link copied**: just paste it. If you reloaded the page or closed the tab meanwhile, it says **Clip ready** instead; click it and use **Copy link**.
 6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
 
 Keyboard shortcuts: **Alt+C** opens and closes the panel. In the panel, **S** and **E** set the start and end to the playback position, **P** previews, **Enter** clips and **Esc** closes.

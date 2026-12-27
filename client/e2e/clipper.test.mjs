@@ -76,12 +76,24 @@ const control = (name) =>
 
 const click = async (name) => firefox.click(await control(name));
 
+const playerButton = () =>
+  firefox.run(() => document.querySelector("#movie_player [title*=ytclip]"));
+
+const openPanel = async () => firefox.click(await playerButton());
+
+const pillVisible = () =>
+  firefox.run(() => {
+    const { shadowRoot } = document.body.lastElementChild;
+    return shadowRoot.querySelector(".pill").checkVisibility();
+  });
+
 const posted = (path) =>
   requests.filter(({ method, url }) => method === "POST" && url === path);
 
 test("a clip can be created, followed and shared", async () => {
   await firefox.run(() => (video.currentTime = 5));
-  await click("Clip");
+  assert.equal(await pillVisible(), false);
+  await openPanel();
   firefox.answer("secret");
   await click("Set API key");
   await firefox.wait(() => storage.key === "secret");
@@ -124,7 +136,7 @@ test("one click clips the last seconds", async () => {
     storage.key = "secret";
     video.currentTime = 40;
   });
-  await click("Clip");
+  await openPanel();
   await click("Audio only");
   await click("30s");
   await control("Clipping 42%");
@@ -158,7 +170,7 @@ test("a clip can be made with the keyboard alone", async () => {
 });
 
 test("preview plays the selected range", async () => {
-  await click("Clip");
+  await openPanel();
   await click("end");
   await firefox.type("0:01");
   await click("Preview");
@@ -169,7 +181,7 @@ test("preview plays the selected range", async () => {
 });
 
 test("a new video closes the panel without YouTube's own event", async () => {
-  await click("Clip");
+  await openPanel();
   await click("end");
   await firefox.type("0:12");
   await firefox.run(() => {
@@ -180,20 +192,32 @@ test("a new video closes the panel without YouTube's own event", async () => {
     const { shadowRoot } = document.body.lastElementChild;
     return !shadowRoot.querySelector("form").checkVisibility();
   });
-  await click("Clip");
+  await openPanel();
   const value = () =>
     document.body.lastElementChild.shadowRoot.querySelector("[name=end]").value;
   assert.equal(await firefox.run(value), "");
 });
 
 test("the button hides in fullscreen", async () => {
-  await control("Clip");
+  const visible = () =>
+    document.querySelector("#movie_player [title*=ytclip]").checkVisibility();
+  assert.equal(await firefox.run(visible), true);
   const fullscreen = () => document.querySelector("#fullscreen");
   await firefox.click(await firefox.run(fullscreen));
-  await firefox.wait(() => {
-    const { shadowRoot } = document.body.lastElementChild;
-    return !shadowRoot.querySelector(".pill").checkVisibility();
-  });
+  await firefox.wait(
+    () =>
+      !document.querySelector("#movie_player [title*=ytclip]").checkVisibility(),
+  );
+  assert.equal(await pillVisible(), false);
   await firefox.run(() => document.exitFullscreen());
-  await control("Clip");
+  await firefox.wait(visible);
+});
+
+test("the corner button replaces a missing player button", async () => {
+  await firefox.run(() => {
+    document.querySelector(".ytp-right-controls").remove();
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+  });
+  await click("Clip");
+  await control("start");
 });

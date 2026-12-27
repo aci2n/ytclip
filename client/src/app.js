@@ -164,6 +164,10 @@
   );
   const pill = button("Clip", expand, "pill");
   pill.title = "Clip this video (Alt+C)";
+  const playerButton = YouTube.createButton(
+    "Clip with ytclip (Alt+C)",
+    () => (expanded ? collapse() : expand()),
+  );
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
   host
@@ -510,7 +514,11 @@
     const idle = result === "copied" ? "Link copied" : `Clip ${result}`.trim();
     pill.textContent = clipping ? `Clipping${progress}` : idle;
     pill.className = `pill ${clipping ? "busy" : result}`;
-    pill.hidden = expanded;
+    // The pill reports progress and results, and replaces the player's button
+    // where that is missing.
+    const mounted = YouTube.mountButton(playerButton);
+    playerButton.setAttribute("aria-expanded", String(expanded));
+    pill.hidden = expanded || (mounted && !clipping && !result);
     form.hidden = !expanded;
     setup.hidden = Boolean(clips.key()) && !clips.keyRejected();
     setupReason.textContent = clips.keyRejected()
