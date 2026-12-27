@@ -159,7 +159,8 @@ function createClips({ onChange, onFinished }) {
     // The caller refreshes the list once it has reacted to the accepted clip.
     async create(clip) {
       const { id } = await request("/api/jobs", "POST", clip);
-      setPending([...storedPending(), id]);
+      // Another tab can have removed clips whose results are not shown here yet.
+      setPending([...pendingIds, ...storedPending(), id]);
       return id;
     },
 

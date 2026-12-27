@@ -198,6 +198,45 @@ test("a new video closes the panel without YouTube's own event", async () => {
   assert.equal(await firefox.run(value), "");
 });
 
+test("nudging to the end does not finish the video", async () => {
+  await firefox.run(() => {
+    window.ended = 0;
+    video.addEventListener("ended", () => window.ended++);
+    video.currentTime = 59.5;
+  });
+  await firefox.press("Alt", "c");
+  await control("start");
+  await firefox.press("ArrowUp");
+  await firefox.press("ArrowUp");
+  await firefox.wait(() => !video.seeking && video.currentTime > 59.8);
+  const start = () =>
+    document.body.lastElementChild.shadowRoot.querySelector("[name=start]");
+  const field = await firefox.run(`() => (${start})().value`);
+  assert.equal(field, "01:00");
+  assert.equal(await firefox.run(() => window.ended), 0);
+});
+
+test("the player button toggles the panel", async () => {
+  const state = () =>
+    document
+      .querySelector("#movie_player [title*=ytclip]")
+      .getAttribute("aria-expanded");
+  await openPanel();
+  await control("start");
+  assert.equal(await firefox.run(state), "true");
+  await openPanel();
+  assert.equal(await firefox.run(state), "false");
+  // Opened with the keyboard, it moves the focus into the panel.
+  await firefox.press("Enter");
+  await control("end");
+  await firefox.press("e");
+  await firefox.wait(
+    () =>
+      document.body.lastElementChild.shadowRoot.querySelector("[name=end]")
+        .value === "00:00",
+  );
+});
+
 test("the button hides in fullscreen", async () => {
   const visible = () =>
     document.querySelector("#movie_player [title*=ytclip]").checkVisibility();

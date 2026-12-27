@@ -43,7 +43,7 @@ You only need to configure the key once. Keep it private.
 5. Click **Clip**. The panel closes and a button in the bottom-right corner shows progress. Meanwhile you can watch something else or queue another clip. When the clip is done, its link is copied for you and the button says **Link copied**: just paste it. If you reloaded the page or closed the tab meanwhile, it says **Clip ready** instead; click it and use **Copy link**.
 6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
 
-Keyboard shortcuts: **Alt+C** opens and closes the panel. In the panel, **S** and **E** set the start and end to the playback position, **P** previews, **Enter** clips and **Esc** closes.
+Keyboard shortcuts: **Alt+C** opens and closes the panel. Once opened this way, or after clicking in it, **S** and **E** set the start and end to the playback position, **P** previews, **Enter** in a time field clips and **Esc** closes.
 
 **Recent** shows the clips made with your API key in any browser. Click a title to open the original video. Anyone using the same key sees the same list.
 

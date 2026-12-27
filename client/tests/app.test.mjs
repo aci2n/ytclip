@@ -338,6 +338,51 @@ test("the newest of several finished clips stays copied", async () => {
   assert.equal(s.status.textContent, "");
 });
 
+test("the pill shows the latest of a failure and a copied link", async () => {
+  for (const [first, second, text] of [
+    ["failed", "completed", "Link copied"],
+    ["completed", "failed", "Clip failed"],
+  ]) {
+    const server = [];
+    const s = setup({ key: "secret" }, server, (request) => {
+      if (request.method !== "POST") return reply(request, { jobs: server });
+      const id = `job${server.length}`;
+      server.unshift(job(id));
+      reply(request, { id }, 202);
+    });
+    for (const length of ["15s", "30s"]) {
+      s.open();
+      await s.byText(length).onclick();
+      await flush();
+    }
+    server[1] = job("job0", first);
+    await s.tick();
+    server[0] = job("job1", second);
+    await s.tick();
+    assert.equal(s.pill.textContent, text);
+  }
+});
+
+test("a link is copied even if another tab saw the clip finish first", async () => {
+  let created = 0;
+  const server = [];
+  const s = setup({ key: "secret" }, server, (request) => {
+    if (request.method !== "POST") return reply(request, { jobs: server });
+    const id = `job${created++}`;
+    server.unshift(job(id));
+    reply(request, { id }, 202);
+  });
+  s.open();
+  await s.byText("15s").onclick();
+  await flush();
+  server[0] = job("job0", "completed");
+  s.storage.set("pending", []);
+  await s.byText("30s").onclick();
+  await flush();
+  assert.deepEqual(s.copied, [`${BASE}/c/job0`]);
+  assert.deepEqual(s.pending(), ["job1"]);
+});
+
 test("invalid input and missing keys send no request", async () => {
   for (const [key, end, message] of [
     ["secret", "00:01", /End/],
@@ -410,6 +455,18 @@ test("letters control the panel but leave browser shortcuts alone", async () => 
   assert.equal(s.video.paused, false);
 });
 
+test("holding a shortcut runs it once", async () => {
+  const s = setup();
+  const repeated = press("c", { altKey: true, repeat: true });
+  s.listeners.keydown(repeated);
+  assert.equal(repeated.handled, true);
+  assert.equal(s.form.hidden, true);
+  s.open();
+  s.video.currentTime = 50;
+  s.root.listeners.keydown(press("s", { repeat: true }));
+  assert.equal(s.field("start").value, "00:42.8");
+});
+
 test("Alt+C toggles the panel on videos, except while typing", () => {
   const s = setup();
   const altC = (details) => {
@@ -419,6 +476,8 @@ test("Alt+C toggles the panel on videos, except while typing", () => {
   };
   assert.equal(altC({ altKey: false }), false);
   assert.equal(altC({ target: { matches: () => true } }), false);
+  const comment = { isContentEditable: true, matches: () => false };
+  assert.equal(altC({ target: comment }), false);
   assert.equal(s.form.hidden, true);
   assert.equal(altC(), true);
   assert.equal(s.form.hidden, false);
@@ -464,6 +523,23 @@ test("arrow keys move a time and show its frame", () => {
   start.onkeydown(press("ArrowUp"));
   assert.equal(start.value, "00:44.7");
   assert.equal(s.video.currentTime, 3);
+});
+
+test("nudging takes over from a preview", async () => {
+  const s = setup();
+  s.open();
+  s.field("end").value = "0:50";
+  await s.byText("Preview").onclick();
+  s.field("end").onkeydown(press("ArrowUp"));
+  assert.equal(s.video.listeners.size, 0);
+  assert.equal(s.video.currentTime, 51);
+
+  // Pausing a preview that is still loading is not an error.
+  s.video.play = async () => {
+    throw Object.assign(Error("Aborted by the browser"), { name: "AbortError" });
+  };
+  await s.byText("Preview").onclick();
+  assert.equal(s.find((node) => node.role === "alert").textContent, "");
 });
 
 test("Shorts capture time from the Shorts player", () => {

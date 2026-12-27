@@ -166,7 +166,12 @@
   pill.title = "Clip this video (Alt+C)";
   const playerButton = YouTube.createButton(
     "Clip with ytclip (Alt+C)",
-    () => (expanded ? collapse() : expand()),
+    (event) => {
+      if (expanded) return collapse();
+      expand();
+      // After a click, leave the keyboard to YouTube's own shortcuts.
+      if (event.detail === 0) start.focus();
+    },
   );
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
@@ -267,7 +272,11 @@
       timeError.textContent = "";
       if (!player) return;
       player.pause();
-      player.currentTime = seconds;
+      // Reaching the end would make YouTube play the next video.
+      const { duration } = player;
+      player.currentTime = Number.isFinite(duration)
+        ? Math.max(0, Math.min(seconds, duration - 0.1))
+        : seconds;
     } catch (error) {
       timeError.textContent = error.message;
     }
@@ -316,6 +325,8 @@
       video.addEventListener("timeupdate", onTimeUpdate);
       await video.play();
     } catch (error) {
+      // Paused before it could start.
+      if (error.name === "AbortError") return;
       stopPreview();
       timeError.textContent = error.message;
     }
@@ -363,9 +374,10 @@
     if (expanded) status.textContent = "Clip ready, link copied";
   }
 
-  // Shown by the pill until the panel is opened. A failure outranks a success.
+  // Shown by the pill until the panel is opened. The clip being ready is the
+  // least important: it must not hide a failure or what the clipboard contains.
   function announce(outcome) {
-    if (!expanded && result !== "failed") result = outcome;
+    if (!expanded && (outcome !== "ready" || !result)) result = outcome;
   }
 
   function collapse() {
