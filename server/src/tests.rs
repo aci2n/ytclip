@@ -1,9 +1,19 @@
-use super::*;
+use crate::{
+    api::{router, App},
+    auth,
+    config::Config,
+    worker,
+};
 use axum::{
     body::{to_bytes, Body},
-    http::Request,
+    http::{Request, StatusCode},
 };
+use sqlx::PgPool;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
+use uuid::Uuid;
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL; run make test-db"]
 async fn database_api() {
@@ -39,7 +49,7 @@ async fn check_api(pool: PgPool) {
         .unwrap();
     let app = App {
         pool: pool.clone(),
-        config: Arc::new(config::Config::default()),
+        config: Arc::new(Config::default()),
         downloads: Arc::new(Semaphore::new(1)),
         admissions: Arc::new(Semaphore::new(16)),
     };

@@ -1,4 +1,4 @@
-use crate::{error, internal, ApiError, ApiResult};
+use crate::api::{error, internal, too_many, ApiError, ApiResult};
 use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -63,7 +63,7 @@ pub async fn authenticate(pool: &PgPool, headers: &HeaderMap) -> Result<Uuid, Ap
 }
 
 pub async fn submit(
-    app: &crate::App,
+    app: &crate::api::App,
     headers: &HeaderMap,
     request: &crate::model::Request,
 ) -> ApiResult {
@@ -72,12 +72,7 @@ pub async fn submit(
     let _permit = match app.admissions.try_acquire() {
         Ok(permit) => permit,
         Err(_) => {
-            return Ok((
-                StatusCode::TOO_MANY_REQUESTS,
-                [("retry-after", "1")],
-                axum::Json(serde_json::json!({"error": "submission capacity reached"})),
-            )
-                .into_response());
+            return Ok(too_many(1, "submission capacity reached"));
         }
     };
     let key = find_key(&app.pool, token).await?;
@@ -124,12 +119,7 @@ pub async fn submit(
         || pending >= app.config.key_pending_jobs
         || usage.get::<i64, _>("duration") + duration > app.config.key_daily_ms
     {
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            [("retry-after", "60")],
-            axum::Json(serde_json::json!({"error":"API key quota exceeded"})),
-        )
-            .into_response());
+        return Ok(too_many(60, "API key quota exceeded"));
     }
     let queued: i64 =
         sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued','running')")
@@ -146,12 +136,7 @@ pub async fn submit(
         || used.saturating_add((queued + 1).saturating_mul(app.config.clip_bytes as i64))
             > app.config.storage_bytes
     {
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            [("retry-after", "60")],
-            axum::Json(serde_json::json!({"error":"server capacity reached"})),
-        )
-            .into_response());
+        return Ok(too_many(60, "server capacity reached"));
     }
     let id = Uuid::new_v4();
     sqlx::query(
