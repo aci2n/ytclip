@@ -232,7 +232,6 @@ fn clip_page(
     );
     let start = source.start_ms / 1000;
     let source_url = escape(&format!("{}&t={start}s", source.url));
-    let source_name = escape(&source.url);
     let image = format!("/c/{id}/image.jpg");
     let poster = if has_image {
         format!(r#" poster="{image}""#)
@@ -268,7 +267,7 @@ fn clip_page(
     );
     let body = format!(
         r#"<{kind} controls preload="metadata"{poster} src="{clip}"></{kind}>
-    <p>{range} from <a href="{source_url}" rel="noopener noreferrer">{source_name}</a></p>
+    <p>{range} from <a href="{source_url}" rel="noopener noreferrer">{source_url}</a></p>
     <p>Available until {expires}. <a href="{clip}" download>Download</a></p>"#
     );
     document(&title, &metadata, &body)
@@ -348,7 +347,9 @@ mod tests {
         assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
         assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
         assert!(page.contains("00:42.817–01:02:03.5 from"));
-        assert!(page.contains(r#"href="https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s""#));
+        let source = "https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s";
+        assert!(page.contains(&format!(r#"href="{source}""#)));
+        assert!(page.contains(&format!(">{source}</a>")));
         assert!(!page.contains("image.jpg"));
         assert!(page.contains("1 January 1970, 00:00 UTC"));
     }
