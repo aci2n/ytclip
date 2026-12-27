@@ -140,6 +140,10 @@ const ClipStyles = `
     gap: 8px;
   }
 
+  .quick button {
+    color: #f1f1f1;
+  }
+
   .mode {
     display: grid;
     grid-template-columns: 1fr 1fr;

@@ -187,8 +187,10 @@ function createClips({ onChange, onFinished }) {
           } catch {
             // Proxies and routing errors do not always return JSON.
           }
-          // The key can have changed since.
-          if (authorization === key()) keyRejected = r.status === 401;
+          // The key can have changed since. Other errors say nothing about it.
+          if (authorization === key() && (r.status < 400 || r.status === 401)) {
+            keyRejected = r.status === 401;
+          }
           if (r.status < 400 && body) return resolve(body);
           const message = body?.error || `Server error (HTTP ${r.status})`;
           reject(Object.assign(Error(message), { status: r.status }));
@@ -458,6 +460,10 @@ const ClipStyles = `
     gap: 8px;
   }
 
+  .quick button {
+    color: #f1f1f1;
+  }
+
   .mode {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -714,7 +720,7 @@ const ClipStyles = `
       prepare();
     });
     now.title = `Set ${label.toLowerCase()} to the playback position`;
-    now.setAttribute("aria-label", `Set ${label.toLowerCase()}`);
+    now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
     return element(
       "div",
       { className: "time" },
@@ -905,6 +911,8 @@ const ClipStyles = `
     if (opening && startFresh) {
       end.value = "";
       capture(start);
+      // The user has not chosen this time, so replace it when opening again.
+      startFresh = true;
     }
     render();
     clips.refresh();
@@ -1073,7 +1081,7 @@ const ClipStyles = `
 
   async function clipSelection(event) {
     event.preventDefault();
-    // Prefill new times next, but keep any that a quick clip did not use.
+    // Prefill new times next. Quick clips keep the ones the user chose.
     if (await submitClip(selectedRange)) startFresh = true;
   }
 

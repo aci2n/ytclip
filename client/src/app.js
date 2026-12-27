@@ -77,7 +77,7 @@
       prepare();
     });
     now.title = `Set ${label.toLowerCase()} to the playback position`;
-    now.setAttribute("aria-label", `Set ${label.toLowerCase()}`);
+    now.setAttribute("aria-label", `Now: set ${label.toLowerCase()}`);
     return element(
       "div",
       { className: "time" },
@@ -268,6 +268,8 @@
     if (opening && startFresh) {
       end.value = "";
       capture(start);
+      // The user has not chosen this time, so replace it when opening again.
+      startFresh = true;
     }
     render();
     clips.refresh();
@@ -436,7 +438,7 @@
 
   async function clipSelection(event) {
     event.preventDefault();
-    // Prefill new times next, but keep any that a quick clip did not use.
+    // Prefill new times next. Quick clips keep the ones the user chose.
     if (await submitClip(selectedRange)) startFresh = true;
   }
 

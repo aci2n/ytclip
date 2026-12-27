@@ -144,6 +144,24 @@ test("preview plays the selected range", async () => {
   assert.ok(stopped >= 1 && stopped < 2, `stopped at ${stopped}`);
 });
 
+test("a new video closes the panel without YouTube's own event", async () => {
+  await click("Clip");
+  await click("end");
+  await firefox.type("0:12");
+  await firefox.run(() => {
+    history.pushState(null, "", "/watch?v=lmnopqrstuv");
+    video.load();
+  });
+  await firefox.wait(() => {
+    const { shadowRoot } = document.body.lastElementChild;
+    return !shadowRoot.querySelector("form").checkVisibility();
+  });
+  await click("Clip");
+  const value = () =>
+    document.body.lastElementChild.shadowRoot.querySelector("[name=end]").value;
+  assert.equal(await firefox.run(value), "");
+});
+
 test("the button hides in fullscreen", async () => {
   await control("Clip");
   const fullscreen = () => document.querySelector("#fullscreen");

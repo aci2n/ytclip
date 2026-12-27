@@ -41,8 +41,10 @@ function createClips({ onChange, onFinished }) {
           } catch {
             // Proxies and routing errors do not always return JSON.
           }
-          // The key can have changed since.
-          if (authorization === key()) keyRejected = r.status === 401;
+          // The key can have changed since. Other errors say nothing about it.
+          if (authorization === key() && (r.status < 400 || r.status === 401)) {
+            keyRejected = r.status === 401;
+          }
           if (r.status < 400 && body) return resolve(body);
           const message = body?.error || `Server error (HTTP ${r.status})`;
           reject(Object.assign(Error(message), { status: r.status }));

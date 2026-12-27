@@ -237,9 +237,9 @@ test("set buttons capture times that survive collapsing", () => {
   const s = setup();
   s.open();
   s.video.currentTime = 25.9;
-  s.byLabel("Set start").onclick();
+  s.byLabel("Now: set start").onclick();
   s.video.currentTime = 3723.9;
-  s.byLabel("Set end").onclick();
+  s.byLabel("Now: set end").onclick();
   s.byText("–").onclick();
   assert.equal(s.form.hidden, true);
   s.open();
@@ -390,7 +390,7 @@ test("the server looks up a video once its times are being chosen", async () => 
   assert.equal(s.lookups.length, 0);
   s.field("end").oninput();
   s.field("end").oninput();
-  s.byLabel("Set start").onclick();
+  s.byLabel("Now: set start").onclick();
   await flush();
   assert.equal(s.lookups.length, 1);
   const [{ url, data, headers }] = s.lookups;
@@ -642,6 +642,34 @@ test("one click clips the last seconds", async () => {
   // Times being chosen for another clip are kept.
   s.open();
   assert.equal(s.field("start").value, "0:10");
+});
+
+test("an unchosen start follows playback after a quick clip", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  await s.byText("30s").onclick();
+  s.video.currentTime = 300;
+  s.open();
+  assert.equal(s.field("start").value, "05:00");
+});
+
+test("only the current key's responses decide whether it was rejected", async () => {
+  const requests = [];
+  const s = setup({ key: "secret" }, [], (request) => requests.push(request));
+  const prompt = s.find((node) => node.className === "setup");
+  s.open();
+  s.setKey();
+  reply(requests[0], { error: "invalid API key" }, 401);
+  await flush();
+  assert.equal(prompt.hidden, true);
+  reply(requests[1], { error: "invalid API key" }, 401);
+  await flush();
+  assert.equal(prompt.hidden, false);
+  s.byText("–").onclick();
+  s.open();
+  requests[2].onload({ status: 502, responseText: "<html>" });
+  await flush();
+  assert.equal(prompt.hidden, false);
 });
 
 test("quick clips refuse ads and livestreams", async () => {
