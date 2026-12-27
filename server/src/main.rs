@@ -63,9 +63,9 @@ async fn create(
     auth::submit(&app, &headers, &request).await
 }
 async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
-    let row = sqlx::query("SELECT state,phase,progress,error,created_at,finished_at,expires_at FROM jobs WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
+    let row = sqlx::query("SELECT state,mode,phase,progress,error,created_at,finished_at,expires_at FROM jobs WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())").bind(id).fetch_optional(&app.pool).await.map_err(internal)?.ok_or_else(||error(StatusCode::NOT_FOUND,"job not found"))?;
     let state: String = row.get("state");
-    Ok(Json(json!({"id":id,"state":state,"phase":row.get::<String,_>("phase"),"progress":row.get::<Option<f64>,_>("progress"),"error":row.get::<Option<String>,_>("error"),"created_at":row.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),"finished_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("finished_at"),"expires_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("expires_at"),"download_url":if state=="completed" {Some(format!("/api/jobs/{id}/clip"))}else{None}})).into_response())
+    Ok(Json(json!({"id":id,"state":state,"mode":row.get::<String,_>("mode"),"phase":row.get::<String,_>("phase"),"progress":row.get::<Option<f64>,_>("progress"),"error":row.get::<Option<String>,_>("error"),"created_at":row.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),"finished_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("finished_at"),"expires_at":row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("expires_at"),"download_url":if state=="completed" {Some(format!("/api/jobs/{id}/clip"))}else{None}})).into_response())
 }
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
     let permit = app
@@ -224,23 +224,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         downloads: Arc::new(Semaphore::new(number("MAX_DOWNLOADS", 4) as usize)),
         limits: Limits::default(),
     };
-    let worker = tokio::spawn(async move {
-        worker::run(pool).await;
-        std::process::exit(1);
-    });
+    let mut worker = tokio::spawn(worker::run(pool));
     let router = router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
     )
     .await?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .expect("SIGTERM handler");
-            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
-        })
-        .await?;
+    let server = axum::serve(listener, router).with_graceful_shutdown(async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM handler");
+        tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+    });
+    tokio::select! {
+        result=server=>{result?;},
+        _=&mut worker=>{return Err("download worker stopped".into());}
+    }
     worker.abort();
     let _ = worker.await;
     Ok(())

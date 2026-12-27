@@ -8,6 +8,8 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @grant        GM_setClipboard
+// @sandbox      DOM
 // @grant        GM_download
 // @connect      localhost
 // @connect      127.0.0.1

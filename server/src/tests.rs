@@ -205,4 +205,5 @@ async fn check_api(pool: PgPool) {
             .unwrap(),
         0
     );
+    worker::test_queue(pool).await;
 }

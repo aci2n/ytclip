@@ -65,12 +65,18 @@ async fn command(
     }
     Ok(output)
 }
-async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Result<(), String> {
+async fn process(
+    pool: &PgPool,
+    row: &sqlx::postgres::PgRow,
+    dir: &Path,
+    downloader: &str,
+) -> Result<(), String> {
     let id: Uuid = row.get("id");
     let url: String = row.get("url");
     let limit = super::number("MAX_CLIP_BYTES", 100_000_000);
     let common = vec![
         "--ignore-config".into(),
+        "--no-cache-dir".into(),
         "--no-playlist".into(),
         "--no-remote-components".into(),
         "--js-runtimes".into(),
@@ -85,7 +91,7 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
         "--skip-download".into(),
         url.clone(),
     ]);
-    let meta = command("yt-dlp", &args, dir, pool, id, limit).await?;
+    let meta = command(downloader, &args, dir, pool, id, limit).await?;
     let meta: serde_json::Value =
         serde_json::from_str(&meta).map_err(|_| "invalid source metadata")?;
     let end = row.get::<i64, _>("end_ms") as f64 / 1000.;
@@ -115,7 +121,7 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
         }
         .into(),
         "-o".into(),
-        format!("clip.{ext}"),
+        "clip.%(ext)s".into(),
     ]);
     if audio {
         args.extend(["-x".into(), "--audio-format".into(), "opus".into()]);
@@ -126,7 +132,7 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
         args.push("--force-keyframes-at-cuts".into());
     }
     args.push(url);
-    command("yt-dlp", &args, dir, pool, id, limit).await?;
+    command(downloader, &args, dir, pool, id, limit).await?;
     phase(pool, id, "storing")
         .await
         .map_err(|e| e.to_string())?;
@@ -177,11 +183,23 @@ async fn process(pool: &PgPool, row: &sqlx::postgres::PgRow, dir: &Path) -> Resu
     Ok(())
 }
 pub async fn run(pool: PgPool) {
-    if let Err(e) = run_inner(pool).await {
+    if let Err(e) = run_inner(
+        pool,
+        std::env::temp_dir().join("ytclip-jobs"),
+        "yt-dlp".into(),
+        super::number("ACTIVE_DOWNLOADS", 1),
+    )
+    .await
+    {
         tracing::error!(error=%e,"worker stopped");
     }
 }
-async fn run_inner(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run_inner(
+    pool: PgPool,
+    base: std::path::PathBuf,
+    downloader: String,
+    concurrency: u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut lock = pool.acquire().await?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(789631)")
         .fetch_one(&mut *lock)
@@ -190,12 +208,10 @@ async fn run_inner(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send 
         return Err("another server worker is active".into());
     }
     sqlx::query("UPDATE jobs SET state='failed',phase='failed',error='server restarted during processing',finished_at=now(),expires_at=now()+interval '7 days' WHERE state='running'").execute(&pool).await?;
-    let base = std::env::temp_dir().join("ytclip-jobs");
     if base.exists() {
         tokio::fs::remove_dir_all(&base).await?;
     }
     tokio::fs::create_dir_all(&base).await?;
-    let concurrency = super::number("ACTIVE_DOWNLOADS", 1);
     assert!(concurrency > 0);
     let mut tasks = tokio::task::JoinSet::new();
     let mut gc = tokio::time::interval(Duration::from_secs(3600));
@@ -211,10 +227,11 @@ async fn run_inner(pool: PgPool) -> Result<(), Box<dyn std::error::Error + Send 
         let row=sqlx::query("UPDATE jobs SET state='running',phase='extracting' WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *").fetch_optional(&pool).await?;
         if let Some(row) = row {
             let pool = pool.clone();
+            let downloader = downloader.clone();
             let id: Uuid = row.get("id");
             let dir = base.join(id.to_string());
             tasks.spawn(async move{
-            let result=async{tokio::fs::create_dir(&dir).await.map_err(|e|e.to_string())?;tokio::time::timeout(Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS",900)),process(&pool,&row,&dir)).await.map_err(|_|"job timed out".to_string())?}.await;
+            let result=async{tokio::fs::create_dir(&dir).await.map_err(|e|e.to_string())?;tokio::time::timeout(Duration::from_secs(super::number("JOB_TIMEOUT_SECONDS",900)),process(&pool,&row,&dir,&downloader)).await.map_err(|_|"job timed out".to_string())?}.await;
             if let Err(e)=result{sqlx::query("UPDATE jobs SET state='failed',phase='failed',error=$2,finished_at=now(),expires_at=now()+interval '7 days' WHERE id=$1").bind(id).bind(e).execute(&pool).await?;}
             let _=tokio::fs::remove_dir_all(dir).await;
             Ok::<(),sqlx::Error>(())
@@ -254,6 +271,114 @@ fn verify(probe: &str, audio: bool, expected: f64, precise: bool) -> Result<(), 
         return Err("unexpected output codec, container, or duration".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn test_queue(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    tokio::fs::create_dir(&root).await.unwrap();
+    let fixture = root.join("source.webm");
+    assert!(Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:r=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "1",
+            "-c:v",
+            "libvpx-vp9",
+            "-c:a",
+            "libopus"
+        ])
+        .arg(&fixture)
+        .status()
+        .await
+        .unwrap()
+        .success());
+    let audio_fixture = root.join("source.opus");
+    assert!(Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&fixture)
+        .args(["-vn", "-c:a", "copy"])
+        .arg(&audio_fixture)
+        .status()
+        .await
+        .unwrap()
+        .success());
+    let script = root.join("fake-downloader");
+    let fake = format!(
+        r#"#!/bin/sh
+case "$*" in
+*--dump-single-json*) printf '%s\n' '{{"duration":10,"is_live":false}}';;
+*failfailfai*) exit 9;;
+*--audio-format*) sleep 0.3; cp '{}' clip.opus;;
+*) sleep 0.3; cp '{}' clip.webm;;
+esac
+"#,
+        audio_fixture.display(),
+        fixture.display()
+    );
+    tokio::fs::write(&script, fake).await.unwrap();
+    tokio::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+        .await
+        .unwrap();
+    let stale = Uuid::new_v4();
+    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise,state) VALUES ($1,'https://youtu.be/abcdefghijk',0,1000,'video',false,'running')").bind(stale).execute(&pool).await.unwrap();
+    // Existing admission tests left queued rows; clear them before exercising this worker.
+    sqlx::query("DELETE FROM jobs WHERE state='queued'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for mode in ["video", "audio"] {
+        sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise) VALUES ($1,'https://youtu.be/abcdefghijk',0,1000,$2,false)").bind(Uuid::new_v4()).bind(mode).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,precise) VALUES ($1,'https://youtu.be/failfailfai',0,1000,'video',false)").bind(Uuid::new_v4()).execute(&pool).await.unwrap();
+    let worker = tokio::spawn(run_inner(
+        pool.clone(),
+        root.join("jobs"),
+        script.to_string_lossy().into_owned(),
+        1,
+    ));
+    struct AbortWorker(tokio::task::AbortHandle);
+    impl Drop for AbortWorker {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _abort = AbortWorker(worker.abort_handle());
+    let outcome=tokio::time::timeout(Duration::from_secs(15),async {
+        loop {
+            let running:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='running' AND id<>$1").bind(stale).fetch_one(&pool).await.unwrap();assert!(running<=1);
+            let inconsistent:i64=sqlx::query_scalar("SELECT count(*) FROM jobs j JOIN clips c ON c.job_id=j.id WHERE state<>'completed'").fetch_one(&pool).await.unwrap();assert_eq!(inconsistent,0);
+            let complete:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='completed'").fetch_one(&pool).await.unwrap();
+            let failed:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='failed'").fetch_one(&pool).await.unwrap();
+            if complete==2 && failed==2{break;}
+            assert!(!worker.is_finished(),"worker unexpectedly stopped");tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await;
+    worker.abort();
+    let _ = worker.await;
+    tokio::fs::remove_dir_all(root).await.unwrap();
+    outcome.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+        .bind(stale)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "failed");
+    let bytes: Vec<u8> = sqlx::query_scalar("SELECT content FROM clips LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!bytes.is_empty());
 }
 
 #[cfg(test)]
