@@ -1,5 +1,9 @@
 use sqlx::{PgPool, Row};
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -203,10 +207,13 @@ async fn process(
     phase(pool, id, "extracting")
         .await
         .map_err(|e| e.to_string())?;
-    let authenticated = if let Some(path) = std::env::var_os("YOUTUBE_COOKIES_FILE") {
-        crate::cookies::prepare(Path::new(&path), dir).await?
-    } else {
-        false
+    let cookies = std::env::var_os("YOUTUBE_COOKIES_FILE").map(PathBuf::from);
+    // Without a persistent directory, refreshed cookies last until a restart.
+    let session = std::env::var_os("YOUTUBE_SESSION_DIR")
+        .map_or_else(|| dir.with_file_name("session"), PathBuf::from);
+    let authenticated = match &cookies {
+        Some(path) => crate::cookies::prepare(path, dir, &session).await?,
+        None => false,
     };
     let mut filter = format!("duration >= {end} & !is_live");
     if authenticated {
@@ -280,7 +287,14 @@ async fn process(
         args.extend(["--cookies".into(), "cookies.txt".into()]);
     }
     args.push(url);
-    let output = command(downloader, &args, dir, pool, id, limit, Some(duration)).await?;
+    let output = command(downloader, &args, dir, pool, id, limit, Some(duration)).await;
+    // yt-dlp also refreshes cookies when a download fails.
+    if let (true, Some(path)) = (authenticated, &cookies) {
+        if let Err(error) = crate::cookies::keep(path, dir, &session).await {
+            tracing::warn!(job_id = %id, %error, "YouTube session not updated");
+        }
+    }
+    let output = output?;
     if !output.lines().any(|line| line.starts_with("CLIP_READY ")) {
         return Err(if authenticated {
             "source must be public, finite and contain requested range"
