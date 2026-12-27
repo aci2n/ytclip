@@ -48,4 +48,4 @@ dump-logs:
 .PHONY: ytclip-cookies
 ytclip-cookies:
 	@test -n "$(COOKIE_FILE)" && test -s "$(COOKIE_FILE)" || { echo 'Set COOKIE_FILE to a YouTube-only Netscape cookies file' >&2; exit 1; }
-	ssh $(SSH_OPTS) $(HOST) 'podman secret create --replace ytclip-youtube-cookies -' < "$(COOKIE_FILE)"
+	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"

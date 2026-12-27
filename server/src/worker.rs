@@ -1,9 +1,5 @@
 use sqlx::{PgPool, Row};
-use std::{
-    collections::VecDeque,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::VecDeque, path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -207,14 +203,11 @@ async fn process(
     phase(pool, id, "extracting")
         .await
         .map_err(|e| e.to_string())?;
-    let cookies = std::env::var_os("YOUTUBE_COOKIES_FILE").map(PathBuf::from);
-    // Without a persistent directory, refreshed cookies last until a restart.
-    let session = std::env::var_os("YOUTUBE_SESSION_DIR")
-        .map_or_else(|| dir.with_file_name("session"), PathBuf::from);
-    let authenticated = match &cookies {
-        Some(path) => crate::cookies::prepare(path, dir, &session).await?,
-        None => false,
+    let session = match std::env::var_os("YOUTUBE_COOKIES_FILE") {
+        Some(path) => crate::cookies::prepare(Path::new(&path), dir).await?,
+        None => None,
     };
+    let authenticated = session.is_some();
     let mut filter = format!("duration >= {end} & !is_live");
     if authenticated {
         // Never publish videos accessible only through the shared account.
@@ -289,8 +282,8 @@ async fn process(
     args.push(url);
     let output = command(downloader, &args, dir, pool, id, limit, Some(duration)).await;
     // yt-dlp also refreshes cookies when a download fails.
-    if let (true, Some(path)) = (authenticated, &cookies) {
-        if let Err(error) = crate::cookies::keep(path, dir, &session).await {
+    if let Some(session) = &session {
+        if let Err(error) = session.save(dir).await {
             tracing::warn!(job_id = %id, %error, "YouTube session not updated");
         }
     }

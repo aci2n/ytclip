@@ -1,65 +1,58 @@
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
-/// Podman secrets are mounted read-only, but yt-dlp can update its cookie jar.
-/// Copy the session into the job's temporary directory instead, preferring the
-/// cookies refreshed by earlier jobs: YouTube rejects reused older values.
-pub async fn prepare(source: &Path, directory: &Path, state: &Path) -> Result<bool, String> {
-    let mut content = read_source(source).await?;
+/// The operator's cookie file, as it was when a job started.
+pub struct Session {
+    source: PathBuf,
+    content: String,
+}
+
+/// Copy the session into the job's temporary directory for yt-dlp to update.
+/// A missing file or one without cookies keeps the job unauthenticated.
+pub async fn prepare(source: &Path, directory: &Path) -> Result<Option<Session>, String> {
+    let Some(content) = read_source(source).await? else {
+        return Ok(None);
+    };
     if !validate(&content)? {
-        return Ok(false);
-    }
-    if let Ok(refreshed) = tokio::fs::read_to_string(state_file(&content, state)).await {
-        content = refreshed;
+        return Ok(None);
     }
     write_private(&directory.join("cookies.txt"), &content)
         .await
         .map_err(|_| "cannot prepare YouTube cookies")?;
-    Ok(true)
+    Ok(Some(Session {
+        source: source.into(),
+        content,
+    }))
 }
 
-/// Keep cookies refreshed by a finished job for the next one. Skip jars that
-/// YouTube logged out, so they cannot replace the last working session.
-pub async fn keep(source: &Path, directory: &Path, state: &Path) -> Result<(), String> {
-    let content = read_source(source).await?;
-    let jar = tokio::fs::read_to_string(directory.join("cookies.txt"))
-        .await
-        .map_err(|_| "cannot read refreshed YouTube cookies")?;
-    let refreshed = youtube_only(&jar);
-    if !validate(&refreshed)? || !logged_in(&refreshed) {
-        return Ok(());
-    }
-    let save = async {
-        tokio::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(state)
-            .await?;
-        let target = state_file(&content, state);
-        let temporary = state.join(format!("{}.tmp", uuid::Uuid::new_v4()));
-        write_private(&temporary, &refreshed).await?;
-        tokio::fs::rename(temporary, &target).await?;
-        remove_replaced(state, &target).await
-    };
-    save.await
-        .map_err(|_: std::io::Error| "cannot save refreshed YouTube cookies".into())
-}
-
-/// Name the refreshed jar after its uploaded file, so a new upload starts over.
-fn state_file(source: &str, state: &Path) -> PathBuf {
-    state.join(format!("{:x}.txt", Sha256::digest(source)))
-}
-
-async fn remove_replaced(state: &Path, current: &Path) -> std::io::Result<()> {
-    let mut entries = tokio::fs::read_dir(state).await?;
-    while let Some(entry) = entries.next_entry().await? {
-        let path = entry.path();
-        if path != current && path.extension().is_some_and(|ext| ext == "txt") {
-            tokio::fs::remove_file(path).await?;
+impl Session {
+    /// Write cookies refreshed by the job back to the file: YouTube rejects
+    /// reused older values. Skip jars that YouTube logged out, and never replace
+    /// a file uploaded while the job was running.
+    pub async fn save(&self, directory: &Path) -> Result<(), String> {
+        let jar = tokio::fs::read_to_string(directory.join("cookies.txt"))
+            .await
+            .map_err(|_| "cannot read refreshed YouTube cookies")?;
+        let refreshed = youtube_only(&jar);
+        if !validate(&refreshed)? || !logged_in(&refreshed) {
+            return Ok(());
         }
+        if read_source(&self.source).await?.as_ref() != Some(&self.content) {
+            return Ok(());
+        }
+        let temporary = self
+            .source
+            .with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let replace = async {
+            write_private(&temporary, &refreshed).await?;
+            tokio::fs::rename(&temporary, &self.source).await
+        };
+        if replace.await.is_err() {
+            let _ = tokio::fs::remove_file(&temporary).await;
+            return Err("cannot save refreshed YouTube cookies".into());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 async fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
@@ -103,15 +96,18 @@ fn logged_in(jar: &str) -> bool {
         .any(|line| cookie_fields(line).get(5) == Some(&"LOGIN_INFO"))
 }
 
-async fn read_source(source: &Path) -> Result<String, String> {
-    let metadata = tokio::fs::metadata(source)
-        .await
-        .map_err(|_| "cannot read configured YouTube cookies")?;
+async fn read_source(source: &Path) -> Result<Option<String>, String> {
+    let metadata = match tokio::fs::metadata(source).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("cannot read configured YouTube cookies".into()),
+    };
     if !metadata.is_file() || metadata.len() > 512_000 {
         return Err("invalid YouTube cookie file size or type".into());
     }
     tokio::fs::read_to_string(source)
         .await
+        .map(Some)
         .map_err(|_| "cannot read configured YouTube cookies".into())
 }
 
@@ -174,17 +170,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn copies_read_only_secret_to_private_writable_job_file() {
+    async fn copies_configured_file_to_private_writable_job_file() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         tokio::fs::create_dir(&dir).await.unwrap();
-        let source = dir.join("secret");
+        let source = dir.join("configured");
         let content =
             "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSESSION\tfixture\n";
         tokio::fs::write(&source, content).await.unwrap();
         tokio::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o400))
             .await
             .unwrap();
-        assert!(prepare(&source, &dir, &dir.join("state")).await.unwrap());
+        assert!(prepare(&source, &dir).await.unwrap().is_some());
         let copy = dir.join("cookies.txt");
         assert_eq!(
             tokio::fs::metadata(&copy)
@@ -200,48 +196,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refreshed_session_carries_over_until_a_new_upload() {
+    async fn refreshed_cookies_are_written_back() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let state = root.join("state");
-        let source = root.join("secret");
+        let source = root.join("cookies.txt");
+        let job = root.join("job");
+        let copy = job.join("cookies.txt");
         let jar = |name: &str, value: &str| {
             format!(
                 "# Netscape HTTP Cookie File\n\
                  #HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\t{name}\t{value}\n"
             )
         };
-        // Run one job: return the cookies it received and store the ones it left.
-        let run = async |job: &str, left: &str| {
-            let dir = root.join(job);
-            tokio::fs::create_dir_all(&dir).await.unwrap();
-            assert!(prepare(&source, &dir, &state).await.unwrap());
-            let path = dir.join("cookies.txt");
-            let received = tokio::fs::read_to_string(&path).await.unwrap();
-            tokio::fs::write(&path, left).await.unwrap();
-            keep(&source, &dir, &state).await.unwrap();
-            received
-        };
-        tokio::fs::create_dir_all(&root).await.unwrap();
-        let uploaded = jar("LOGIN_INFO", "uploaded");
         let refreshed = jar("LOGIN_INFO", "refreshed");
-        tokio::fs::write(&source, &uploaded).await.unwrap();
-
+        let uploaded = jar("LOGIN_INFO", "uploaded");
         let other_host = ".googlevideo.com\tTRUE\t/\tTRUE\t0\tOTHER\tfixture\n";
-        let left = format!("{refreshed}{other_host}");
-        assert_eq!(run("first", &left).await, uploaded);
-        // A logged-out jar must not replace the working session.
-        assert_eq!(run("second", &jar("OTHER", "x")).await, refreshed);
-        assert_eq!(run("third", &refreshed).await, refreshed);
+        tokio::fs::create_dir_all(&job).await.unwrap();
+        assert!(prepare(&source, &job).await.unwrap().is_none());
 
-        let replacement = jar("LOGIN_INFO", "replacement");
-        tokio::fs::write(&source, &replacement).await.unwrap();
-        assert_eq!(run("fourth", &replacement).await, replacement);
-
-        let mut files = tokio::fs::read_dir(&state).await.unwrap();
-        let file = files.next_entry().await.unwrap().unwrap();
-        let mode = file.metadata().await.unwrap().permissions().mode();
+        tokio::fs::write(&source, jar("LOGIN_INFO", "initial"))
+            .await
+            .unwrap();
+        let session = prepare(&source, &job).await.unwrap().unwrap();
+        tokio::fs::write(&copy, format!("{refreshed}{other_host}"))
+            .await
+            .unwrap();
+        session.save(&job).await.unwrap();
+        assert_eq!(tokio::fs::read_to_string(&source).await.unwrap(), refreshed);
+        let mode = tokio::fs::metadata(&source)
+            .await
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert!(files.next_entry().await.unwrap().is_none());
+
+        // A logged-out jar must not replace the working session.
+        tokio::fs::remove_file(&copy).await.unwrap();
+        let session = prepare(&source, &job).await.unwrap().unwrap();
+        tokio::fs::write(&copy, jar("OTHER", "x")).await.unwrap();
+        session.save(&job).await.unwrap();
+        assert_eq!(tokio::fs::read_to_string(&source).await.unwrap(), refreshed);
+
+        // Neither may a job that started before a new upload.
+        tokio::fs::write(&source, &uploaded).await.unwrap();
+        tokio::fs::write(&copy, jar("LOGIN_INFO", "late"))
+            .await
+            .unwrap();
+        session.save(&job).await.unwrap();
+        assert_eq!(tokio::fs::read_to_string(&source).await.unwrap(), uploaded);
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
 }
