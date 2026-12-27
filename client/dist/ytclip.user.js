@@ -2,7 +2,7 @@
 // @name         YouTube clipper
 // @namespace    ytclip
 // @version      0.5.4
-// @description  Export short YouTube video or audio clips
+// @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @match        https://www.youtube.com/*
@@ -788,8 +788,7 @@ function createTrimmer(...buttons) {
   });
   button.append(scissors());
   const trimmer = createTrimmer(
-    action("Clip", { title: "Clip (x)", onclick: () => finish("video") }),
-    action("Audio only", { onclick: () => finish("audio") }),
+    action("Clip", { title: "Clip (x)", onclick: () => finish() }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
   // The clips being made, then their links or errors.
@@ -836,7 +835,7 @@ function createTrimmer(...buttons) {
   function clip() {
     update();
     if (button.disabled) return;
-    if (trimmer.selection) finish("video");
+    if (trimmer.selection) finish();
     else open();
   }
 
@@ -850,7 +849,7 @@ function createTrimmer(...buttons) {
     });
   }
 
-  async function finish(mode) {
+  async function finish() {
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
     const row = addRow("Clipping…");
@@ -858,7 +857,7 @@ function createTrimmer(...buttons) {
       const id = await ask({
         url: location.href,
         title: YouTube.title(),
-        mode,
+        mode: "video",
         start_ms: Math.round(start * 1000),
         end_ms: Math.round(end * 1000),
       });

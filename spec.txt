@@ -21,8 +21,8 @@ Components:
 # client
 - userscript for violentmonkey on firefox mainly (tampermonkey and chrome optional)
 - modern javascript only
-- one button in YouTube's player: click it where the clip starts and again where it ends
-- let user choose video+audio/audio
+- one button in YouTube's player: it selects what was just played, lets the user trim it and makes the clip
+- clips have video and audio; audio-only exports are for other users of the API
 - client/ folder
 
 Requirements:
@@ -90,7 +90,7 @@ Requirements:
 
 ## Client and validation
 - the client is one scissors button in the watch player's control bar. The first click, or X, opens a trimmer above it and the second one makes the clip; the second half of a double click does nothing. Keep it small, with the patterns that clipping tools share, and leave playback, the focus and other keys to YouTube.
-- the trimmer starts with the last 30 seconds up to the playback position. It has a bar with a handle for each end and the playback position, both times as text fields, the length, and Clip, Audio only and Cancel. The bar shows 150 seconds around the selection and moves on when an end is dropped at its edge.
+- the trimmer starts with the last 30 seconds up to the playback position. It has a bar with a handle for each end and the playback position, both times as text fields, the length, and Clip and Cancel. The bar shows 150 seconds around the selection and moves on when an end is dropped at its edge.
 - handles move by whole seconds and stop at each other and at two minutes. Fields accept decimals; Up and Down move them by a second, or a tenth with Shift. S and E move the start and the end to the playback position, in whole seconds with that moment inside the clip. For typed times and these keys, the other end follows if the clip would be too short or too long. Escape cancels.
 - while the trimmer is open, the video repeats the selection, and starts over before the video's own end, where YouTube would play the next one. Seeking elsewhere is not undone. Dragging pauses the video to show the frame at each time. After a change, a playing video goes on from the start of the clip, or from 3 seconds before its end if that changed. Closing the trimmer goes on after the clip if the video was inside it. Moving to another video closes the trimmer.
 - disable the button and the trimmer for livestreams and during ads, and ignore the times of ads. On Shorts, and when no control bar is visible, put the button in the corner of the window. Everything works in fullscreen. Leave keys to the browser while typing or with Ctrl, Alt or Meta.

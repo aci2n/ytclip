@@ -382,15 +382,11 @@ test("the bubble is above the button while that is in view", async () => {
 test("links that finish together are copied together", async () => {
   await seek(40);
   await firefox.press("x");
-  await click("Audio only");
+  await firefox.press("x");
   await shows("Clipping 42%");
   await firefox.press("x");
-  await click("Clip");
+  await firefox.press("x");
   await shows("Clipping 42%", "Clipping 42%");
-  assert.deepEqual(
-    posted("/api/jobs").map(({ body }) => body.mode),
-    ["audio", "video"],
-  );
   complete("clip1");
   complete("clip2");
   await shows("Link copiedOpen", "Link copiedOpen");

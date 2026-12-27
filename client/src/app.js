@@ -29,8 +29,7 @@
   });
   button.append(scissors());
   const trimmer = createTrimmer(
-    action("Clip", { title: "Clip (x)", onclick: () => finish("video") }),
-    action("Audio only", { onclick: () => finish("audio") }),
+    action("Clip", { title: "Clip (x)", onclick: () => finish() }),
     action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
   );
   // The clips being made, then their links or errors.
@@ -77,7 +76,7 @@
   function clip() {
     update();
     if (button.disabled) return;
-    if (trimmer.selection) finish("video");
+    if (trimmer.selection) finish();
     else open();
   }
 
@@ -91,7 +90,7 @@
     });
   }
 
-  async function finish(mode) {
+  async function finish() {
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
     const row = addRow("Clipping…");
@@ -99,7 +98,7 @@
       const id = await ask({
         url: location.href,
         title: YouTube.title(),
-        mode,
+        mode: "video",
         start_ms: Math.round(start * 1000),
         end_ms: Math.round(end * 1000),
       });
