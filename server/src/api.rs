@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, Path, Query, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -202,7 +202,8 @@ pub fn router(app: App) -> Router {
                     .insert("x-content-type-options", "nosniff".parse().unwrap());
                 response
                     .headers_mut()
-                    .insert("cache-control", "no-store".parse().unwrap());
+                    .entry("cache-control")
+                    .or_insert(HeaderValue::from_static("no-store"));
                 response
             },
         ))

@@ -87,6 +87,8 @@ A key in use therefore never loses clips that fit in an equal share of the stora
 
 Opening a share page counts as a view, except for the link previews of chat apps, which are recognized by user agent. Reloads count again; opening the media file directly does not count.
 
+Browsers may cache clips and images for a day, so a deleted clip can remain in the browsers that played it. Pages are never cached. `ytclip key list` shows how much each key stores.
+
 PostgreSQL reuses the space of deleted clips only after vacuuming, so the server vacuums `clip_chunks` whenever it deletes clips to make room. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
 
 Keys also take turns in the job queue, so one key with many queued jobs does not hold up the others.

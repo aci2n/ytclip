@@ -2,6 +2,8 @@
 
 Create short video or audio clips from YouTube and share a link that plays directly in the browser. They stay available until the server needs the space.
 
+<img src="doc/clipper.png" width="320" alt="The clipper panel, with start and end times and recent clips">
+
 ## 1. Install a userscript manager
 
 Choose one browser extension:
@@ -26,6 +28,8 @@ Request an API key from the ytclip administrator. You need it to create clips.
 1. Open or refresh a YouTube video page and click the **Clip** button in the bottom-right corner.
 2. Click **Set API key**, paste the key and confirm. Allow the connection to the clip server if prompted.
 
+   <img src="doc/key.png" width="375" alt="The dialog that asks for the API key">
+
 To replace the key later, click **API key** at the top of the panel. To use another server, select **Set clip server** in your userscript manager's toolbar menu.
 
 You only need to configure the key once. Keep it private.
@@ -37,7 +41,7 @@ You only need to configure the key once. Keep it private.
 3. The start time is prefilled. Use **Set start** and **Set end** to capture the playback position, or type times such as `1:23`, `1:23.5` or `1:02:03`. **Preview** plays the selected range.
 4. Select **Video** or **Audio only**. Video clips include sound and play on almost any device.
 5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
-6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
+6. Under **Recent**, select **Open** to see the clip's page, where anyone can play and download it and find the original video, or **Copy link** to share that page. Its link preview shows the video's title and an image from the clip. When a clip finishes while the panel is collapsed, click **Clip ready: copy link** to copy its link directly. **Delete** removes a clip and its link; **Cancel** stops one that is not finished.
 
 **Recent** shows the clips made with your API key in any browser. Click a title to open the original video. Anyone using the same key sees the same list.
 

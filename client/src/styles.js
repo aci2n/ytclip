@@ -181,7 +181,21 @@ const ClipStyles = `
     background: #2c2c2c;
   }
 
+  .summary {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .views {
+    flex: none;
+    color: #aaa;
+    font-size: 12px;
+  }
+
   .title {
+    margin-right: auto;
     overflow: hidden;
     color: inherit;
     text-decoration: none;

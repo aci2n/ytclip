@@ -41,32 +41,46 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
             let keys = sqlx::query(
                 r#"
                 SELECT id, name, revoked,
-                       count(submissions) AS clips,
-                       COALESCE(sum(duration_ms), 0)::bigint / 1000 AS seconds
+                       COALESCE(submitted, 0) AS submitted,
+                       COALESCE(seconds, 0) AS seconds,
+                       COALESCE(stored, 0) AS stored,
+                       COALESCE(megabytes, 0) AS megabytes
                 FROM api_keys
                 LEFT JOIN (
-                    SELECT key_id, duration_ms
+                    SELECT key_id, count(*) AS submitted,
+                           sum(duration_ms)::bigint / 1000 AS seconds
                     FROM submissions
                     WHERE created_at > now() - INTERVAL '24 hours'
-                ) submissions ON key_id = id
-                GROUP BY id
+                    GROUP BY key_id
+                ) recent ON recent.key_id = id
+                LEFT JOIN (
+                    SELECT key_id, count(*) AS stored,
+                           (sum(bytes) / 1000000)::float8 AS megabytes
+                    FROM clips
+                    GROUP BY key_id
+                ) storage ON storage.key_id = id
                 ORDER BY name, id
                 "#,
             )
             .fetch_all(pool)
             .await?;
-            println!("{:36}  STATUS   CLIPS/24H  SECONDS/24H  NAME", "ID");
+            println!(
+                "{:36}  STATUS   CLIPS/24H  SECONDS/24H  STORED  STORED MB  NAME",
+                "ID"
+            );
             for key in keys {
                 println!(
-                    "{}  {:7}  {:9}  {:11}  {}",
+                    "{}  {:7}  {:9}  {:11}  {:6}  {:9.1}  {}",
                     key.get::<Uuid, _>("id"),
                     if key.get("revoked") {
                         "revoked"
                     } else {
                         "active"
                     },
-                    key.get::<i64, _>("clips"),
+                    key.get::<i64, _>("submitted"),
                     key.get::<i64, _>("seconds"),
+                    key.get::<i64, _>("stored"),
+                    key.get::<f64, _>("megabytes"),
                     key.get::<String, _>("name"),
                 );
             }

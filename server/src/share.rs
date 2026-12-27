@@ -17,6 +17,10 @@ const POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/// Media never changes, so browsers can keep it. A deleted clip can remain in the
+/// browsers that played it for this long.
+const CACHE: &str = "private, max-age=86400";
+
 /// Whether a request comes from a chat app or crawler rather than a person.
 fn is_preview(headers: &HeaderMap) -> bool {
     let agent = headers
@@ -83,7 +87,8 @@ pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respo
             .await
             .map_err(internal)?;
     let image = image.ok_or_else(|| error(StatusCode::NOT_FOUND, "image not found"))?;
-    Ok(([("content-type", "image/jpeg")], image).into_response())
+    let headers = [("content-type", "image/jpeg"), ("cache-control", CACHE)];
+    Ok((headers, image).into_response())
 }
 
 /// Serve the media file, with single byte ranges.
@@ -92,7 +97,7 @@ pub async fn clip(
     Path((id, file)): Path<(Uuid, String)>,
     headers: HeaderMap,
 ) -> ApiResult {
-    let row = sqlx::query("SELECT mode, bytes FROM clips WHERE id = $1")
+    let row = sqlx::query("SELECT mode, bytes, title FROM clips WHERE id = $1")
         .bind(id)
         .fetch_optional(&app.pool)
         .await
@@ -182,10 +187,13 @@ pub async fn clip(
     h.insert("content-type", format.content_type.parse().unwrap());
     h.insert(
         "content-disposition",
-        format!("inline; filename=\"{id}.{}\"", format.extension)
+        disposition(id, row.get("title"), format.extension)
             .parse()
             .unwrap(),
     );
+    h.insert("cache-control", CACHE.parse().unwrap());
+    // Browsers only keep parts of a file that has a validator.
+    h.insert("etag", format!("\"{id}\"").parse().unwrap());
     if range.is_some() {
         h.insert(
             "content-range",
@@ -193,6 +201,22 @@ pub async fn clip(
         );
     }
     Ok(response)
+}
+
+/// Name downloads after the video. `filename*` is percent-encoded UTF-8.
+fn disposition(id: Uuid, title: Option<&str>, extension: &str) -> String {
+    let mut header = format!("inline; filename=\"{id}.{extension}\"");
+    if let Some(title) = title {
+        header.push_str("; filename*=UTF-8''");
+        for byte in format!("{title}.{extension}").bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
+                header.push(byte.into());
+            } else {
+                header.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    header
 }
 
 /// The part of the YouTube video that a clip shows.
@@ -353,6 +377,17 @@ mod tests {
         assert!(page.contains(&format!(r#"href="{source}""#)));
         assert!(page.contains(&format!(">{source}</a>")));
         assert!(!page.contains("image.jpg"));
+    }
+
+    #[test]
+    fn downloads_are_named_after_the_video() {
+        let id = Uuid::nil();
+        let plain = format!("inline; filename=\"{id}.mp4\"");
+        assert_eq!(disposition(id, None, "mp4"), plain);
+        assert_eq!(
+            disposition(id, Some("A/b \"é\"\r\n"), "mp4"),
+            format!("{plain}; filename*=UTF-8''A%2Fb%20%22%C3%A9%22%0D%0A.mp4")
+        );
     }
 
     #[test]

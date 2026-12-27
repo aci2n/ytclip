@@ -161,7 +161,7 @@
     recent,
     showMore,
   );
-  const pill = button("Clip", expand, "pill");
+  const pill = button("Clip", clickPill, "pill");
   const root = element("div", { className: "root" }, pill, form);
   const host = element("div");
   host
@@ -183,6 +183,7 @@
   let expanded = false;
   let startFresh = true;
   let notice = "";
+  let readyLink = "";
   let page = currentPage();
   let timer;
   let loading = false;
@@ -294,6 +295,22 @@
     refresh();
   }
 
+  // Copy the link of a finished clip without opening the panel.
+  function clickPill() {
+    if (notice !== "Clip ready") {
+      expand();
+      return;
+    }
+    GM_setClipboard(readyLink);
+    notice = "Link copied";
+    render();
+    setTimeout(() => {
+      if (notice !== "Link copied") return;
+      notice = "";
+      render();
+    }, 3000);
+  }
+
   function collapse() {
     expanded = false;
     render();
@@ -327,6 +344,7 @@
 
   function createRow(job) {
     const state = element("span");
+    const views = element("span", { className: "views" });
     const openClip = element("a", {
       className: "link",
       target: "_blank",
@@ -350,14 +368,19 @@
     const node = element(
       "div",
       { className: "job" },
-      element("a", {
-        className: "title",
-        href: `${job.url}&t=${Math.floor(job.start_ms / 1000)}s`,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        textContent: title,
-        title: `Open on YouTube: ${title}`,
-      }),
+      element(
+        "div",
+        { className: "summary" },
+        element("a", {
+          className: "title",
+          href: `${job.url}&t=${Math.floor(job.start_ms / 1000)}s`,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          textContent: title,
+          title: `Open on YouTube: ${title}`,
+        }),
+        views,
+      ),
       element(
         "div",
         { className: "details" },
@@ -375,6 +398,8 @@
         job = next;
         const completed = job.state === "completed";
         state.textContent = completed ? "" : describe(job);
+        views.hidden = !completed;
+        views.textContent = job.views === 1 ? "1 view" : `${job.views} views`;
         state.className = job.state === "failed" ? "error" : "";
         progress.hidden = !ClipCore.isPending(job);
         // Without a value, the bar stays empty.
@@ -445,8 +470,10 @@
         : "Clipping…";
       pill.className = "pill busy";
     } else {
-      pill.textContent = notice || "Clip";
-      pill.className = `pill ${notice.replace("Clip ", "")}`;
+      const ready = notice === "Clip ready";
+      pill.textContent = ready ? "Clip ready: copy link" : notice || "Clip";
+      const result = { "Clip ready": "ready", "Clip failed": "failed" }[notice];
+      pill.className = `pill ${result ?? ""}`;
     }
     pill.hidden = expanded;
     form.hidden = !expanded;
@@ -479,7 +506,9 @@
     jobs = list.jobs.map((job) => ({ ...job, base }));
     for (const job of jobs) {
       if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
-      notice = job.state === "completed" ? "Clip ready" : "Clip failed";
+      const completed = job.state === "completed";
+      notice = completed ? "Clip ready" : "Clip failed";
+      if (completed) readyLink = base + job.share_url;
     }
     // The list can predate clips accepted while it was loading.
     const added = storedPending().filter((id) => !before.has(id));

@@ -22,6 +22,7 @@ function job(id, state = "running", details = {}) {
     start_ms: 42000,
     end_ms: 50000,
     share_url: state === "completed" ? `/c/${id}` : null,
+    views: state === "completed" ? 3 : null,
     ...details,
   };
 }
@@ -275,7 +276,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   assert.equal(s.copied[0], link.href);
   assert.equal(s.timers.size, 0);
   s.byText("–").onclick();
-  assert.equal(s.pill.textContent, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready: copy link");
 });
 
 test("invalid input and missing keys send no request", async () => {
@@ -370,6 +371,24 @@ test("a full page of clips can be extended", async () => {
   assert.equal(more.hidden, true);
 });
 
+test("the pill copies the link of a finished clip", async () => {
+  const s = setup({ key: "secret", pending: ["done"] }, [
+    job("done", "completed"),
+  ]);
+  await flush();
+  s.pill.onclick();
+  assert.deepEqual(s.copied, [`${BASE}/c/done`]);
+  assert.equal(s.pill.textContent, "Link copied");
+  assert.equal(s.pill.hidden, false);
+  const [{ callback }] = s.timers.values();
+  callback();
+  assert.equal(s.pill.textContent, "Clip");
+  s.pill.onclick();
+  await flush();
+  assert.equal(s.pill.hidden, true);
+  assert.ok(s.byText("3 views"));
+});
+
 test("a page load contacts the server only while clips are pending", async () => {
   const idle = setup({ key: "secret" }, [job("done", "completed")]);
   await flush();
@@ -380,7 +399,7 @@ test("a page load contacts the server only while clips are pending", async () =>
   ]);
   await flush();
   assert.equal(s.requests.length, 1);
-  assert.equal(s.pill.textContent, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready: copy link");
   assert.deepEqual(s.pending(), []);
   assert.equal(s.timers.size, 0);
 });
@@ -441,7 +460,7 @@ test("a clip created while the list loads is fetched right after", async () => {
   await flush();
   assert.deepEqual(s.titles(), ["new"]);
   s.byText("–").onclick();
-  assert.equal(s.pill.textContent, "Clip ready");
+  assert.equal(s.pill.textContent, "Clip ready: copy link");
 });
 
 test("rejected keys and unsupported servers stop polling", async () => {

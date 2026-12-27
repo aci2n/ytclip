@@ -291,10 +291,15 @@ async fn check_api(pool: PgPool) {
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(
+            response.headers()["cache-control"],
+            "private, max-age=86400"
+        );
+        assert_eq!(response.headers()["etag"], format!("\"{id}\""));
         assert_eq!(response.headers()["content-type"], "video/mp4");
         assert_eq!(
             response.headers()["content-disposition"],
-            format!("inline; filename=\"{id}.mp4\"")
+            format!("inline; filename=\"{id}.mp4\"; filename*=UTF-8''Example.mp4")
         );
         assert_eq!(
             &to_bytes(response.into_body(), size).await.unwrap()[..],
@@ -309,7 +314,7 @@ async fn check_api(pool: PgPool) {
     assert_eq!(held.status(), StatusCode::OK);
     assert_eq!(
         held.headers()["content-disposition"],
-        format!("inline; filename=\"{id}.mp4\"")
+        format!("inline; filename=\"{id}.mp4\"; filename*=UTF-8''Example.mp4")
     );
     assert_eq!(
         router
@@ -365,6 +370,7 @@ async fn check_api(pool: PgPool) {
             let response = router.oneshot(request).await.unwrap();
             let status = response.status();
             assert!(response.headers().contains_key("content-security-policy"));
+            assert_eq!(response.headers()["cache-control"], "no-store");
             let body = to_bytes(response.into_body(), 16384).await.unwrap();
             (status, String::from_utf8(body.to_vec()).unwrap())
         }
