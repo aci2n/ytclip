@@ -2,6 +2,8 @@
   let timer,
     panel,
     generation = 0;
+  let submission = 0;
+  let lastAccepted = 0;
   const api = (base, path, method = "GET", data, key) =>
     new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -164,9 +166,14 @@
           form.elements.precise.checked,
         );
         status.textContent = "Submitting";
+        const sequence = ++submission;
         const job = await api(base, "/api/jobs", "POST", body, key);
+        // Preserve accepted jobs even when their dialog was closed or replaced.
+        if (sequence > lastAccepted) {
+          lastAccepted = sequence;
+          GM_setValue("lastJob", { base, id: job.id });
+        }
         if (epoch !== generation) return;
-        GM_setValue("lastJob", { base, id: job.id });
         poll(base, job.id, 1000, epoch);
       } catch (e) {
         if (epoch === generation) status.textContent = e.message;

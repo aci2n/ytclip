@@ -184,3 +184,52 @@ test("expired saved job stops polling and clears saved state", async () => {
   assert.equal(s.timers.size, 0);
   assert.equal(s.storage.get("lastJob"), null);
 });
+
+test("an accepted job is saved even if the user navigates away", async () => {
+  let pending;
+  const s = setup({ key: "secret" }, (request) => {
+    pending = request;
+  });
+  s.open();
+  s.form.elements.end.value = "50";
+  const submitting = s.form.onsubmit({ preventDefault() {} });
+  s.listeners["yt-navigate-start"]();
+  pending.onload({
+    status: 202,
+    responseText: JSON.stringify({ id: "accepted" }),
+  });
+  await submitting;
+  assert.equal(s.storage.get("lastJob").id, "accepted");
+  assert.equal(s.requests.length, 1);
+});
+
+test("an older accepted submission cannot replace a newer saved job", async () => {
+  const pending = [];
+  const s = setup({ key: "secret" }, (request) => {
+    if (request.method === "POST") {
+      pending.push(request);
+    } else {
+      request.onload({
+        status: 200,
+        responseText: JSON.stringify({ state: "failed", phase: "failed" }),
+      });
+    }
+  });
+  s.open();
+  s.form.elements.end.value = "50";
+  const older = s.form.onsubmit({ preventDefault() {} });
+  s.open();
+  s.form.elements.end.value = "60";
+  const newer = s.form.onsubmit({ preventDefault() {} });
+  pending[1].onload({
+    status: 202,
+    responseText: JSON.stringify({ id: "newer" }),
+  });
+  await newer;
+  pending[0].onload({
+    status: 202,
+    responseText: JSON.stringify({ id: "older" }),
+  });
+  await older;
+  assert.equal(s.storage.get("lastJob").id, "newer");
+});
