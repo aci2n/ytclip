@@ -122,11 +122,10 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-    let used: i64 =
-        sqlx::query_scalar("SELECT COALESCE(sum(octet_length(content)),0)::bigint FROM clips")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(internal)?;
+    let used: i64 = sqlx::query_scalar("SELECT COALESCE(sum(clip_bytes),0)::bigint FROM jobs")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
     // Reserve a maximum-sized output for every admitted job.
     if queued >= app.config.max_pending_jobs
         || used.saturating_add((queued + 1).saturating_mul(app.config.clip_bytes as i64))

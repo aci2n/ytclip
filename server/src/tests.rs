@@ -29,14 +29,62 @@ async fn database_api() {
     let mut url = url::Url::parse(&std::env::var("TEST_DATABASE_URL").unwrap()).unwrap();
     url.set_path(&name);
     let pool = PgPool::connect(url.as_str()).await.unwrap();
-    sqlx::migrate!().run(&pool).await.unwrap();
-    let result = tokio::spawn(check_api(pool.clone())).await;
+    let checks = pool.clone();
+    let result = tokio::spawn(async move {
+        check_chunk_migration(&checks).await;
+        check_api(checks).await;
+    })
+    .await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
         .execute(&admin)
         .await
         .unwrap();
     result.unwrap();
+}
+
+/// Clips stored before chunking must survive the upgrade unchanged.
+async fn check_chunk_migration(pool: &PgPool) {
+    let mut migrator = sqlx::migrate!();
+    let all = migrator.migrations.clone();
+    migrator.migrations = all.iter().filter(|m| m.version < 5).cloned().collect();
+    migrator.run(pool).await.unwrap();
+    let mut clips = Vec::new();
+    for size in [1, 1024 * 1024, 1024 * 1024 + 1, 3_000_000] {
+        let id = Uuid::new_v4();
+        let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode) VALUES ($1,'',0,1,'video')")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
+            .bind(id)
+            .bind(&content)
+            .execute(pool)
+            .await
+            .unwrap();
+        clips.push((id, content));
+    }
+    migrator.migrations = all;
+    migrator.run(pool).await.unwrap();
+    for (id, content) in clips {
+        let (size, stored): (i64, Vec<u8>) = sqlx::query_as(
+            r#"
+            SELECT clip_bytes, string_agg(content, ''::bytea ORDER BY n)
+            FROM jobs JOIN clip_chunks ON job_id = id
+            WHERE id = $1
+            GROUP BY id
+            "#,
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(size, content.len() as i64);
+        assert!(stored == content);
+    }
+    sqlx::query("DELETE FROM jobs").execute(pool).await.unwrap();
 }
 
 async fn check_api(pool: PgPool) {
@@ -199,17 +247,12 @@ async fn check_api(pool: PgPool) {
             .status(),
         StatusCode::CONFLICT
     );
-    sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
-        .bind(id)
-        .bind(b"0123456789".as_slice())
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE jobs SET state='completed',expires_at=now()+interval '7 days' WHERE id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Two whole chunks and a partial one.
+    let content: Vec<u8> = (0..2 * worker::CHUNK_BYTES + 10)
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let size = content.len();
+    worker::tests::test_publish(&pool, id, &content).await;
     worker::mark_failed(&pool, id, "ambiguous commit")
         .await
         .unwrap();
@@ -219,10 +262,17 @@ async fn check_api(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(state, "completed");
+    let chunk = worker::CHUNK_BYTES;
     for (range, expected) in [
-        ("bytes=2-5", "2345"),
-        ("bytes=-3", "789"),
-        ("bytes=8-", "89"),
+        ("bytes=2-5".into(), 2..6),
+        ("bytes=-3".into(), size - 3..size),
+        (format!("bytes={}-", size - 2), size - 2..size),
+        (
+            format!("bytes={}-{}", chunk - 2, chunk + 1),
+            chunk - 2..chunk + 2,
+        ),
+        (format!("bytes={chunk}-{chunk}"), chunk..chunk + 1),
+        ("bytes=0-".into(), 0..size),
     ] {
         let response = router
             .clone()
@@ -242,8 +292,8 @@ async fn check_api(pool: PgPool) {
             format!("inline; filename=\"{id}.mp4\"")
         );
         assert_eq!(
-            &to_bytes(response.into_body(), 1024).await.unwrap()[..],
-            expected.as_bytes()
+            &to_bytes(response.into_body(), size).await.unwrap()[..],
+            &content[expected]
         );
     }
     let held = router
@@ -270,14 +320,14 @@ async fn check_api(pool: PgPool) {
         .clone()
         .oneshot(
             Request::get(&path)
-                .header("range", "bytes=99-")
+                .header("range", "bytes=99999999-")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-    assert_eq!(r.headers()["content-range"], "bytes */10");
+    assert_eq!(r.headers()["content-range"], format!("bytes */{size}"));
     let response = router
         .clone()
         .oneshot(
@@ -345,7 +395,7 @@ async fn check_api(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM clips")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM clip_chunks")
             .fetch_one(&pool)
             .await
             .unwrap(),

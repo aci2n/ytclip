@@ -11,8 +11,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{io::AsyncReadExt, sync::watch};
 use uuid::Uuid;
+/// Clips are stored in chunks of this size. Changing it breaks stored clips.
+pub const CHUNK_BYTES: usize = 1024 * 1024;
+
 struct Job {
     id: Uuid,
     url: String,
@@ -209,25 +212,40 @@ async fn create(
 
 /// Publish the clip and its completed state atomically.
 async fn publish(pool: &PgPool, id: Uuid, path: &Path) -> Result<(), Failure> {
-    let bytes = tokio::fs::read(path).await?;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut size = 0;
     let mut tx = pool.begin().await?;
-    sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
-        .bind(id)
-        .bind(bytes)
-        .execute(&mut *tx)
-        .await?;
+    for n in 0.. {
+        let mut chunk = Vec::with_capacity(CHUNK_BYTES);
+        (&mut file)
+            .take(CHUNK_BYTES as u64)
+            .read_to_end(&mut chunk)
+            .await?;
+        if chunk.is_empty() {
+            break;
+        }
+        size += chunk.len() as i64;
+        sqlx::query("INSERT INTO clip_chunks(job_id,n,content) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(n)
+            .bind(chunk)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         r#"
         UPDATE jobs
         SET state = 'completed',
             phase = 'completed',
             progress = 100,
+            clip_bytes = $2,
             finished_at = now(),
             expires_at = now()+INTERVAL '7 days'
         WHERE id = $1
         "#,
     )
     .bind(id)
+    .bind(size)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

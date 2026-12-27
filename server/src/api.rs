@@ -3,6 +3,7 @@ use crate::{
     config::Config,
     downloads::Downloads,
     model,
+    worker::CHUNK_BYTES,
 };
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, Path, Query, State},
@@ -150,11 +151,10 @@ async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
     let row = sqlx::query(
         r#"
-        SELECT j.state, j.mode, octet_length(c.content)::bigint AS size
-        FROM jobs j
-        LEFT JOIN clips c ON c.job_id = j.id
-        WHERE j.id = $1
-          AND (j.expires_at IS NULL OR j.expires_at > now())
+        SELECT state, mode, clip_bytes
+        FROM jobs
+        WHERE id = $1
+          AND (expires_at IS NULL OR expires_at > now())
         "#,
     )
     .bind(id)
@@ -165,7 +165,7 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
     if row.get::<String, _>("state") != "completed" {
         return Err(error(StatusCode::CONFLICT, "clip is not ready"));
     }
-    let size = row.get::<i64, _>("size") as u64;
+    let size = row.get::<i64, _>("clip_bytes") as u64;
     let Some(slot) = app.downloads.acquire(id) else {
         return Ok(too_many(5, "download capacity reached"));
     };
@@ -205,14 +205,16 @@ async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) 
                     "download timed out",
                 ));
             }
-            let count = (end - offset + 1).min(1024 * 1024);
+            let chunk = CHUNK_BYTES as u64;
+            let count = (end - offset + 1).min(chunk - offset % chunk);
             let bytes: Vec<u8> = tokio::time::timeout_at(
                 deadline,
                 sqlx::query_scalar(
-                    "SELECT substring(content FROM $2 FOR $3) FROM clips WHERE job_id=$1",
+                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE job_id=$1 AND n=$2",
                 )
                 .bind(id)
-                .bind((offset + 1) as i32)
+                .bind((offset / chunk) as i32)
+                .bind((offset % chunk + 1) as i32)
                 .bind(count as i32)
                 .fetch_one(&pool),
             )

@@ -144,7 +144,7 @@ esac
             assert!(running <= 1);
 
             let inconsistent: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM jobs j JOIN clips c ON c.job_id=j.id WHERE state<>'completed'",
+                "SELECT count(*) FROM jobs j JOIN clip_chunks c ON c.job_id=j.id WHERE state<>'completed'",
             )
             .fetch_one(&pool)
             .await
@@ -186,9 +186,25 @@ esac
         error,
         "The video must be public, not live, and contain the requested range"
     );
-    let bytes: Vec<u8> = sqlx::query_scalar("SELECT content FROM clips LIMIT 1")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(!bytes.is_empty());
+    let complete: bool = sqlx::query_scalar(
+        r#"
+        SELECT bool_and(clip_bytes = (
+            SELECT sum(octet_length(content)) FROM clip_chunks WHERE job_id = id
+        ))
+        FROM jobs
+        WHERE state = 'completed'
+        "#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(complete);
+}
+
+/// Chunks must cover the file exactly and in order.
+pub(crate) async fn test_publish(pool: &PgPool, id: Uuid, content: &[u8]) {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    tokio::fs::write(&path, content).await.unwrap();
+    publish(pool, id, &path).await.unwrap();
+    tokio::fs::remove_file(path).await.unwrap();
 }
