@@ -80,8 +80,7 @@ fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "progress": row.get::<Option<f64>, _>("progress"),
         "error": row.get::<Option<String>, _>("error"),
         "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-        "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
-        "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
+        "views": row.get::<Option<i64>, _>("views"),
         "share_url": share_url,
     })
 }
@@ -91,7 +90,7 @@ struct ListOptions {
     limit: Option<i64>,
 }
 
-/// List the unexpired jobs created with the caller's API key, newest first.
+/// List the jobs and clips created with the caller's API key, newest first.
 async fn list(
     State(app): State<App>,
     ApiKey(key): ApiKey,
@@ -99,12 +98,15 @@ async fn list(
 ) -> ApiResult {
     let rows = sqlx::query(
         r#"
-        SELECT id, state, mode, phase, progress, error,
-               created_at, finished_at, expires_at,
-               title, url, start_ms, end_ms
+        SELECT id, state, phase, progress, error, NULL::bigint AS views,
+               mode, title, url, start_ms, end_ms, created_at
         FROM jobs
         WHERE key_id = $1
-          AND (expires_at IS NULL OR expires_at > now())
+        UNION ALL
+        SELECT id, 'completed'::text, 'completed'::text, 100::double precision, NULL::text, views,
+               mode, title, url, start_ms, end_ms, created_at
+        FROM clips
+        WHERE key_id = $1
         ORDER BY created_at DESC, id
         LIMIT $2
         "#,
@@ -131,13 +133,20 @@ async fn list(
 /// Delete a clip, or cancel it: the worker stops when a running job disappears.
 /// Quotas still count it.
 async fn delete(State(app): State<App>, ApiKey(key): ApiKey, Path(id): Path<Uuid>) -> ApiResult {
-    let deleted = sqlx::query("DELETE FROM jobs WHERE id = $1 AND key_id = $2")
-        .bind(id)
-        .bind(key)
-        .execute(&app.pool)
-        .await
-        .map_err(internal)?
-        .rows_affected();
+    let mut deleted = 0;
+    // In this order, because finishing a job replaces it with a clip.
+    for query in [
+        "DELETE FROM jobs WHERE id = $1 AND key_id = $2",
+        "DELETE FROM clips WHERE id = $1 AND key_id = $2",
+    ] {
+        deleted += sqlx::query(query)
+            .bind(id)
+            .bind(key)
+            .execute(&app.pool)
+            .await
+            .map_err(internal)?
+            .rows_affected();
+    }
     if deleted == 0 {
         return Err(error(StatusCode::NOT_FOUND, "job not found"));
     }

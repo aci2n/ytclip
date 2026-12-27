@@ -2,7 +2,7 @@
 
 A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
-Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire one year after completion by default; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
+Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it while the clip exists. Jobs can be listed and deleted only with the key that created them. Clips have no expiry date; see [storage](#storage). Failed jobs are removed after seven days, when another job is submitted. Revoking a creation key does not revoke existing share links.
 
 ## Development
 
@@ -41,20 +41,20 @@ make run RUN_ARGS='key revoke KEY_UUID'
 Everything under `/c` is public; everything under `/api` requires an API key.
 
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
-- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has its state, phase, nullable percentage, timestamps, error, share URL, mode, `title`, source `url`, `start_ms` and `end_ms`.
+- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's jobs and clips, newest first (at most 100). Each has its state, phase, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
-- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
+- `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
-Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs, or deleting another key's job; `408` or `413` for slow or large request bodies; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
+Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another key's job; `408` or `413` for slow or large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
 
 Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Each job uses one yt-dlp invocation with a duration/live-source filter before downloading. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
 ## Configuration
 
-All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. Stored clips count against `MAX_STORAGE_BYTES` until they expire or are deleted; once it is full, new clips are refused with `429`. Each admitted job reserves one maximum-size clip against global storage capacity until it finishes or fails.
+All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. `MAX_STORAGE_BYTES` must be at least `MAX_CLIP_BYTES`.
 
 | Variable | Default |
 |---|---:|
@@ -62,7 +62,6 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `DATABASE_URL` / `DATABASE_URL_FILE` | required; file takes precedence |
 | `ACTIVE_DOWNLOADS` | 1 |
 | `MAX_CLIP_SECONDS` | 120 |
-| `CLIP_TTL_DAYS` | 365; applies to clips completed afterwards |
 | `MAX_CLIP_BYTES` | 100000000 |
 | `JOB_TIMEOUT_SECONDS` | 900 |
 | `MAX_DOWNLOADS` | 16, at most half for one clip |
@@ -76,6 +75,21 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each job |
 
 Keys are checked before the request body is read. At most four submissions enter admission concurrently; others wait up to one second. Keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg 8.1 and later downloads in 10 MB requests, because YouTube throttles longer ones; in tests this was about four times faster. The server detects support. The image therefore uses Debian testing, whose security fixes can arrive later than in the stable release; rebuild it regularly. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
+
+## Storage
+
+A running job is a row in `jobs`. When it finishes, one transaction replaces it with a row in `clips` with the same ID, stores the media in `clip_chunks`, and deletes other clips if the total exceeds `MAX_STORAGE_BYTES`:
+
+1. Clips of keys with nothing created or viewed for 90 days go first.
+2. Then the keys that store the most lose their least recently viewed clips.
+
+A key in use therefore never loses clips that fit in an equal share of the storage, and can use more while there is room. Views only decide which of a key's own clips stay, so reloading pages does not gain it space. There is no background cleanup, and storage never blocks new clips.
+
+Opening a share page counts as a view, except for the link previews of chat apps, which are recognized by user agent. Reloads count again.
+
+PostgreSQL reuses the space of deleted clips only after vacuuming, which is configured to run early for `clip_chunks`. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
+
+Keys also take turns in the job queue, so one key with many queued jobs does not hold up the others.
 
 ## Image build and push
 
@@ -92,7 +106,7 @@ is performed by this repository's build/push targets.
 
 ### Wiping the deployed database
 
-All earlier migrations were combined into one, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history and API keys, and starts it with empty tables:
+The migrations were combined into one again when clips got their own table, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history and API keys, and starts it with empty tables:
 
 ```
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'

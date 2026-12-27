@@ -46,7 +46,7 @@ impl Format {
         FORMATS.iter().find(|format| format.mode == mode)
     }
 
-    /// The format of a row from the jobs table.
+    /// The format of a job or clip row.
     pub fn of(row: &sqlx::postgres::PgRow) -> &'static Self {
         Self::find(sqlx::Row::get(row, "mode")).expect("mode allowed by the database")
     }

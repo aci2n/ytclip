@@ -3,7 +3,7 @@ use crate::{
     auth,
     config::Config,
     downloads::Downloads,
-    worker,
+    storage, worker,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -131,13 +131,31 @@ async fn check_api(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     lock.rollback().await.unwrap();
 
+    // Submitting also removes outdated rows.
+    for outdated in [
+        "INSERT INTO submissions VALUES (gen_random_uuid(), $1, 9999999, now() - INTERVAL '25 hours')",
+        "INSERT INTO jobs(id,key_id,url,start_ms,end_ms,mode,state,failed_at)
+         VALUES (gen_random_uuid(), $1, '', 0, 1, 'video', 'failed', now() - INTERVAL '8 days')",
+    ] {
+        sqlx::query(outdated)
+            .bind(key)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let response = router.clone().oneshot(submit(true)).await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let rows: (i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM submissions), (SELECT count(*) FROM jobs)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, (1, 1));
     let value: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(id.get_version_num(), 4);
-    // Keys list only their own unexpired jobs, newest first.
+    // Keys list only their own jobs, newest first.
     let other = "c".repeat(64);
     let other_key = Uuid::new_v4();
     sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'other',$2)")
@@ -146,18 +164,17 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let [newer, expired, foreign] = [(); 3].map(|_| Uuid::new_v4());
-    for (job, owner, lifetime) in [(newer, key, 1), (expired, key, -1), (foreign, other_key, 1)] {
+    let [newer, foreign] = [(); 2].map(|_| Uuid::new_v4());
+    for (job, owner) in [(newer, key), (foreign, other_key)] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id,created_at,expires_at)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id,created_at)
             VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'failed', $2,
-                    now() + INTERVAL '1 minute', now() + $3 * INTERVAL '1 hour')
+                    now() + INTERVAL '1 minute')
             "#,
         )
         .bind(job)
         .bind(owner)
-        .bind(lifetime)
         .execute(&pool)
         .await
         .unwrap();
@@ -232,10 +249,10 @@ async fn check_api(pool: PgPool) {
             .await
             .unwrap()
             .status(),
-        StatusCode::CONFLICT
+        StatusCode::NOT_FOUND
     );
     // Two whole chunks and a partial one.
-    let content: Vec<u8> = (0..2 * worker::CHUNK_BYTES + 10)
+    let content: Vec<u8> = (0..2 * storage::CHUNK_BYTES + 10)
         .map(|i| (i % 251) as u8)
         .collect();
     let size = content.len();
@@ -243,13 +260,13 @@ async fn check_api(pool: PgPool) {
     worker::mark_failed(&pool, id, "ambiguous commit")
         .await
         .unwrap();
-    let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE id=$1")
         .bind(id)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(state, "completed");
-    let chunk = worker::CHUNK_BYTES;
+    assert_eq!(jobs, 0);
+    let chunk = storage::CHUNK_BYTES;
     for (range, expected) in [
         ("bytes=2-5".into(), 2..6),
         ("bytes=-3".into(), size - 3..size),
@@ -331,9 +348,15 @@ async fn check_api(pool: PgPool) {
     let jobs = value["jobs"].as_array().unwrap();
     let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
     assert_eq!(job["share_url"], format!("/c/{id}"));
+    assert_eq!(
+        (&job["state"], &job["title"]),
+        (&"completed".into(), &"Example".into())
+    );
+    assert_eq!(job["views"], 0);
     // The share page shows the title, an image and the source.
-    let page = |id: Uuid| {
+    let page = |id: Uuid, agent: &str| {
         let request = Request::get(format!("/c/{id}"))
+            .header("user-agent", agent)
             .body(Body::empty())
             .unwrap();
         let router = router.clone();
@@ -345,7 +368,27 @@ async fn check_api(pool: PgPool) {
             (status, String::from_utf8(body.to_vec()).unwrap())
         }
     };
-    let (status, html) = page(id).await;
+    let viewed = "SELECT views, last_viewed_at FROM clips WHERE id=$1";
+    type Viewed = (i64, chrono::DateTime<chrono::Utc>);
+    let before: Viewed = sqlx::query_as(viewed)
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    page(id, "TelegramBot").await;
+    let previewed: Viewed = sqlx::query_as(viewed)
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(previewed, before);
+    let (status, html) = page(id, "Firefox").await;
+    let after: Viewed = sqlx::query_as(viewed)
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(after.0 == 1 && after.1 > before.1);
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<h1>Example</h1>"));
     assert!(html.contains("00:00–00:01 from"));
@@ -368,7 +411,10 @@ async fn check_api(pool: PgPool) {
             assert_eq!(&body[..], b"image");
         }
     }
-    assert_eq!(page(Uuid::new_v4()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        page(Uuid::new_v4(), "Firefox").await.0,
+        StatusCode::NOT_FOUND
+    );
     let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
     let results = futures_util::future::join_all(futures).await;
     assert_eq!(
@@ -391,7 +437,7 @@ async fn check_api(pool: PgPool) {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
-    sqlx::query("UPDATE jobs SET expires_at=now()-interval '1 second' WHERE id=$1")
+    sqlx::query("DELETE FROM clips WHERE id=$1")
         .bind(id)
         .execute(&pool)
         .await
@@ -405,10 +451,6 @@ async fn check_api(pool: PgPool) {
             .status(),
         StatusCode::NOT_FOUND
     );
-    sqlx::query("DELETE FROM jobs WHERE expires_at<=now()")
-        .execute(&pool)
-        .await
-        .unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM clip_chunks")
             .fetch_one(&pool)
@@ -416,5 +458,91 @@ async fn check_api(pool: PgPool) {
             .unwrap(),
         0
     );
-    worker::tests::test_queue(pool).await;
+    check_storage(&pool, key, other_key).await;
+    worker::tests::test_queue(pool, key, other_key).await;
+}
+
+/// Storage is shared fairly by the keys in use.
+async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
+    let unused = Uuid::new_v4();
+    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'unused','')")
+        .bind(unused)
+        .execute(pool)
+        .await
+        .unwrap();
+    // The last value is how many days ago the clip was viewed.
+    let clips = [
+        (a, 30, 0),
+        (a, 20, 7),
+        (a, 40, 26),
+        (b, 25, 1),
+        (b, 10, 47),
+        (unused, 15, 200),
+    ];
+    let ids = clips.map(|_| Uuid::new_v4());
+    for (id, (key, bytes, days)) in ids.iter().zip(clips) {
+        sqlx::query(
+            r#"
+            INSERT INTO clips(id,key_id,url,start_ms,end_ms,mode,bytes,created_at,last_viewed_at)
+            VALUES ($1, $2, '', 0, 1, 'audio', $3, now(), now() - make_interval(days => $4))
+            "#,
+        )
+        .bind(id)
+        .bind(key)
+        .bind(bytes)
+        .bind(days)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    for (limit, kept) in [
+        (140, vec![0, 1, 2, 3, 4, 5]),
+        // The unused key goes first, even though it stores the least.
+        (139, vec![0, 1, 2, 3, 4]),
+        // Then the key that stores the most, starting with its oldest view.
+        (100, vec![0, 1, 3, 4]),
+        (60, vec![0, 3]),
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        storage::make_room(&mut tx, limit).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM clips")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        let mut expected: Vec<Uuid> = kept.into_iter().map(|i| ids[i]).collect();
+        left.sort();
+        expected.sort();
+        assert_eq!(left, expected, "limit {limit}");
+    }
+    // Publishing makes room by itself.
+    let id = Uuid::new_v4();
+    let insert =
+        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'',0,1,'audio',$2)";
+    sqlx::query(insert)
+        .bind(id)
+        .bind(b)
+        .execute(pool)
+        .await
+        .unwrap();
+    let path = std::env::temp_dir().join(id.to_string());
+    tokio::fs::write(&path, [0; 20]).await.unwrap();
+    let clip = storage::Clip {
+        path,
+        thumbnail: None,
+    };
+    storage::publish(pool, id, &clip, 50).await.unwrap();
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM clips ORDER BY bytes")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(left, [id, ids[0]]);
+    // A job deleted meanwhile must not become a clip.
+    let cancelled = storage::publish(pool, Uuid::new_v4(), &clip, 50).await;
+    assert!(cancelled.is_err());
+    tokio::fs::remove_file(clip.path).await.unwrap();
+    sqlx::query("DELETE FROM clips")
+        .execute(pool)
+        .await
+        .unwrap();
 }

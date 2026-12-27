@@ -1,0 +1,96 @@
+//! Stores finished clips and makes room for new ones.
+use crate::failure::Failure;
+use sqlx::{PgConnection, PgPool};
+use std::path::PathBuf;
+use tokio::io::AsyncReadExt;
+use uuid::Uuid;
+
+/// Clips are stored in chunks of this size. Changing it breaks stored clips.
+pub const CHUNK_BYTES: usize = 1024 * 1024;
+
+pub struct Clip {
+    pub path: PathBuf,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+/// Replace a job with its finished clip, atomically.
+pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result<(), Failure> {
+    let mut file = tokio::fs::File::open(&clip.path).await?;
+    let size = file.metadata().await?.len() as i64;
+    let mut tx = pool.begin().await?;
+    let published = sqlx::query(
+        r#"
+        WITH job AS (DELETE FROM jobs WHERE id = $1 RETURNING *)
+        INSERT INTO clips(id, key_id, url, start_ms, end_ms, mode, title, created_at,
+                          bytes, thumbnail)
+        SELECT id, key_id, url, start_ms, end_ms, mode, title, created_at, $2, $3
+        FROM job
+        "#,
+    )
+    .bind(id)
+    .bind(size)
+    .bind(&clip.thumbnail)
+    .execute(&mut *tx)
+    .await?;
+    if published.rows_affected() == 0 {
+        return Err(Failure::new("The clip was cancelled"));
+    }
+    for n in 0.. {
+        let mut chunk = Vec::with_capacity(CHUNK_BYTES);
+        (&mut file)
+            .take(CHUNK_BYTES as u64)
+            .read_to_end(&mut chunk)
+            .await?;
+        if chunk.is_empty() {
+            break;
+        }
+        sqlx::query("INSERT INTO clip_chunks(clip_id,n,content) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(n)
+            .bind(chunk)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let deleted = make_room(&mut tx, limit).await?;
+    tx.commit().await?;
+    if deleted > 0 {
+        tracing::info!(deleted, "deleted clips to make room");
+    }
+    Ok(())
+}
+
+/// Delete clips until the rest fit in `limit` bytes.
+///
+/// Clips of keys unused for 90 days go first, then those of the keys that store
+/// the most. Each key keeps its most recently viewed clips. A key in use never
+/// loses clips that fit in an equal share of the storage.
+pub async fn make_room(tx: &mut PgConnection, limit: i64) -> Result<u64, sqlx::Error> {
+    // Clips published at the same time must see each other.
+    sqlx::query("SELECT pg_advisory_xact_lock(789633)")
+        .execute(&mut *tx)
+        .await?;
+    let deleted = sqlx::query(
+        r#"
+        WITH per_key AS (
+            SELECT id, bytes,
+                   max(last_viewed_at) OVER (PARTITION BY key_id)
+                       < now() - INTERVAL '90 days' AS inactive,
+                   -- What the key needs to keep this clip and those viewed later.
+                   sum(bytes) OVER (
+                       PARTITION BY key_id ORDER BY last_viewed_at DESC, id
+                   ) AS key_total
+            FROM clips
+        ), ranked AS (
+            SELECT id, sum(bytes) OVER (ORDER BY inactive, key_total, id) AS total
+            FROM per_key
+        )
+        DELETE FROM clips
+        USING ranked
+        WHERE clips.id = ranked.id AND total > $1
+        "#,
+    )
+    .bind(limit)
+    .execute(tx)
+    .await?;
+    Ok(deleted.rows_affected())
+}

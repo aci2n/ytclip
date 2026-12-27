@@ -8,7 +8,7 @@ Components:
 - stores "jobs" in a postgresql db
 - the url reports download progress
 - stores downloaded clips inside the postgresql db
-- keeps clips for a year (configurable), with a gc job (in-process)
+- keeps clips until space is needed, then deletes them fairly across API keys, without manual management
 - allow video+audio and audio-only exports
 - optional server-managed YouTube session via a YouTube-only Netscape cookie file in a mounted host directory. Application API keys are separate (see access decisions below).
 - codecs: h264 and aac for video, opus for audio only
@@ -55,22 +55,22 @@ Requirements:
 
 ## Access, sharing, and abuse limits
 - API keys are required for creating jobs and for listing or deleting the jobs created with that key. Completed clips and their share pages are public through unguessable UUID v4 links; no public job listing.
-- anyone holding a clip link may download it until expiry. No additional signing/encryption or key is required for sharing.
+- anyone holding a clip link may download it while the clip exists. No additional signing/encryption or key is required for sharing.
 - keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME`, `ytclip key list` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
 - initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed, cancelled and deleted jobs still count toward submission/duration quotas. Name the reached quota in the response.
 - authenticate before reading request bodies, and limit bodies to 16 KiB and 10 seconds. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
 - limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
-- global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 16 concurrent public downloads, at most half of them for one clip. Reserve the maximum output size per admitted pending job.
+- global configurable defaults: 100 pending jobs, 10 GB of stored clips, 16 concurrent public downloads, at most half of them for one clip.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
 - do not expose API-key information on share pages. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
 
 ## API and media
 - everything under /c is public; everything under /api requires an API key.
 - POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and an optional title. Return HTTP 202 with the UUID.
-- GET /api/jobs lists the unexpired jobs of the caller's API key, newest first, including the optional client-supplied title and the source URL.
+- GET /api/jobs lists the jobs and clips of the caller's API key, newest first, including the optional client-supplied title and the source URL.
 - DELETE /api/jobs/{id} deletes a job created with the caller's key. Its links stop working; a running job is cancelled.
-- GET /c/{id} is the public share page: a player, expiry and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg. Show the source video's URL, linked at the start time, and the clip's timestamps.
+- GET /c/{id} is the public share page: a player and link-preview metadata (absolute URLs need PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg. Show the source video's URL, linked at the start time, and the clip's timestamps. Opening it counts a view and updates the last-viewed date, except for link-preview bots.
 - GET /c/{id}/clip.mp4 (or clip.opus) is used by the share page and link previews, not linked from the userscript. It returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
 - video output: H.264 video plus AAC audio in MP4 (.mp4), which play on most devices; audio-only output: Ogg Opus (.opus). Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
@@ -79,8 +79,9 @@ Requirements:
 - limits are configurable: 1 active job, 120 requested seconds, 100,000,000 bytes per result, 900 seconds execution timeout (queue time excluded).
 - use yt-dlp subprocess arguments without a shell, with isolated temporary directories and ambient configuration disabled. Use one extraction/download invocation per job with a duration and live-source filter. Limit yt-dlp/FFmpeg network waits to 20 seconds, use two yt-dlp retries with backoff and a one-second extraction request delay. Split FFmpeg downloads into 10 MB requests when the installed version supports it. Limit FFmpeg codec threads to two and apply an emergency output size cap above the accepted clip limit. Include FFmpeg/FFprobe, supported JS runtime, and yt-dlp challenge-solver dependencies in the image.
 - report known failures to the key's owner as fixed messages; keep raw errors in the logs.
-- use PostgreSQL as durable queue and clip storage, with clips in 1 MiB chunks. Publish clip bytes and completed status atomically. A late failure must never overwrite a completed state.
-- successful clips expire 365 days after completion by default (CLIP_TTL_DAYS); failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
+- use PostgreSQL as durable queue and clip storage, with clips in 1 MiB chunks. Keep jobs (work) and clips (results) in separate tables; publishing atomically replaces a job with a clip of the same ID. A late failure must not affect a published clip.
+- clips have no expiry. After publishing, in the same transaction, delete clips until the total fits MAX_STORAGE_BYTES: first those of keys with nothing created or viewed for 90 days, then the least recently viewed clips of the keys that store the most. An active key never loses clips that fit in an equal share of the storage. Views must not affect other keys' clips beyond keeping a key active.
+- storage never blocks submissions. Keys take turns in the queue. Submitting removes failed jobs after seven days and submissions after 24 hours; there is no gc job.
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation

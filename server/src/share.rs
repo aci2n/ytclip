@@ -3,14 +3,13 @@ use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,
     model,
-    worker::CHUNK_BYTES,
+    storage::CHUNK_BYTES,
 };
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
 };
-use chrono::{DateTime, Utc};
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -18,15 +17,33 @@ const POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+/// Whether a request comes from a chat app or crawler rather than a person.
+fn is_preview(headers: &HeaderMap) -> bool {
+    let agent = headers
+        .get("user-agent")
+        .and_then(|agent| agent.to_str().ok());
+    let agent = agent.unwrap_or_default().to_lowercase();
+    ["bot", "whatsapp", "facebookexternalhit"]
+        .iter()
+        .any(|name| agent.contains(name))
+}
+
+pub async fn page(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let row = sqlx::query(
         r#"
-        SELECT mode, expires_at, title, url, start_ms, end_ms, thumbnail IS NOT NULL AS has_image
-        FROM jobs
-        WHERE id = $1 AND state = 'completed' AND expires_at > now()
+        UPDATE clips
+        SET views = views + $2::int,
+            last_viewed_at = CASE WHEN $2 THEN now() ELSE last_viewed_at END
+        WHERE id = $1
+        RETURNING mode, title, url, start_ms, end_ms, thumbnail IS NOT NULL AS has_image
         "#,
     )
     .bind(id)
+    .bind(!is_preview(&headers))
     .fetch_optional(&app.pool)
     .await
     .map_err(internal)?;
@@ -37,7 +54,6 @@ pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respon
                 id,
                 title.as_deref().unwrap_or("Shared clip"),
                 Format::of(&row),
-                row.get("expires_at"),
                 row.get("has_image"),
                 &Source {
                     url: row.get("url"),
@@ -49,7 +65,7 @@ pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respon
             (StatusCode::OK, html)
         }
         None => {
-            let text = "<p>This clip is not ready, was deleted or has expired.</p>";
+            let text = "<p>This clip is not ready or was deleted.</p>";
             (
                 StatusCode::NOT_FOUND,
                 document("Clip not available", "", text),
@@ -60,13 +76,12 @@ pub async fn page(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respon
 }
 
 pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
-    let image: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT thumbnail FROM jobs WHERE id = $1 AND thumbnail IS NOT NULL AND expires_at > now()",
-    )
-    .bind(id)
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(internal)?;
+    let image: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT thumbnail FROM clips WHERE id = $1 AND thumbnail IS NOT NULL")
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(internal)?;
     let image = image.ok_or_else(|| error(StatusCode::NOT_FOUND, "image not found"))?;
     Ok(([("content-type", "image/jpeg")], image).into_response())
 }
@@ -77,27 +92,17 @@ pub async fn clip(
     Path((id, file)): Path<(Uuid, String)>,
     headers: HeaderMap,
 ) -> ApiResult {
-    let row = sqlx::query(
-        r#"
-        SELECT state, mode, clip_bytes
-        FROM jobs
-        WHERE id = $1
-          AND (expires_at IS NULL OR expires_at > now())
-        "#,
-    )
-    .bind(id)
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(internal)?
-    .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip not found"))?;
+    let row = sqlx::query("SELECT mode, bytes FROM clips WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip not found"))?;
     let format = Format::of(&row);
     if file != format.clip_file() {
         return Err(error(StatusCode::NOT_FOUND, "clip not found"));
     }
-    if row.get::<String, _>("state") != "completed" {
-        return Err(error(StatusCode::CONFLICT, "clip is not ready"));
-    }
-    let size = row.get::<i64, _>("clip_bytes") as u64;
+    let size = row.get::<i64, _>("bytes") as u64;
     let Some(slot) = app.downloads.acquire(id) else {
         return Ok(too_many(5, "download capacity reached"));
     };
@@ -142,7 +147,7 @@ pub async fn clip(
             let bytes: Vec<u8> = tokio::time::timeout_at(
                 deadline,
                 sqlx::query_scalar(
-                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE job_id=$1 AND n=$2",
+                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE clip_id=$1 AND n=$2",
                 )
                 .bind(id)
                 .bind((offset / chunk) as i32)
@@ -154,7 +159,7 @@ pub async fn clip(
             .map_err(std::io::Error::other)?
             .map_err(std::io::Error::other)?;
             if bytes.len() != count as usize {
-                return Err(std::io::Error::other("clip expired during download"));
+                return Err(std::io::Error::other("clip deleted during download"));
             }
             Ok(Some((bytes, (offset + count, slot))))
         }
@@ -215,7 +220,6 @@ fn clip_page(
     id: Uuid,
     title: &str,
     format: &Format,
-    expires: DateTime<Utc>,
     has_image: bool,
     source: &Source,
     public_url: Option<&str>,
@@ -224,7 +228,6 @@ fn clip_page(
     let kind = if format.is_audio() { "audio" } else { "video" };
     let content_type = format.content_type;
     let clip = format.clip_url(id);
-    let expires = expires.format("%-d %B %Y, %H:%M UTC");
     let range = format!(
         "{}–{}",
         timestamp(source.start_ms),
@@ -263,12 +266,12 @@ fn clip_page(
     <meta property="og:site_name" content="ytclip">
     <meta property="og:type" content="website">
     <meta property="og:title" content="{title}">
-    <meta property="og:description" content="{range}. Available until {expires}">{media}"#
+    <meta property="og:description" content="{range}">{media}"#
     );
     let body = format!(
         r#"<{kind} controls preload="metadata"{poster} src="{clip}"></{kind}>
     <p>{range} from <a href="{source_url}" rel="noopener noreferrer">{source_url}</a></p>
-    <p>Available until {expires}. <a href="{clip}" download>Download</a></p>"#
+    <p><a href="{clip}" download>Download</a></p>"#
     );
     document(&title, &metadata, &body)
 }
@@ -333,7 +336,6 @@ mod tests {
             Uuid::nil(),
             "\"><script>alert('x')</script>&",
             Format::find("audio").unwrap(),
-            DateTime::UNIX_EPOCH,
             false,
             &Source {
                 url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
@@ -351,6 +353,22 @@ mod tests {
         assert!(page.contains(&format!(r#"href="{source}""#)));
         assert!(page.contains(&format!(">{source}</a>")));
         assert!(!page.contains("image.jpg"));
-        assert!(page.contains("1 January 1970, 00:00 UTC"));
+    }
+
+    #[test]
+    fn link_previews_are_not_views() {
+        for (agent, preview) in [
+            ("TelegramBot (like TwitterBot)", true),
+            ("WhatsApp/2.23.20.0", true),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0",
+                false,
+            ),
+        ] {
+            let headers =
+                HeaderMap::from_iter([("user-agent".parse().unwrap(), agent.parse().unwrap())]);
+            assert_eq!(is_preview(&headers), preview, "{agent}");
+        }
+        assert!(!is_preview(&HeaderMap::new()));
     }
 }

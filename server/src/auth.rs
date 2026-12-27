@@ -109,20 +109,30 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     };
 
     let mut tx = app.pool.begin().await.map_err(internal)?;
-    // Serialize admissions globally: queue/storage limits must hold across keys.
+    // Serialize admissions globally: queue limits must hold across keys.
     sqlx::query("SELECT pg_advisory_xact_lock(789632)")
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    // Recheck under a row lock so revocation cannot race with submission.
+    // Recheck under a row lock so revocation cannot race with submission. The
+    // weaker lock does not wait for clips being stored, which reference the key.
     sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM api_keys WHERE id = $1 AND NOT revoked FOR UPDATE",
+        "SELECT id FROM api_keys WHERE id = $1 AND NOT revoked FOR NO KEY UPDATE",
     )
     .bind(key)
     .fetch_optional(&mut *tx)
     .await
     .map_err(internal)?
     .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))?;
+    for outdated in [
+        "DELETE FROM submissions WHERE created_at < now() - INTERVAL '24 hours'",
+        "DELETE FROM jobs WHERE failed_at < now() - INTERVAL '7 days'",
+    ] {
+        sqlx::query(outdated)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    }
     let usage = sqlx::query(
         r#"
         SELECT COUNT(*) FILTER (
@@ -131,7 +141,6 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
         COALESCE(SUM(duration_ms), 0)::bigint AS duration
         FROM submissions
         WHERE key_id = $1
-          AND created_at > now() - INTERVAL '24 hours'
         "#,
     )
     .bind(key)
@@ -172,15 +181,7 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-    let used: i64 = sqlx::query_scalar("SELECT COALESCE(sum(clip_bytes),0)::bigint FROM jobs")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(internal)?;
-    // Reserve a maximum-sized output for every admitted job.
-    if queued >= app.config.max_pending_jobs
-        || used.saturating_add((queued + 1).saturating_mul(app.config.clip_bytes as i64))
-            > app.config.storage_bytes
-    {
+    if queued >= app.config.max_pending_jobs {
         return Ok(too_many(60, "server capacity reached"));
     }
     let id = Uuid::new_v4();

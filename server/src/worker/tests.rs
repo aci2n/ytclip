@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 use tokio::process::Command;
 
 #[test]
@@ -22,7 +23,7 @@ fn arguments_keep_safety_filters() {
     assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
-pub(crate) async fn test_queue(pool: PgPool) {
+pub(crate) async fn test_queue(pool: PgPool, key: Uuid, other: Uuid) {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     tokio::fs::create_dir(&root).await.unwrap();
@@ -101,11 +102,12 @@ esac
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state)
-        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running')
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id)
+        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running', $2)
         "#,
     )
     .bind(stale)
+    .bind(key)
     .execute(&pool)
     .await
     .unwrap();
@@ -114,48 +116,78 @@ esac
         .execute(&pool)
         .await
         .unwrap();
+    // Keys take turns, however many jobs one of them queues first.
+    let queued = [key, key, key, other, other].map(|key| (Uuid::new_v4(), key));
+    for (minute, (id, key)) in queued.iter().enumerate() {
+        sqlx::query(
+            r#"
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,created_at)
+            VALUES ($1, '', 0, 1000, 'video', $2, now() + make_interval(mins => $3))
+            "#,
+        )
+        .bind(id)
+        .bind(key)
+        .bind(minute as i32)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for expected in [0, 3, 1, 4, 2] {
+        let job = next_job(&pool).await.unwrap().unwrap();
+        assert_eq!(job.id, queued[expected].0);
+    }
+    assert!(next_job(&pool).await.unwrap().is_none());
+    sqlx::query("DELETE FROM jobs WHERE id<>$1")
+        .bind(stale)
+        .execute(&pool)
+        .await
+        .unwrap();
     for mode in ["video", "audio"] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode)
-            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2, $3)
             "#,
         )
         .bind(Uuid::new_v4())
         .bind(mode)
+        .bind(key)
         .execute(&pool)
         .await
         .unwrap();
     }
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode)
-        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video')
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video', $2)
         "#,
     )
     .bind(Uuid::new_v4())
+    .bind(key)
     .execute(&pool)
     .await
     .unwrap();
     let rejected = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode)
-        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video')
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video', $2)
         "#,
     )
     .bind(rejected)
+    .bind(key)
     .execute(&pool)
     .await
     .unwrap();
     let cancelled = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at)
-        VALUES ($1,'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour')
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at,key_id)
+        VALUES ($1,'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour', $2)
         "#,
     )
     .bind(cancelled)
+    .bind(key)
     .execute(&pool)
     .await
     .unwrap();
@@ -198,24 +230,15 @@ esac
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         loop {
-            let running: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM jobs WHERE state='running' AND id<>$1",
-            )
-            .bind(stale)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            let running: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='running' AND id<>$1")
+                    .bind(stale)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             assert!(running <= 1);
 
-            let inconsistent: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM jobs j JOIN clip_chunks c ON c.job_id=j.id WHERE state<>'completed'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(inconsistent, 0);
-
-            let complete: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='completed'")
+            let complete: i64 = sqlx::query_scalar("SELECT count(*) FROM clips")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -252,12 +275,10 @@ esac
     );
     let complete: bool = sqlx::query_scalar(
         r#"
-        SELECT bool_and(expires_at = finished_at + INTERVAL '365 days')
-            AND bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(clip_bytes = (
-            SELECT sum(octet_length(content)) FROM clip_chunks WHERE job_id = id
+        SELECT bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(bytes = (
+            SELECT sum(octet_length(content)) FROM clip_chunks WHERE clip_id = id
         ))
-        FROM jobs
-        WHERE state = 'completed'
+        FROM clips
         "#,
     )
     .fetch_one(&pool)
@@ -274,6 +295,6 @@ pub(crate) async fn test_publish(pool: &PgPool, id: Uuid, content: &[u8]) {
         path,
         thumbnail: Some(b"image".to_vec()),
     };
-    publish(pool, id, &clip, 365).await.unwrap();
+    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
     tokio::fs::remove_file(clip.path).await.unwrap();
 }

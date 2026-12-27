@@ -2,19 +2,13 @@ use crate::{
     config::Config,
     failure::Failure,
     media::{self, Format},
+    storage::{self, Clip},
     subprocess::{self, Download, Status},
 };
 use sqlx::{postgres::PgRow, PgPool, Row};
-use std::{
-    convert::Infallible,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
-use tokio::{io::AsyncReadExt, sync::watch};
+use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
+use tokio::sync::watch;
 use uuid::Uuid;
-/// Clips are stored in chunks of this size. Changing it breaks stored clips.
-pub const CHUNK_BYTES: usize = 1024 * 1024;
 
 struct Job {
     id: Uuid,
@@ -154,11 +148,6 @@ async fn check_size(path: &Path, limit: u64) -> Result<(), Failure> {
     Ok(())
 }
 
-struct Clip {
-    path: PathBuf,
-    thumbnail: Option<Vec<u8>>,
-}
-
 /// Download, trim and verify a clip.
 async fn create(
     job: &Job,
@@ -224,53 +213,34 @@ async fn create(
     Ok(Clip { path, thumbnail })
 }
 
-/// Publish the clip and its completed state atomically.
-async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, days: i32) -> Result<(), Failure> {
-    sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    let mut file = tokio::fs::File::open(&clip.path).await?;
-    let mut size = 0;
-    let mut tx = pool.begin().await?;
-    for n in 0.. {
-        let mut chunk = Vec::with_capacity(CHUNK_BYTES);
-        (&mut file)
-            .take(CHUNK_BYTES as u64)
-            .read_to_end(&mut chunk)
-            .await?;
-        if chunk.is_empty() {
-            break;
-        }
-        size += chunk.len() as i64;
-        sqlx::query("INSERT INTO clip_chunks(job_id,n,content) VALUES ($1,$2,$3)")
-            .bind(id)
-            .bind(n)
-            .bind(chunk)
-            .execute(&mut *tx)
-            .await?;
-    }
-    sqlx::query(
+/// Start the next job. Keys take turns, and each key's jobs run in order.
+async fn next_job(pool: &PgPool) -> Result<Option<Job>, sqlx::Error> {
+    let row = sqlx::query(
         r#"
+        WITH next AS (
+            SELECT jobs.id, key_id
+            FROM jobs
+            JOIN api_keys ON api_keys.id = key_id
+            WHERE state = 'queued'
+            ORDER BY last_served_at, created_at
+            LIMIT 1
+            FOR UPDATE OF jobs SKIP LOCKED
+        ), served AS (
+            UPDATE api_keys
+            SET last_served_at = now()
+            FROM next
+            WHERE api_keys.id = next.key_id
+        )
         UPDATE jobs
-        SET state = 'completed',
-            phase = 'completed',
-            progress = 100,
-            clip_bytes = $2,
-            thumbnail = $3,
-            finished_at = now(),
-            expires_at = now() + make_interval(days => $4)
-        WHERE id = $1
+        SET state = 'running', phase = 'extracting'
+        FROM next
+        WHERE jobs.id = next.id
+        RETURNING jobs.*
         "#,
     )
-    .bind(id)
-    .bind(size)
-    .bind(&clip.thumbnail)
-    .bind(days)
-    .execute(&mut *tx)
+    .fetch_optional(pool)
     .await?;
-    tx.commit().await?;
-    Ok(())
+    Ok(row.map(Job::from))
 }
 
 async fn process(
@@ -287,7 +257,11 @@ async fn process(
         clip = create(job, dir, downloader, config, &status) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
-    publish(pool, job.id, &clip, config.clip_days).await
+    sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
+        .bind(job.id)
+        .execute(pool)
+        .await?;
+    storage::publish(pool, job.id, &clip, config.storage_bytes).await
 }
 
 pub async fn run(pool: PgPool, config: Arc<Config>) {
@@ -322,8 +296,7 @@ async fn run_inner(
         SET state = 'failed',
             phase = 'failed',
             error = 'server restarted during processing',
-            finished_at = now(),
-            expires_at = now()+INTERVAL '7 days'
+            failed_at = now()
         WHERE state = 'running'
         "#,
     )
@@ -334,19 +307,8 @@ async fn run_inner(
     }
     tokio::fs::create_dir_all(&base).await?;
     let mut tasks = tokio::task::JoinSet::new();
-    let mut gc = tokio::time::interval(Duration::from_secs(3600));
     loop {
-        tokio::select! {
-            _ = gc.tick() => {
-                sqlx::query("DELETE FROM jobs WHERE expires_at<=now()")
-                    .execute(&pool)
-                    .await?;
-                sqlx::query("DELETE FROM submissions WHERE created_at<now()-interval '24 hours'")
-                    .execute(&pool)
-                    .await?;
-            }
-            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
         sqlx::query("SELECT 1").execute(&mut *lock).await?;
         while let Some(result) = tasks.try_join_next() {
             result??;
@@ -354,28 +316,10 @@ async fn run_inner(
         if tasks.len() >= config.active_downloads {
             continue;
         }
-        let row = sqlx::query(
-            r#"
-            UPDATE jobs
-            SET state = 'running', phase = 'extracting'
-            WHERE id = (
-                SELECT id
-                FROM jobs
-                WHERE state = 'queued'
-                ORDER BY created_at
-                LIMIT 1
-                FOR UPDATE SKIP LOCKED
-            )
-            RETURNING *
-            "#,
-        )
-        .fetch_optional(&pool)
-        .await?;
-        if let Some(row) = row {
+        if let Some(job) = next_job(&pool).await? {
             let pool = pool.clone();
             let downloader = downloader.clone();
             let config = config.clone();
-            let job = Job::from(row);
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
                 let result = tokio::time::timeout(
@@ -397,8 +341,8 @@ async fn run_inner(
     }
 }
 
-// A timed-out or disconnected COMMIT may already have completed the job.
-// The conditional update preserves a successfully published result.
+// A timed-out or disconnected COMMIT may already have replaced the job with a
+// clip. This then does nothing.
 pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
@@ -406,8 +350,7 @@ pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<
         SET state = 'failed',
             phase = 'failed',
             error = $2,
-            finished_at = now(),
-            expires_at = now() + INTERVAL '7 days'
+            failed_at = now()
         WHERE id = $1 AND state = 'running'
         "#,
     )

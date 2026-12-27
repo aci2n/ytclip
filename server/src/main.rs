@@ -8,6 +8,7 @@ mod media;
 mod model;
 mod network;
 mod share;
+mod storage;
 mod subprocess;
 mod worker;
 

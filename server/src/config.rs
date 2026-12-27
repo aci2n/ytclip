@@ -7,7 +7,6 @@ pub struct Config {
     pub max_downloads: usize,
     pub max_clip_ms: i64,
     pub clip_bytes: u64,
-    pub clip_days: i32,
     pub job_timeout: Duration,
     pub key_jobs_per_minute: i64,
     pub key_pending_jobs: i64,
@@ -35,12 +34,11 @@ impl Config {
             }
             Ok(value)
         };
-        Ok(Self {
+        let config = Self {
             active_downloads: number("ACTIVE_DOWNLOADS", 1, 32)? as usize,
             max_downloads: number("MAX_DOWNLOADS", 16, 128)? as usize,
             max_clip_ms: number("MAX_CLIP_SECONDS", 120, 86_400)? as i64 * 1000,
             clip_bytes: number("MAX_CLIP_BYTES", 100_000_000, 1_000_000_000)?,
-            clip_days: number("CLIP_TTL_DAYS", 365, 36_500)? as i32,
             job_timeout: Duration::from_secs(number("JOB_TIMEOUT_SECONDS", 900, 86_400)?),
             key_jobs_per_minute: number("KEY_JOBS_PER_MINUTE", 5, 10_000)? as i64,
             key_pending_jobs: number("KEY_PENDING_JOBS", 20, 10_000)? as i64,
@@ -49,7 +47,11 @@ impl Config {
             storage_bytes: number("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000)? as i64,
             public_url: variable("PUBLIC_URL").map(|url| url.trim_end_matches('/').to_string()),
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
-        })
+        };
+        if config.storage_bytes < config.clip_bytes as i64 {
+            return Err("MAX_STORAGE_BYTES must fit a clip of MAX_CLIP_BYTES".into());
+        }
+        Ok(config)
     }
 }
 
@@ -73,5 +75,7 @@ mod tests {
         for invalid in ["0", "-1", "x", "86401"] {
             assert!(read(invalid).is_err());
         }
+        let small = |name: &str| (name == "MAX_STORAGE_BYTES").then(|| "1000".to_string());
+        assert!(Config::read(small).is_err());
     }
 }
