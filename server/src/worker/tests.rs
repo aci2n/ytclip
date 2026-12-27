@@ -263,7 +263,7 @@ esac
     );
     let complete: bool = sqlx::query_scalar(
         r#"
-        SELECT bool_and(clip_bytes = (
+        SELECT bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(clip_bytes = (
             SELECT sum(octet_length(content)) FROM clip_chunks WHERE job_id = id
         ))
         FROM jobs
@@ -280,6 +280,10 @@ esac
 pub(crate) async fn test_publish(pool: &PgPool, id: Uuid, content: &[u8]) {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     tokio::fs::write(&path, content).await.unwrap();
-    publish(pool, id, &path).await.unwrap();
-    tokio::fs::remove_file(path).await.unwrap();
+    let clip = Clip {
+        path,
+        thumbnail: Some(b"image".to_vec()),
+    };
+    publish(pool, id, &clip).await.unwrap();
+    tokio::fs::remove_file(clip.path).await.unwrap();
 }

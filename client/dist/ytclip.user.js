@@ -217,18 +217,6 @@ const ClipStyles = `
     border-radius: 8px;
   }
 
-  .option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .option input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-  }
-
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -448,7 +436,6 @@ const ClipStyles = `
     textContent: "Clip",
     className: "primary",
   });
-  const shareTitle = element("input", { type: "checkbox", name: "share" });
   const setup = element(
     "div",
     { className: "setup" },
@@ -488,12 +475,6 @@ const ClipStyles = `
     ),
     timeError,
     mode,
-    element(
-      "label",
-      { className: "option" },
-      shareTitle,
-      "Show the video title on the share page",
-    ),
     element(
       "div",
       { className: "actions" },
@@ -888,7 +869,6 @@ const ClipStyles = `
           ...range,
           mode: mode.value,
           title,
-          share_title: shareTitle.checked,
         },
         key,
       );

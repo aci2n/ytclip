@@ -154,14 +154,19 @@ async fn check_size(path: &Path, limit: u64) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Download, trim and verify a clip. Return the path of the finished file.
+struct Clip {
+    path: PathBuf,
+    thumbnail: Option<Vec<u8>>,
+}
+
+/// Download, trim and verify a clip.
 async fn create(
     job: &Job,
     dir: &Path,
     downloader: &str,
     config: &Config,
     status: &watch::Sender<Status>,
-) -> Result<PathBuf, Failure> {
+) -> Result<Clip, Failure> {
     let limit = config.clip_bytes;
     let seconds = job.end - job.start;
     let session = match &config.youtube_cookies {
@@ -205,16 +210,27 @@ async fn create(
         .parse::<f64>()
         .is_ok_and(|reported| job.end > reported - 1.);
     media::verify(&probe, job.format, seconds, at_end)?;
-    Ok(path)
+    let thumbnail = if job.format.is_audio() {
+        None
+    } else {
+        // A clip without a preview image is still useful.
+        media::thumbnail(&path, limit)
+            .await
+            .inspect_err(
+                |error| tracing::warn!(job_id = %job.id, detail = error.detail, "no thumbnail"),
+            )
+            .ok()
+    };
+    Ok(Clip { path, thumbnail })
 }
 
 /// Publish the clip and its completed state atomically.
-async fn publish(pool: &PgPool, id: Uuid, path: &Path) -> Result<(), Failure> {
+async fn publish(pool: &PgPool, id: Uuid, clip: &Clip) -> Result<(), Failure> {
     sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
         .bind(id)
         .execute(pool)
         .await?;
-    let mut file = tokio::fs::File::open(path).await?;
+    let mut file = tokio::fs::File::open(&clip.path).await?;
     let mut size = 0;
     let mut tx = pool.begin().await?;
     for n in 0.. {
@@ -241,6 +257,7 @@ async fn publish(pool: &PgPool, id: Uuid, path: &Path) -> Result<(), Failure> {
             phase = 'completed',
             progress = 100,
             clip_bytes = $2,
+            thumbnail = $3,
             finished_at = now(),
             expires_at = now()+INTERVAL '7 days'
         WHERE id = $1
@@ -248,6 +265,7 @@ async fn publish(pool: &PgPool, id: Uuid, path: &Path) -> Result<(), Failure> {
     )
     .bind(id)
     .bind(size)
+    .bind(&clip.thumbnail)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -264,11 +282,11 @@ async fn process(
     tokio::fs::create_dir(dir).await?;
     let (status, updates) = watch::channel(Status::phase("extracting"));
     // Dropping the unfinished branch also kills its subprocesses.
-    let path = tokio::select! {
-        path = create(job, dir, downloader, config, &status) => path?,
+    let clip = tokio::select! {
+        clip = create(job, dir, downloader, config, &status) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
-    publish(pool, job.id, &path).await
+    publish(pool, job.id, &clip).await
 }
 
 pub async fn run(pool: PgPool, config: Arc<Config>) {

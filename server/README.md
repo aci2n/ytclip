@@ -38,10 +38,11 @@ make run RUN_ARGS='key revoke KEY_UUID'
 
 ## HTTP API
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title", "share_title": false }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with `id` and `status_url`.
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (VP9/Opus), `compatible` (H.264/AAC) or `audio`. Returns `202` with `id` and `status_url`.
 - `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's unexpired jobs, newest first (at most 100). Each has the public status fields plus `title`, `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second.
-- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title only if the job set `share_title`.
+- `GET /c/{id}`: public share page with a player, expiry date and link-preview metadata. It shows the title if there is one.
+- `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /api/jobs/{id}`: public state, phase, nullable percentage, timestamps, error, and completed download and share URLs. Source URL and key details are not exposed.
 - `GET /api/jobs/{id}/clip`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
@@ -68,7 +69,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `KEY_DAILY_SECONDS` | 1800 |
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
-| `PUBLIC_URL` | optional origin, such as `https://clips.example`, for media in link previews |
+| `PUBLIC_URL` | optional origin, such as `https://clips.example`, for images and media in link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each job |
 

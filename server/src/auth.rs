@@ -186,8 +186,8 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     let id = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,title,share_title)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,title)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
         "#,
     )
     .bind(id)
@@ -197,7 +197,6 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     .bind(&request.mode)
     .bind(key)
     .bind(&request.title)
-    .bind(request.share_title)
     .execute(&mut *tx)
     .await
     .map_err(internal)?;

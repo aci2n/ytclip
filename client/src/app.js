@@ -113,7 +113,6 @@
     textContent: "Clip",
     className: "primary",
   });
-  const shareTitle = element("input", { type: "checkbox", name: "share" });
   const setup = element(
     "div",
     { className: "setup" },
@@ -153,12 +152,6 @@
     ),
     timeError,
     mode,
-    element(
-      "label",
-      { className: "option" },
-      shareTitle,
-      "Show the video title on the share page",
-    ),
     element(
       "div",
       { className: "actions" },
@@ -553,7 +546,6 @@
           ...range,
           mode: mode.value,
           title,
-          share_title: shareTitle.checked,
         },
         key,
       );

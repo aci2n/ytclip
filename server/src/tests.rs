@@ -50,7 +50,10 @@ async fn check_api(pool: PgPool) {
         .unwrap();
     let app = App {
         pool: pool.clone(),
-        config: Arc::new(Config::default()),
+        config: Arc::new(Config {
+            public_url: Some("https://clips.example".into()),
+            ..Config::default()
+        }),
         downloads: Downloads::new(1),
         admissions: Arc::new(Semaphore::new(16)),
         requests: Arc::new(Semaphore::new(64)),
@@ -343,7 +346,7 @@ async fn check_api(pool: PgPool) {
             "state",
         ]
     );
-    // The share page shows the title only if the creator chose to.
+    // The share page shows the title and an image, never the source.
     let page = |id: Uuid| {
         let request = Request::get(format!("/c/{id}"))
             .body(Body::empty())
@@ -359,14 +362,26 @@ async fn check_api(pool: PgPool) {
     };
     let (status, html) = page(id).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Shared clip") && !html.contains("Example"));
+    assert!(html.contains("<h1>Example</h1>"));
     assert!(!html.contains("abcdefghijk"));
-    sqlx::query("UPDATE jobs SET share_title = true WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert!(page(id).await.1.contains("<h1>Example</h1>"));
+    let image = format!("/c/{id}/image.jpg");
+    assert!(html.contains(&format!("https://clips.example{image}")));
+    for (path, expected) in [
+        (image, StatusCode::OK),
+        (
+            format!("/c/{}/image.jpg", Uuid::new_v4()),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(response.headers()["content-type"], "image/jpeg");
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(&body[..], b"image");
+        }
+    }
     assert_eq!(page(Uuid::new_v4()).await.0, StatusCode::NOT_FOUND);
     let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
     let results = futures_util::future::join_all(futures).await;

@@ -13,14 +13,14 @@ CREATE TABLE jobs (
     end_ms BIGINT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('video', 'compatible', 'audio')),
     title TEXT,
-    -- Titles stay private unless the creator shows them on the share page.
-    share_title BOOLEAN NOT NULL DEFAULT false,
     state TEXT NOT NULL DEFAULT 'queued'
         CHECK (state IN ('queued', 'running', 'completed', 'failed')),
     phase TEXT NOT NULL DEFAULT 'queued',
     progress DOUBLE PRECISION,
     error TEXT,
     clip_bytes BIGINT,
+    -- JPEG shown in link previews.
+    thumbnail BYTEA,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ

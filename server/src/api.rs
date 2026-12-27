@@ -70,7 +70,7 @@ async fn create(
     auth::submit(&app, key, &request).await
 }
 
-/// Public job details. Never add the source, title or key here.
+/// Public job details. Never add the source or key here.
 fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     let id: Uuid = row.get("id");
     let state: String = row.get("state");
@@ -306,6 +306,7 @@ pub fn router(app: App) -> Router {
             }),
         )
         .route("/c/{id}", get(share::page))
+        .route("/c/{id}/image.jpg", get(share::image))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", get(status).delete(delete))
         .route("/api/jobs/{id}/clip", get(clip))

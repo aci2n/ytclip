@@ -135,18 +135,6 @@ const ClipStyles = `
     border-radius: 8px;
   }
 
-  .option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .option input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-  }
-
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;

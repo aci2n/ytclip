@@ -627,19 +627,6 @@ test("clips can be deleted and pending ones cancelled", async () => {
   assert.deepEqual(s.titles(), []);
 });
 
-test("sharing the title is off unless chosen", async () => {
-  const s = setup({ key: "secret" });
-  s.open();
-  for (const checked of [false, true]) {
-    s.field("share").checked = checked;
-    s.field("end").value = "0:50";
-    await s.submit();
-    await flush();
-    const { data } = s.requests.findLast(({ method }) => method === "POST");
-    assert.equal(JSON.parse(data).share_title, checked);
-  }
-});
-
 test("previewing a whole looping video plays it once", async () => {
   const s = setup();
   s.open();

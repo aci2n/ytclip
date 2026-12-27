@@ -7,11 +7,8 @@ pub struct Request {
     pub start_ms: i64,
     pub end_ms: i64,
     pub mode: String,
-    /// Shown in the creator's own job list.
+    /// Shown in the creator's job list and on the public share page.
     pub title: Option<String>,
-    /// Also show the title on the public share page.
-    #[serde(default)]
-    pub share_title: bool,
 }
 impl Request {
     pub fn validate(&mut self, max_ms: i64) -> Result<(), String> {
@@ -127,7 +124,6 @@ mod tests {
             end_ms: 120000,
             mode: "audio".into(),
             title: Some("  A\u{0}\n title ".into()),
-            share_title: false,
         };
         assert!(r.validate(120000).is_ok());
         assert_eq!(r.title.as_deref(), Some("A title"));

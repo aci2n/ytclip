@@ -121,6 +121,31 @@ pub async fn trim(
     Ok(output)
 }
 
+/// Save the first visible frame as a JPEG for link previews.
+pub async fn thumbnail(clip: &Path, limit: u64) -> Result<Vec<u8>, Failure> {
+    let output = clip.with_file_name("thumbnail.jpg");
+    let args = [
+        "-v",
+        "error",
+        "-nostdin",
+        "-y",
+        "-threads",
+        "2",
+        "-i",
+        &clip.to_string_lossy(),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=w='min(1280,iw)':h=-2",
+        "-q:v",
+        "4",
+        &output.to_string_lossy(),
+    ]
+    .map(String::from);
+    subprocess::run("ffmpeg", &args, clip.parent().unwrap(), limit, None).await?;
+    Ok(tokio::fs::read(output).await?)
+}
+
 pub fn verify(
     probe: &serde_json::Value,
     format: &Format,
@@ -235,6 +260,8 @@ mod tests {
             if format.is_audio() {
                 continue;
             }
+            let image = thumbnail(&clip, 1_000_000).await.unwrap();
+            assert!(image.starts_with(&[0xff, 0xd8]), "not a JPEG");
             let frame = tokio::process::Command::new("ffmpeg")
                 .args(["-v", "error", "-i"])
                 .arg(&clip)
