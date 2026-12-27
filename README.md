@@ -33,12 +33,14 @@ You only need to configure the key once. Keep it private.
 
 ## 4. Create and share clips
 
-1. Open a public YouTube video and pause at the desired start position.
-2. Open the userscript manager's menu and select **Clip this video**.
-3. Enter the start and end times in `MM:SS` or `HH:MM:SS` format. The start time is prefilled. Use **Use current time** beside either field to capture the playback position.
+1. Open a public YouTube video and go to the desired start position.
+2. Click the **Clip** button in the bottom-right corner, or select **Clip this video** in the userscript manager's menu. The video stays usable while the panel is open.
+3. The start time is prefilled. Use **Set start** and **Set end** to capture the playback position, or type times in `MM:SS` or `HH:MM:SS` format.
 4. Select **Video + audio** or **Audio**. Enable **Precise cut** if exact clip boundaries matter. It takes longer.
-5. Click **Clip** and wait for processing to finish.
-6. Select **Open clip** to play it in the browser, or **Copy share link** to send the same link to someone else. The browser's media viewer can save the clip.
+5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
+6. Under **Recent**, select **Open** to play the clip in the browser, or **Copy link** to send the same link to someone else. The browser's media viewer can save the clip.
+
+Your five latest clips stay listed after you close the tab, until they expire.
 
 Clips can be up to two minutes long. Anyone with a share link can play it without an API key until it expires seven days after completion.
 

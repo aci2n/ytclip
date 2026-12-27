@@ -47,5 +47,14 @@ const ClipCore = {
     if (end_ms <= start_ms) throw Error("End must be after start");
     return { url, start_ms, end_ms, mode, precise };
   },
+  isPending(job) {
+    return job.state !== "completed" && job.state !== "failed";
+  },
+  // Jobs are ordered newest first. Never forget one that is still running.
+  recentJobs(jobs, now) {
+    return jobs
+      .filter((job) => !job.expires_at || Date.parse(job.expires_at) > now)
+      .filter((job, index) => index < 5 || this.isPending(job));
+  },
 };
 if (typeof module !== "undefined") module.exports = ClipCore;

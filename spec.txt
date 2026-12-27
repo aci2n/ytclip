@@ -79,10 +79,10 @@ Requirements:
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation
-- a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
+- a corner button on watch and Shorts pages, or a Tampermonkey menu command, expands a compact non-modal start/end form that leaves the page usable. Hide it in fullscreen and clear times when the video changes. The form has a video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
 - a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins. Default to https://ytclip.i2n.duckdns.org and preserve existing saved server choices.
-- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and remember the latest accepted job even if the menu closes before submission returns. Derive section download progress from FFmpeg output time.
-- invalidate stale polls on new submissions/navigation; back off transient failures and stop on permanent/terminal responses.
+- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and remember the five latest accepted jobs, plus older pending ones, across navigation and tabs even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
+- keep polling pending jobs across navigation and page reloads; back off transient failures and stop on permanent/terminal responses.
 - Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.
 - build/check/test relevant changes before cohesive atomic commits; obtain independent subagent reviews after every three implementation steps and address concrete findings.
