@@ -253,7 +253,7 @@
     prepare();
   }
 
-  // Move a time with the arrow keys and show its frame.
+  // Move a time with the arrow keys and take the video there, playing or not.
   function nudge(field, event) {
     const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
     if (!direction || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -271,9 +271,9 @@
       startFresh = false;
       timeError.textContent = "";
       if (!player) return;
-      player.pause();
       // Reaching the end would make YouTube play the next video.
       const { duration } = player;
+      if (seconds > duration - 1) player.pause();
       player.currentTime = Number.isFinite(duration)
         ? Math.max(0, Math.min(seconds, duration - 0.1))
         : seconds;

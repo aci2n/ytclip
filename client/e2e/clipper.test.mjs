@@ -202,13 +202,16 @@ test("nudging to the end does not finish the video", async () => {
   await firefox.run(() => {
     window.ended = 0;
     video.addEventListener("ended", () => window.ended++);
-    video.currentTime = 59.5;
+    video.currentTime = 58;
+    return video.play();
   });
   await firefox.press("Alt", "c");
   await control("start");
   await firefox.press("ArrowUp");
   await firefox.press("ArrowUp");
+  await firefox.press("ArrowUp");
   await firefox.wait(() => !video.seeking && video.currentTime > 59.8);
+  assert.equal(await firefox.run(() => video.paused), true);
   const start = () =>
     document.body.lastElementChild.shadowRoot.querySelector("[name=start]");
   const field = await firefox.run(`() => (${start})().value`);

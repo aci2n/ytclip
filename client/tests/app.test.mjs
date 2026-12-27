@@ -491,7 +491,7 @@ test("Alt+C toggles the panel on videos, except while typing", () => {
   assert.equal(altC(), false);
 });
 
-test("arrow keys move a time and show its frame", () => {
+test("arrow keys move a time and the video", () => {
   const s = setup({ key: "secret" });
   s.open();
   s.video.paused = false;
@@ -499,7 +499,7 @@ test("arrow keys move a time and show its frame", () => {
   start.onkeydown(press("ArrowUp"));
   assert.equal(start.value, "00:43.8");
   assert.equal(s.video.currentTime, 43.8);
-  assert.equal(s.video.paused, true);
+  assert.equal(s.video.paused, false);
   assert.equal(s.lookups.length, 1);
   start.onkeydown(press("ArrowDown", { shiftKey: true }));
   assert.equal(start.value, "00:43.7");
@@ -507,6 +507,12 @@ test("arrow keys move a time and show its frame", () => {
   start.onkeydown(left);
   assert.equal(left.handled, false);
   assert.equal(start.value, "00:43.7");
+
+  // A paused video stays paused.
+  s.video.paused = true;
+  start.onkeydown(press("ArrowUp", { shiftKey: true }));
+  start.onkeydown(press("ArrowDown", { shiftKey: true }));
+  assert.equal(s.video.paused, true);
 
   // An empty field starts at the playback position.
   const end = s.field("end");
