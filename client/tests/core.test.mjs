@@ -2,52 +2,58 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 const core = createRequire(import.meta.url)("../src/core.js");
-test("only MM:SS and HH:MM:SS timestamps are accepted", () => {
+test("timestamps accept short fields and decimals", () => {
   assert.equal(core.time("01:02"), 62000);
   assert.equal(core.time("00:00"), 0);
   assert.equal(core.time("01:02:03"), 3723000);
+  assert.equal(core.time(" 1:02\n"), 62000);
+  assert.equal(core.time("1:02:03"), 3723000);
+  assert.equal(core.time("1:02.5"), 62500);
+  assert.equal(core.time("00:01.001"), 1001);
   for (const value of [
     "",
     "0",
     "42",
-    "1:02",
     "01:2",
     "01:60",
     "60:00",
-    "01:02.5",
-    "1:02:03",
+    "01:02.",
+    "01:02.5678",
+    "1:2:03",
     "01:60:00",
     "01:02:60",
-    " 01:02",
-    "01:02 ",
-    "01:02\n",
-    "01:02:03.5",
     "-1:02",
     "1:2:3:4",
   ]) {
-    assert.throws(() => core.time(value), /MM:SS/);
+    assert.throws(() => core.time(value), /M:SS/);
   }
 });
 
 test("format playback time as a valid timestamp", () => {
   for (const [seconds, expected] of [
     [0, "00:00"],
-    [42.8, "00:42"],
+    [42.8, "00:42.8"],
     [3599, "59:59"],
     [3600, "01:00:00"],
-    [3723.9, "01:02:03"],
+    [42.8174, "00:42.817"],
+    [59.9999, "01:00"],
+    [3723.05, "01:02:03.05"],
   ]) {
     assert.equal(core.formatTime(seconds), expected);
-    assert.equal(core.time(expected), Math.floor(seconds) * 1000);
+    assert.equal(core.time(expected), Math.round(seconds * 1000));
   }
 });
 
-test("request range", () => {
-  assert.equal(
-    core.request("url", "00:01", "00:02", "audio").end_ms,
-    2000,
-  );
-  assert.throws(() => core.request("url", "00:02", "00:01", "audio"));
+test("ranges are ordered and end within the video", () => {
+  assert.deepEqual(core.range("0:01", "0:02.5"), {
+    start_ms: 1000,
+    end_ms: 2500,
+  });
+  assert.throws(() => core.range("0:02", "0:01"), /End must/);
+  // A captured end can round up to the next millisecond.
+  assert.equal(core.range("0:01", "0:09.988", 9.9876).end_ms, 9988);
+  assert.throws(() => core.range("0:01", "0:11", 10.5), /\(00:10\)/);
+  assert.equal(core.range("0:01", "0:11", Infinity).end_ms, 11000);
 });
 
 test("trusted server origins", () => {

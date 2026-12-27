@@ -22,6 +22,7 @@ function job(id, state = "running", details = {}) {
     start_ms: 42000,
     end_ms: 50000,
     download_url: state === "completed" ? `/api/jobs/${id}/clip` : null,
+    share_url: state === "completed" ? `/c/${id}` : null,
     ...details,
   };
 }
@@ -34,7 +35,20 @@ function setup(saved = {}, server = [], respond) {
   const timers = new Map();
   const listeners = {};
   const menu = {};
-  const video = { currentTime: 42.8 };
+  const video = {
+    currentTime: 42.8,
+    duration: 4000,
+    paused: true,
+    listeners: new Set(),
+    addEventListener: (_name, listener) => video.listeners.add(listener),
+    removeEventListener: (_name, listener) => video.listeners.delete(listener),
+    play: async () => (video.paused = false),
+    pause: () => (video.paused = true),
+    playTo(time) {
+      video.currentTime = time;
+      for (const listener of video.listeners) listener();
+    },
+  };
   const shortsVideo = { currentTime: 7 };
   let nextTimer = 0;
   let nextJob = 0;
@@ -90,9 +104,6 @@ function setup(saved = {}, server = [], respond) {
           .filter((child) => typeof child !== "string")
           .flatMap((child) => [child, ...child.descendants()]);
       },
-      showModal() {
-        throw Error("The panel must not block the page");
-      },
     };
   }
 
@@ -105,8 +116,11 @@ function setup(saved = {}, server = [], respond) {
         host = node;
       },
     },
-    querySelector: (selector) =>
-      selector === "#shorts-player video" ? shortsVideo : video,
+    ad: false,
+    querySelector(selector) {
+      if (selector === "#movie_player.ad-showing") return this.ad ? {} : null;
+      return selector === "#shorts-player video" ? shortsVideo : video;
+    },
     addEventListener: (name, listener) => (listeners[name] = listener),
   };
   const location = { href: "https://www.youtube.com/watch?v=abcdefghijk" };
@@ -114,7 +128,9 @@ function setup(saved = {}, server = [], respond) {
     URL,
     document,
     location,
-    prompt: (message, value) => (message.startsWith("API") ? "other" : value),
+    prompt: (message) =>
+      message.startsWith("API") ? "other" : "https://clips.example",
+    confirm: () => true,
     GM_setClipboard: (value) => copied.push(value),
     GM_registerMenuCommand: (name, listener) => (menu[name] = listener),
     GM_getValue: (key, fallback) =>
@@ -128,6 +144,14 @@ function setup(saved = {}, server = [], respond) {
         const { title } = JSON.parse(request.data);
         server.unshift(job(id, "completed", { title }));
         return reply(request, { id }, 202);
+      }
+      if (request.method === "DELETE") {
+        const id = request.url.split("/").at(-1);
+        server.splice(
+          server.findIndex((job) => job.id === id),
+          1,
+        );
+        return reply(request, { id });
       }
       reply(request, { jobs: server });
     },
@@ -168,7 +192,8 @@ function setup(saved = {}, server = [], respond) {
         .map((node) => node.textContent),
     pending: () => Array.from(storage.get("pending") ?? []),
     open: () => menu["Clip this video"](),
-    configure: () => menu["Configure clip server and API key"](),
+    setKey: () => menu["Set API key"](),
+    setServer: () => menu["Set clip server"](),
     submit() {
       return this.form.onsubmit({ preventDefault() {} });
     },
@@ -193,7 +218,7 @@ test("pill opens a non-modal form at the playback position", () => {
   s.pill.onclick();
   assert.equal(s.form.hidden, false);
   assert.equal(s.pill.hidden, true);
-  assert.equal(s.field("start").value, "00:42");
+  assert.equal(s.field("start").value, "00:42.8");
   assert.equal(s.requests.length, 0);
 });
 
@@ -207,20 +232,20 @@ test("set buttons capture times that survive collapsing", () => {
   s.byText("–").onclick();
   assert.equal(s.form.hidden, true);
   s.open();
-  assert.equal(s.field("start").value, "00:25");
-  assert.equal(s.field("end").value, "01:02:03");
+  assert.equal(s.field("start").value, "00:25.9");
+  assert.equal(s.field("end").value, "01:02:03.9");
 });
 
 test("blur normalizes valid times and reports invalid ones", () => {
   const s = setup();
   s.open();
   const start = s.field("start");
-  start.value = "00:00:25";
+  start.value = "1:25";
   start.onblur();
-  assert.equal(start.value, "00:25");
+  assert.equal(start.value, "01:25");
   start.value = "25";
   start.onblur();
-  assert.match(s.find((node) => node.role === "alert").textContent, /MM:SS/);
+  assert.match(s.find((node) => node.role === "alert").textContent, /M:SS/);
 });
 
 test("completed clip can be opened, shared and traced to its video", async () => {
@@ -232,7 +257,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   await flush();
   const creation = s.requests.find((request) => request.method === "POST");
   assert.equal(creation.headers.Authorization, "Bearer secret");
-  assert.equal(JSON.parse(creation.data).start_ms, 42000);
+  assert.equal(JSON.parse(creation.data).start_ms, 42800);
   assert.equal(JSON.parse(creation.data).title, "Example video");
   assert.equal(s.requests.at(-1).url, `${BASE}/api/jobs?limit=20`);
   assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
@@ -247,7 +272,7 @@ test("completed clip can be opened, shared and traced to its video", async () =>
   );
   assert.ok(s.byText("00:42–00:50"));
   s.byText("Copy link").onclick();
-  assert.equal(s.copied[0], link.href);
+  assert.equal(s.copied[0], `${BASE}/c/job1`);
   assert.equal(s.timers.size, 0);
   s.byText("–").onclick();
   assert.equal(s.pill.textContent, "Clip ready");
@@ -256,7 +281,8 @@ test("completed clip can be opened, shared and traced to its video", async () =>
 test("invalid input and missing keys send no request", async () => {
   for (const [key, end, message] of [
     ["secret", "00:01", /End/],
-    ["secret", "50", /MM:SS/],
+    ["secret", "50", /M:SS/],
+    ["secret", "2:00:00", /end of the video/],
     ["", "00:50", /API key/],
   ]) {
     const s = setup({ key });
@@ -489,7 +515,7 @@ test("changing the key discards the previous key's clips", async () => {
   await flush();
   assert.deepEqual(s.titles(), ["mine"]);
   await s.tick();
-  s.configure();
+  s.setKey();
   assert.deepEqual(s.titles(), []);
   // This response still belongs to the previous key.
   reply(lists[1], { jobs: [job("mine")] });
@@ -511,4 +537,95 @@ test("a clip added by another tab stays pending", async () => {
   reply(lists[0], { jobs: [job("a")] });
   await flush();
   assert.deepEqual(s.pending(), ["a", "b"]);
+});
+
+test("a missing key is requested in the panel", async () => {
+  const s = setup();
+  s.open();
+  const prompt = s.find((node) => node.className === "setup");
+  assert.equal(prompt.hidden, false);
+  s.byText("Set API key").onclick();
+  await flush();
+  assert.equal(prompt.hidden, true);
+  assert.equal(s.storage.get("key"), "other");
+  assert.equal(s.requests.at(-1).headers.Authorization, "Bearer other");
+});
+
+test("a key is never sent to another server", async () => {
+  const s = setup({ key: "secret" });
+  s.setServer();
+  await flush();
+  assert.ok(s.requests.length > 0);
+  for (const request of s.requests) {
+    assert.match(request.url, /^https:\/\/clips\.example\//);
+    assert.equal(request.headers.Authorization, "Bearer other");
+  }
+});
+
+test("times are not captured from ads", () => {
+  const s = setup();
+  s.document.ad = true;
+  s.open();
+  assert.equal(s.field("start").value, "");
+  const alert = s.find((node) => node.role === "alert");
+  assert.match(alert.textContent, /ad to finish/);
+  s.document.ad = false;
+  s.byText("–").onclick();
+  s.open();
+  assert.equal(s.field("start").value, "00:42.8");
+  assert.equal(alert.textContent, "");
+});
+
+test("preview plays the range once and lets the user leave it", async () => {
+  const s = setup();
+  s.open();
+  s.field("end").value = "0:50";
+  await s.byText("Preview").onclick();
+  assert.equal(s.video.currentTime, 42.8);
+  s.video.playTo(49.9);
+  assert.equal(s.video.paused, false);
+  s.video.playTo(50.1);
+  assert.equal(s.video.paused, true);
+  assert.equal(s.video.listeners.size, 0);
+
+  await s.byText("Preview").onclick();
+  s.video.playTo(300);
+  assert.equal(s.video.paused, false);
+  assert.equal(s.video.listeners.size, 0);
+
+  await s.byText("Preview").onclick();
+  s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
+  assert.equal(s.video.listeners.size, 0);
+});
+
+test("clips can be deleted and pending ones cancelled", async () => {
+  const s = setup({ key: "secret", pending: ["a"] }, [
+    job("a"),
+    job("b", "completed"),
+  ]);
+  s.open();
+  await flush();
+  s.byText("Cancel").onclick();
+  await flush();
+  const request = s.requests.find(({ method }) => method === "DELETE");
+  assert.equal(request.url, `${BASE}/api/jobs/a`);
+  assert.equal(request.headers.Authorization, "Bearer secret");
+  assert.deepEqual(s.titles(), ["b"]);
+  assert.deepEqual(s.pending(), []);
+  s.byText("Delete").onclick();
+  await flush();
+  assert.deepEqual(s.titles(), []);
+});
+
+test("sharing the title is off unless chosen", async () => {
+  const s = setup({ key: "secret" });
+  s.open();
+  for (const checked of [false, true]) {
+    s.field("share").checked = checked;
+    s.field("end").value = "0:50";
+    await s.submit();
+    await flush();
+    const { data } = s.requests.findLast(({ method }) => method === "POST");
+    assert.equal(JSON.parse(data).share_title, checked);
+  }
 });

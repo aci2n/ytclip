@@ -127,6 +127,26 @@ const ClipStyles = `
     font-size: 14px;
   }
 
+  .setup {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #3ea6ff;
+    border-radius: 8px;
+  }
+
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .option input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+  }
+
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;

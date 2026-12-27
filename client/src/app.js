@@ -29,7 +29,19 @@
         ontimeout: () => reject(Error("Request timed out")),
       });
     });
-  function configure() {
+  // Credentials use native dialogs, which YouTube's page cannot read.
+  function setKey() {
+    const key = prompt(
+      "API key (stored privately by your userscript manager)",
+      GM_getValue("key", ""),
+    );
+    if (key === null) return;
+    GM_setValue("key", key.trim());
+    status.textContent = "";
+    resetClips();
+  }
+
+  function setServer() {
     const server = prompt(
       "Clip server URL (HTTPS, or loopback HTTP)",
       GM_getValue("server", DEFAULT_SERVER),
@@ -38,24 +50,27 @@
     let base;
     try {
       base = ClipCore.server(server);
-    } catch (e) {
-      alert(e.message);
+    } catch (error) {
+      alert(error.message);
       return;
     }
-    const key = prompt(
-      "API key (stored privately by Tampermonkey)",
-      GM_getValue("key", ""),
-    );
-    if (key === null) return;
+    if (base === GM_getValue("server", DEFAULT_SERVER)) return;
     GM_setValue("server", base);
-    GM_setValue("key", key.trim());
-    // Clips belong to the previous key or server.
+    // Never send one server's key to another.
+    GM_setValue("key", "");
+    resetClips();
+    setKey();
+  }
+
+  // Clips belong to the previous key or server.
+  function resetClips() {
     jobs = [];
     notice = "";
     setPending([]);
     render();
     refresh();
   }
+
   // Construct the form using DOM APIs so it works with Trusted Types enforced.
   function element(tag, properties = {}, ...children) {
     const node = document.createElement(tag);
@@ -77,8 +92,8 @@
     element("input", {
       name,
       required: true,
-      placeholder: "MM:SS",
-      title: "MM:SS or HH:MM:SS",
+      placeholder: "M:SS",
+      title: "M:SS or H:MM:SS, with optional decimals",
     });
   const start = timeField("start");
   const end = timeField("end");
@@ -86,6 +101,10 @@
     "select",
     { name: "mode" },
     element("option", { value: "video", textContent: "Video + audio" }),
+    element("option", {
+      value: "compatible",
+      textContent: "Video (H.264, plays anywhere)",
+    }),
     element("option", { value: "audio", textContent: "Audio" }),
   );
   mode.setAttribute("aria-label", "Clip type");
@@ -94,6 +113,13 @@
     textContent: "Clip",
     className: "primary",
   });
+  const shareTitle = element("input", { type: "checkbox", name: "share" });
+  const setup = element(
+    "div",
+    { className: "setup" },
+    "An API key is required to create clips.",
+    button("Set API key", setKey, "primary"),
+  );
   const status = element("div", { className: "status" });
   status.setAttribute("role", "status");
   const timeError = element("div", { className: "error" });
@@ -116,6 +142,7 @@
     "form",
     { className: "panel", onsubmit: submitClip },
     element("div", { className: "header" }, "YouTube clipper", collapseButton),
+    setup,
     element(
       "div",
       { className: "times" },
@@ -125,7 +152,19 @@
       button("Set end", () => capture(end)),
     ),
     timeError,
-    element("div", { className: "actions" }, mode, submit),
+    mode,
+    element(
+      "label",
+      { className: "option" },
+      shareTitle,
+      "Show the video title on the share page",
+    ),
+    element(
+      "div",
+      { className: "actions" },
+      button("Preview", preview),
+      submit,
+    ),
     status,
     recentTitle,
     recentError,
@@ -159,6 +198,7 @@
   let loading = false;
   let reload = false;
   let delay = MIN_DELAY;
+  let stopPreview = () => {};
 
   function currentPage() {
     const url = new URL(location.href);
@@ -167,23 +207,64 @@
     return "";
   }
 
-  function capture(field) {
+  function playerVideo() {
     // YouTube can keep the hidden watch player around while showing a Short.
     const player = page.startsWith("/shorts/")
       ? "#shorts-player"
       : "#movie_player";
-    const video =
-      document.querySelector(`${player} video`) ||
-      document.querySelector("video");
-    if (!video) {
-      timeError.textContent = "No video playing";
-      return;
-    }
+    return document.querySelector(`${player} video`);
+  }
+
+  // Ads play in the same element as the video, with their own times.
+  function adPlaying() {
+    return Boolean(document.querySelector("#movie_player.ad-showing"));
+  }
+
+  function currentVideo() {
+    if (adPlaying()) throw Error("Wait for the ad to finish");
+    const video = playerVideo() || document.querySelector("video");
+    if (!video) throw Error("No video playing");
+    return video;
+  }
+
+  function capture(field) {
     try {
-      field.value = ClipCore.formatTime(video.currentTime);
+      field.value = ClipCore.formatTime(currentVideo().currentTime);
       startFresh = false;
       timeError.textContent = "";
     } catch (error) {
+      timeError.textContent = error.message;
+    }
+  }
+
+  function selectedRange() {
+    const duration = adPlaying() ? undefined : playerVideo()?.duration;
+    return ClipCore.range(start.value, end.value, duration);
+  }
+
+  // Play the selected range once in YouTube's player.
+  async function preview() {
+    stopPreview();
+    try {
+      const video = currentVideo();
+      const { start_ms, end_ms } = selectedRange();
+      timeError.textContent = "";
+      const onTimeUpdate = () => {
+        const ms = video.currentTime * 1000;
+        if (ms >= start_ms - 1000 && ms < end_ms) return;
+        stopPreview();
+        // Further away, the user has moved to another part of the video.
+        if (ms >= end_ms && ms < end_ms + 1000) video.pause();
+      };
+      stopPreview = () => {
+        video.removeEventListener("timeupdate", onTimeUpdate);
+        stopPreview = () => {};
+      };
+      video.currentTime = start_ms / 1000;
+      video.addEventListener("timeupdate", onTimeUpdate);
+      await video.play();
+    } catch (error) {
+      stopPreview();
       timeError.textContent = error.message;
     }
   }
@@ -227,6 +308,7 @@
     const next = currentPage();
     if (next !== page) {
       page = next;
+      stopPreview();
       expanded = false;
       startFresh = true;
       start.value = "";
@@ -248,7 +330,6 @@
   }
 
   function createRow(job) {
-    const url = () => job.base + job.download_url;
     const state = element("span");
     const openClip = element("a", {
       className: "link",
@@ -259,11 +340,13 @@
     const share = button(
       "Copy link",
       () => {
-        GM_setClipboard(url());
+        // Older servers have no share page.
+        GM_setClipboard(job.base + (job.share_url ?? job.download_url));
         status.textContent = "Share link copied";
       },
       "link",
     );
+    const remove = button("Delete", () => deleteClip(job), "link");
     const progress = element("progress", { max: 100 });
     const title = job.title || "Untitled video";
     const range = [job.start_ms, job.end_ms]
@@ -287,6 +370,7 @@
         state,
         openClip,
         share,
+        remove,
       ),
       progress,
     );
@@ -303,9 +387,25 @@
         else progress.value = job.progress;
         openClip.hidden = !completed;
         share.hidden = !completed;
-        if (completed) openClip.href = url();
+        remove.textContent = ClipCore.isPending(job) ? "Cancel" : "Delete";
+        if (completed) openClip.href = job.base + job.download_url;
       },
     };
+  }
+
+  async function deleteClip(job) {
+    const question = ClipCore.isPending(job)
+      ? "Cancel this clip?"
+      : "Delete this clip? Its share link will stop working.";
+    if (!confirm(question)) return;
+    try {
+      const key = GM_getValue("key", "");
+      await api(job.base, `/api/jobs/${job.id}`, "DELETE", undefined, key);
+      status.textContent = "";
+    } catch (error) {
+      status.textContent = `Could not delete the clip: ${error.message}`;
+    }
+    refresh();
   }
 
   function describe(job) {
@@ -351,6 +451,7 @@
     }
     pill.hidden = expanded;
     form.hidden = !expanded;
+    setup.hidden = Boolean(GM_getValue("key", ""));
     root.hidden =
       Boolean(document.fullscreenElement) ||
       !(page || expanded || pendingIds.size > 0 || notice);
@@ -425,17 +526,10 @@
     try {
       const key = GM_getValue("key", "");
       if (!key) {
-        throw Error(
-          "Configure your API key through the userscript manager's menu first",
-        );
+        throw Error("Set your API key first");
       }
       const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
-      const body = ClipCore.request(
-        location.href,
-        start.value,
-        end.value,
-        mode.value,
-      );
+      const range = selectedRange();
       const title = document.title
         .replace(/^\(\d+\+?\) /, "")
         .replace(/ - YouTube$/, "");
@@ -444,7 +538,13 @@
         base,
         "/api/jobs",
         "POST",
-        { ...body, title },
+        {
+          url: location.href,
+          ...range,
+          mode: mode.value,
+          title,
+          share_title: shareTitle.checked,
+        },
         key,
       );
       // Track accepted jobs even if the user has moved on.
@@ -468,7 +568,8 @@
     }
   }
 
-  GM_registerMenuCommand("Configure clip server and API key", configure);
+  GM_registerMenuCommand("Set API key", setKey);
+  GM_registerMenuCommand("Set clip server", setServer);
   GM_registerMenuCommand("Clip this video", expand);
   document.addEventListener("yt-navigate-finish", handleNavigation);
   document.addEventListener("fullscreenchange", render);

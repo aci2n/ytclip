@@ -18,34 +18,41 @@ const ClipCore = {
     return u.origin;
   },
   time(value) {
+    const text = value.trim();
     if (
-      (value.length !== 5 && value.length !== 8) ||
-      !/^(?:[0-9]{2}:)?[0-5][0-9]:[0-5][0-9]$/.test(value)
+      !/^(?:\d{1,2}:[0-5]\d|[0-5]?\d):[0-5]\d(?:\.\d{1,3})?$/.test(text)
     ) {
-      throw Error("Use MM:SS or HH:MM:SS");
+      throw Error("Use M:SS or H:MM:SS, such as 1:23 or 1:23.5");
     }
-    return (
-      value
-        .split(":")
-        .reduce((seconds, part) => seconds * 60 + Number(part), 0) * 1000
-    );
+    const seconds = text
+      .split(":")
+      .reduce((total, part) => total * 60 + Number(part), 0);
+    return Math.round(seconds * 1000);
   },
   formatTime(seconds) {
-    const total = Math.floor(seconds);
-    if (!Number.isFinite(total) || total < 0 || total >= 100 * 3600) {
+    const ms = Math.round(seconds * 1000);
+    if (!Number.isFinite(ms) || ms < 0 || ms >= 100 * 3600 * 1000) {
       throw Error("Playback time is outside the supported range");
     }
+    const total = Math.floor(ms / 1000);
     const hours = Math.floor(total / 3600);
     const minutes = Math.floor((total % 3600) / 60);
     const parts = [minutes, total % 60];
     if (hours > 0) parts.unshift(hours);
-    return parts.map((part) => String(part).padStart(2, "0")).join(":");
+    const time = parts.map((part) => String(part).padStart(2, "0")).join(":");
+    const fraction = String(ms % 1000).padStart(3, "0").replace(/0+$/, "");
+    return fraction ? `${time}.${fraction}` : time;
   },
-  request(url, start, end, mode) {
-    const start_ms = this.time(start),
-      end_ms = this.time(end);
+  // `duration` is the video length in seconds, if known.
+  range(start, end, duration) {
+    const start_ms = this.time(start);
+    const end_ms = this.time(end);
     if (end_ms <= start_ms) throw Error("End must be after start");
-    return { url, start_ms, end_ms, mode };
+    if (Number.isFinite(duration) && end_ms > Math.ceil(duration * 1000)) {
+      const length = this.formatTime(Math.floor(duration));
+      throw Error(`End is after the end of the video (${length})`);
+    }
+    return { start_ms, end_ms };
   },
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";
