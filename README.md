@@ -42,9 +42,9 @@ Install `client/dist/ytclip.user.js` in Tampermonkey. On YouTube, use **Clip thi
 - `GET /api/jobs/{id}/clip`: public attachment, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in at most 1 MiB chunks and keep a download slot until the body is released.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
-Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots. Creation quota responses include `Retry-After: 60`; retrying can still fail until a rolling quota window clears. Malformed JSON follows Axum's standard rejection responses.
+Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing/expired IDs; `409` for clips not ready; `429` for creation quota/capacity limits or full download slots. Creation quota responses include `Retry-After: 60`, or `Retry-After: 1` when all four admission slots are busy. Retrying can still fail until a rolling quota window clears. Malformed JSON follows Axum's standard rejection responses.
 
-Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Some yt-dlp/FFmpeg operations do not provide a useful percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
+Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
 ## Configuration
 
@@ -66,7 +66,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `MAX_STORAGE_BYTES` | 10000000000 |
 | `RUST_LOG` | tracing filter |
 
-Per-key admission and global capacity checks run in one serialized database transaction. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads have bounded concurrency; configure request/connection limits and write timeouts at your HTTPS reverse proxy to protect public endpoints from excessive traffic and slow clients.
+At most four submissions can authenticate or enter admission concurrently. Valid keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. Configure additional request limits at your HTTPS reverse proxy as needed.
 
 ## Image build and push
 

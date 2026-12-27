@@ -59,7 +59,7 @@ Requirements:
 - keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
 - initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed accepted jobs still count toward submission/duration quotas.
-- serialize admission checks transactionally so concurrent requests cannot bypass quotas.
+- limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
 - global configurable defaults: 100 pending jobs, 10 GB stored/reserved clip capacity, 4 concurrent public downloads. Reserve the maximum output size per admitted pending job.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
 - do not expose source URLs or API-key information in public job status. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
@@ -67,20 +67,20 @@ Requirements:
 ## API and media
 - POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and optional precise=false. Return HTTP 202 with UUID and status URL.
 - GET /api/jobs/{id} reports state, phase, nullable percentage, timestamps, error, and completed download URL.
-- GET /api/jobs/{id}/clip returns an attachment and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released.
+- GET /api/jobs/{id}/clip returns an attachment and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
 - video output: VP9 video plus Opus audio in WebM (.webm); audio-only output: Ogg Opus (.opus). No separate resolution limit in v1.
 - public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, account credentials, or private-video support in v1.
 - prefer compatible source streams and fast stream-copy cuts by default. precise=true opts into more expensive re-encoding; verify output container/codecs/duration/size before publication.
 - limits are configurable: 1 active job, 120 requested seconds, 100,000,000 bytes per result, 900 seconds execution timeout (queue time excluded).
 - use yt-dlp subprocess arguments without a shell, with isolated temporary directories and ambient configuration disabled. Include FFmpeg/FFprobe, supported JS runtime, and yt-dlp challenge-solver dependencies in the image.
-- use PostgreSQL as durable queue and clip storage. Publish clip bytes and completed status atomically.
+- use PostgreSQL as durable queue and clip storage. Publish clip bytes and completed status atomically. A late failure must never overwrite a completed state.
 - successful clips expire seven days after completion; failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation
 - a Tampermonkey menu opens a compact start/end form with video/audio choice and optional precise-cut checkbox. Initialize start from current playback time where available.
 - a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins.
-- show phase/progress/errors, offer download and copy-share-link actions, and remember the latest job for reload recovery.
+- show phase/progress/errors, offer download and copy-share-link actions, and remember the latest accepted job even if the menu closes before submission returns. Derive section download progress from FFmpeg output time.
 - invalidate stale polls on new submissions/navigation; back off transient failures and stop on permanent/terminal responses.
 - Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.
