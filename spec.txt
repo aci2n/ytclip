@@ -47,7 +47,7 @@ Requirements:
 # Agreed implementation decisions
 
 ## Organization
-- server/ owns all Rust code, Cargo.toml, Cargo.lock, migrations, server tests, build artifacts, and Containerfile.
+- server/ owns all Rust code, Cargo.toml, Cargo.lock, the database schema (no migrations), server tests, build artifacts, and Containerfile.
 - client/ owns modern JavaScript source, client unit tests, and the committed generated installable userscript.
 - keep the repository root mostly clean: Makefile, AGENTS.md, user-facing README.md, spec.txt, and repository ignore files. Technical documentation lives in server/README.md and client/README.md.
 - image build and SSH push targets live in this repo; pushing loads the remote image but does not deploy/restart services.

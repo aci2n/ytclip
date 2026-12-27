@@ -29,68 +29,17 @@ async fn database_api() {
     let mut url = url::Url::parse(&std::env::var("TEST_DATABASE_URL").unwrap()).unwrap();
     url.set_path(&name);
     let pool = PgPool::connect(url.as_str()).await.unwrap();
-    let checks = pool.clone();
-    let result = tokio::spawn(async move {
-        check_chunk_migration(&checks).await;
-        check_api(checks).await;
-    })
-    .await;
+    // Restarts must leave an existing schema alone.
+    for _ in 0..2 {
+        crate::create_schema(&pool).await.unwrap();
+    }
+    let result = tokio::spawn(check_api(pool.clone())).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
         .execute(&admin)
         .await
         .unwrap();
     result.unwrap();
-}
-
-/// Clips stored before chunking must survive the upgrade unchanged.
-async fn check_chunk_migration(pool: &PgPool) {
-    let mut migrator = sqlx::migrate!();
-    let all = migrator.migrations.clone();
-    migrator.migrations = all.iter().filter(|m| m.version < 5).cloned().collect();
-    migrator.run(pool).await.unwrap();
-    let mut clips = Vec::new();
-    for size in [1, 1024 * 1024, 1024 * 1024 + 1, 60_000_000] {
-        let id = Uuid::new_v4();
-        let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-        sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode) VALUES ($1,'',0,1,'video')")
-            .bind(id)
-            .execute(pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO clips(job_id,content) VALUES ($1,$2)")
-            .bind(id)
-            .bind(&content)
-            .execute(pool)
-            .await
-            .unwrap();
-        clips.push((id, content));
-    }
-    migrator.migrations = all;
-    // Production limits how long statements can take.
-    let options = pool.connect_options().as_ref().clone();
-    let limited = PgPool::connect_with(options.options([("statement_timeout", "100ms")]))
-        .await
-        .unwrap();
-    migrator.run(&limited).await.unwrap();
-    limited.close().await;
-    for (id, content) in clips {
-        let (size, stored): (i64, Vec<u8>) = sqlx::query_as(
-            r#"
-            SELECT clip_bytes, string_agg(content, ''::bytea ORDER BY n)
-            FROM jobs JOIN clip_chunks ON job_id = id
-            WHERE id = $1
-            GROUP BY id
-            "#,
-        )
-        .bind(id)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        assert_eq!(size, content.len() as i64);
-        assert!(stored == content);
-    }
-    sqlx::query("DELETE FROM jobs").execute(pool).await.unwrap();
 }
 
 async fn check_api(pool: PgPool) {

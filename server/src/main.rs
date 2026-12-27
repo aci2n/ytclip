@@ -11,9 +11,22 @@ mod share;
 mod subprocess;
 mod worker;
 
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
+
+/// Set up an empty database. Existing databases must already match the schema.
+async fn create_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('jobs') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !exists {
+        sqlx::raw_sql(include_str!("../schema.sql"))
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -32,7 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .acquire_timeout(Duration::from_secs(5))
         .connect(&url)
         .await?;
-    sqlx::migrate!().run(&pool).await?;
+    create_schema(&pool).await?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "key") {
         return auth::admin(&pool, &args[1..]).await;

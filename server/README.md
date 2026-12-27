@@ -29,7 +29,7 @@ make run RUN_ARGS='key issue personal'
 make run
 ```
 
-Startup and key commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
+Startup and key commands create the tables in an empty database. There are no migrations: after a schema change, wipe the database or alter it manually. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
 
 ```
 make run RUN_ARGS='key list'
@@ -87,9 +87,15 @@ are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application an
 database configuration follow the existing i2nclip separation. No production deploy
 is performed by this repository's build/push targets.
 
-### Upgrading to chunked clips
+### Wiping the deployed database
 
-Migration `005` moves stored clips into chunks when the server starts. It needs free disk space for a second copy of all clips and can take minutes with gigabytes of them. Older server versions cannot use the upgraded database, so back it up first.
+After pushing an image with a changed schema, this deletes all clips, history and API keys, and starts the new version with empty tables:
+
+```
+ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
+```
+
+Issue new API keys afterwards.
 
 ## Debugging deployed jobs
 
