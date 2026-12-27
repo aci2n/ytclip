@@ -1,8 +1,11 @@
 mod auth;
 mod config;
 mod cookies;
+mod failure;
+mod media;
 mod model;
 mod network;
+mod subprocess;
 mod worker;
 use axum::{
     extract::{Path, Query, State},
