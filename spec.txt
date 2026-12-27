@@ -8,7 +8,7 @@ Components:
 - stores "jobs" in a postgresql db
 - the url reports download progress
 - stores downloaded clips inside the postgresql db
-- keeps clips for 7 days, with a gc job (in-process)
+- keeps clips for a year (configurable), with a gc job (in-process)
 - allow video+audio and audio-only exports
 - optional server-managed YouTube session via a YouTube-only Netscape cookie file in a mounted host directory. Application API keys are separate (see access decisions below).
 - codecs: h264 and aac for video, opus for audio only
@@ -80,7 +80,7 @@ Requirements:
 - use yt-dlp subprocess arguments without a shell, with isolated temporary directories and ambient configuration disabled. Use one extraction/download invocation per job with a duration and live-source filter. Limit yt-dlp/FFmpeg network waits to 20 seconds, use two yt-dlp retries with backoff and a one-second extraction request delay. Split FFmpeg downloads into 10 MB requests when the installed version supports it. Limit FFmpeg codec threads to two and apply an emergency output size cap above the accepted clip limit. Include FFmpeg/FFprobe, supported JS runtime, and yt-dlp challenge-solver dependencies in the image.
 - report known failures to the key's owner as fixed messages; keep raw errors in the logs.
 - use PostgreSQL as durable queue and clip storage, with clips in 1 MiB chunks. Publish clip bytes and completed status atomically. A late failure must never overwrite a completed state.
-- successful clips expire seven days after completion; failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
+- successful clips expire 365 days after completion by default (CLIP_TTL_DAYS); failed-job metadata expires seven days after failure. In-process GC runs on startup and hourly; reads enforce expiry immediately.
 - support one server instance with configurable worker concurrency. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
 
 ## Client and validation

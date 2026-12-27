@@ -252,7 +252,8 @@ esac
     );
     let complete: bool = sqlx::query_scalar(
         r#"
-        SELECT bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(clip_bytes = (
+        SELECT bool_and(expires_at = finished_at + INTERVAL '365 days')
+            AND bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(clip_bytes = (
             SELECT sum(octet_length(content)) FROM clip_chunks WHERE job_id = id
         ))
         FROM jobs
@@ -273,6 +274,6 @@ pub(crate) async fn test_publish(pool: &PgPool, id: Uuid, content: &[u8]) {
         path,
         thumbnail: Some(b"image".to_vec()),
     };
-    publish(pool, id, &clip).await.unwrap();
+    publish(pool, id, &clip, 365).await.unwrap();
     tokio::fs::remove_file(clip.path).await.unwrap();
 }

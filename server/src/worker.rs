@@ -225,7 +225,7 @@ async fn create(
 }
 
 /// Publish the clip and its completed state atomically.
-async fn publish(pool: &PgPool, id: Uuid, clip: &Clip) -> Result<(), Failure> {
+async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, days: i32) -> Result<(), Failure> {
     sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
         .bind(id)
         .execute(pool)
@@ -259,13 +259,14 @@ async fn publish(pool: &PgPool, id: Uuid, clip: &Clip) -> Result<(), Failure> {
             clip_bytes = $2,
             thumbnail = $3,
             finished_at = now(),
-            expires_at = now()+INTERVAL '7 days'
+            expires_at = now() + make_interval(days => $4)
         WHERE id = $1
         "#,
     )
     .bind(id)
     .bind(size)
     .bind(&clip.thumbnail)
+    .bind(days)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -286,7 +287,7 @@ async fn process(
         clip = create(job, dir, downloader, config, &status) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
-    publish(pool, job.id, &clip).await
+    publish(pool, job.id, &clip, config.clip_days).await
 }
 
 pub async fn run(pool: PgPool, config: Arc<Config>) {

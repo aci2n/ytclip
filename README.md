@@ -1,6 +1,6 @@
 # ytclip
 
-Create short video or audio clips from YouTube and share a link that plays directly in the browser. Clips are available for seven days.
+Create short video or audio clips from YouTube and share a link that plays directly in the browser. Clips are available for one year.
 
 ## 1. Install a userscript manager
 
@@ -41,7 +41,7 @@ You only need to configure the key once. Keep it private.
 
 **Recent** shows the clips made with your API key in any browser, until they expire. Click a title to open the original video. Anyone using the same key sees the same list.
 
-Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play it without an API key until it expires seven days after completion.
+Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play it without an API key until it expires one year after completion.
 
 ## For developers and administrators
 

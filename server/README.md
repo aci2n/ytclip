@@ -2,7 +2,7 @@
 
 A small YouTube clip service with a Firefox-first Tampermonkey client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
-Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire seven days after completion; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
+Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it until expiry. Jobs can be listed and deleted only with the key that created them. Completed clips expire one year after completion by default; failed jobs expire seven days after failure. An hourly in-process collector removes expired rows and clip bytes; expired links stop working immediately. Revoking a creation key does not revoke existing share links.
 
 ## Development
 
@@ -54,7 +54,7 @@ Jobs progress through queued/running/completed/failed; phases distinguish extrac
 
 ## Configuration
 
-All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. Each admitted job reserves one maximum-size clip against global storage capacity until it finishes or fails.
+All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. Stored clips count against `MAX_STORAGE_BYTES` until they expire or are deleted; once it is full, new clips are refused with `429`. Each admitted job reserves one maximum-size clip against global storage capacity until it finishes or fails.
 
 | Variable | Default |
 |---|---:|
@@ -62,6 +62,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `DATABASE_URL` / `DATABASE_URL_FILE` | required; file takes precedence |
 | `ACTIVE_DOWNLOADS` | 1 |
 | `MAX_CLIP_SECONDS` | 120 |
+| `CLIP_TTL_DAYS` | 365; applies to clips completed afterwards |
 | `MAX_CLIP_BYTES` | 100000000 |
 | `JOB_TIMEOUT_SECONDS` | 900 |
 | `MAX_DOWNLOADS` | 16, at most half for one clip |
