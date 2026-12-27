@@ -70,7 +70,7 @@ async fn monitor(
 }
 
 /// Everything yt-dlp needs to download one section.
-fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
+fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -> Vec<String> {
     // YouTube reports whole seconds.
     let mut filter = format!("duration >= {} & !is_live", job.end.floor());
     if authenticated {
@@ -115,7 +115,11 @@ fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
         "--no-quiet",
         "--no-progress",
         "--downloader-args",
-        "ffmpeg_i:-rw_timeout 20000000 -threads 2",
+        if split_requests {
+            "ffmpeg_i:-rw_timeout 20000000 -threads 2 -request_size 10M"
+        } else {
+            "ffmpeg_i:-rw_timeout 20000000 -threads 2"
+        },
         "--downloader-args",
         &output_arguments,
         "--download-sections",
@@ -167,7 +171,8 @@ async fn create(
         None => None,
     };
     let authenticated = session.is_some();
-    let args = arguments(job, limit, authenticated);
+    let split_requests = media::supports_request_size().await;
+    let args = arguments(job, limit, authenticated, split_requests);
     let download = Download {
         seconds,
         authenticated,

@@ -1,6 +1,27 @@
 use super::*;
 use tokio::process::Command;
 
+#[test]
+fn arguments_keep_safety_filters() {
+    let job = Job {
+        id: Uuid::nil(),
+        url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+        start: 42.817,
+        end: 50.5,
+        format: Format::find("compatible").unwrap(),
+    };
+    let arguments = |authenticated, split| arguments(&job, 1000, authenticated, split).join(" ");
+    let anonymous = arguments(false, false);
+    assert!(anonymous.starts_with("--ignore-config "));
+    assert!(anonymous.contains("*42.817-50.5"));
+    assert!(anonymous.contains("duration >= 50 & !is_live"));
+    assert!(!anonymous.contains("--cookies") && !anonymous.contains("-request_size"));
+    let authenticated = arguments(true, true);
+    assert!(authenticated.contains("& availability = public"));
+    assert!(authenticated.contains("--cookies cookies.txt"));
+    assert!(authenticated.contains("-threads 2 -request_size 10M"));
+}
+
 pub(crate) async fn test_queue(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
