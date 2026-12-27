@@ -1,6 +1,7 @@
 /server/target/
 /server/.cargo-cache/
-/client/dist/
+/client/dist/*
+!/client/dist/ytclip.user.js
 /node_modules/
 .env
 /server/logs/

@@ -140,7 +140,7 @@ test("menu initializes playback and submits key only on creation", async () => {
   assert.equal(JSON.parse(s.requests[0].data).start_ms, 42000);
   assert.equal(s.requests[1].headers.Authorization, undefined);
   assert.equal(s.openClip.hidden, false);
-  assert.equal(s.openClip.href, "http://127.0.0.1:8080/api/jobs/job/clip");
+  assert.equal(s.openClip.href, "https://ytclip.i2n.duckdns.org/api/jobs/job/clip");
   assert.equal(s.openClip.target, "_blank");
   assert.equal(s.openClip.rel, "noopener noreferrer");
   s.share.onclick();

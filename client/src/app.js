@@ -1,4 +1,5 @@
 (() => {
+  const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
   let timer,
     panel,
     generation = 0;
@@ -34,7 +35,7 @@
   function configure() {
     const server = prompt(
       "Clip server URL (HTTPS, or loopback HTTP)",
-      GM_getValue("server", "http://127.0.0.1:8080"),
+      GM_getValue("server", DEFAULT_SERVER),
     );
     if (server === null) return;
     let base;
@@ -66,7 +67,7 @@
     panel?.remove();
     // Credentials never enter the YouTube page DOM. Snapshot trusted settings.
     const base = ClipCore.server(
-      GM_getValue("server", "http://127.0.0.1:8080"),
+      GM_getValue("server", DEFAULT_SERVER),
     );
     const key = GM_getValue("key", "");
     const timeField = (name) =>

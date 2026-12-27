@@ -3,12 +3,14 @@ TAG ?= latest
 HOST ?= i2n@i2nvps
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
+CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/app.js
+CLIENT_BUNDLE := client/dist/ytclip.user.js
 
 .PHONY: build run test test-client check container test-db clean
 build:
 	cargo build --manifest-path server/Cargo.toml --locked
 	mkdir -p client/dist
-	cat client/src/header.txt client/src/core.js client/src/app.js > client/dist/ytclip.user.js
+	cat $(CLIENT_SOURCES) > $(CLIENT_BUNDLE)
 run:
 	cargo run --manifest-path server/Cargo.toml --bin ytclip -- $(RUN_ARGS)
 test: test-client
@@ -18,6 +20,7 @@ test-client:
 check:
 	cargo fmt --manifest-path server/Cargo.toml --all -- --check
 	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
+	cat $(CLIENT_SOURCES) | cmp - $(CLIENT_BUNDLE)
 container:
 	podman build -t $(IMAGE):$(TAG) -f server/Containerfile .
 
@@ -31,7 +34,6 @@ test-db:
 
 clean:
 	cargo clean --manifest-path server/Cargo.toml
-	rm -rf client/dist
 
 .PHONY: dump-logs
 dump-logs:
