@@ -3,7 +3,7 @@ TAG ?= latest
 HOST ?= i2n@i2nvps
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
-CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/app.js
+CLIENT_SOURCES := client/src/header.txt client/src/core.js client/src/styles.js client/src/app.js
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
 .PHONY: build run test test-client check container test-db clean
@@ -48,4 +48,4 @@ dump-logs:
 .PHONY: ytclip-cookies
 ytclip-cookies:
 	@test -n "$(COOKIE_FILE)" && test -s "$(COOKIE_FILE)" || { echo 'Set COOKIE_FILE to a YouTube-only Netscape cookies file' >&2; exit 1; }
-	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"
+	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && test "$$(wc -c < upload.tmp)" -eq '"$$(wc -c < "$(COOKIE_FILE)")"' && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"

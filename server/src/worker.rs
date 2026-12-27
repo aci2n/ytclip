@@ -522,7 +522,7 @@ async fn trim(
     let start = (media_duration(&probe)? - duration).max(0.).to_string();
     let output = source.with_file_name(if audio { "trimmed.opus" } else { "trimmed.mp4" });
     let input = source.to_string_lossy();
-    let mut args = vec!["-v", "error", "-nostdin"];
+    let mut args = vec!["-v", "error", "-nostdin", "-y"];
     if audio {
         args.extend(["-i", &input, "-ss", &start, "-c", "copy"]);
     } else {
@@ -560,7 +560,9 @@ fn verify(probe: &str, audio: bool, expected: f64) -> Result<(), String> {
         })
         || !duration.is_finite()
         || duration <= 0.
-        || (duration - expected).abs() > 0.25
+        || duration - expected > 0.25
+        // YouTube reports whole seconds, so a source can end slightly early.
+        || expected - duration > 1.
     {
         return Err("unexpected output codec, container, or duration".into());
     }
@@ -847,6 +849,10 @@ mod tests {
             "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.05"}
         }"#;
         assert!(verify(probe, false, 2.).is_ok());
+        // A source can end up to a second before its reported duration.
+        assert!(verify(probe, false, 3.).is_ok());
+        assert!(verify(probe, false, 3.1).is_err());
+        assert!(verify(probe, false, 1.7).is_err());
         assert!(verify(probe, true, 2.).is_err());
         assert!(verify(&probe.replace("vp9", "h264"), false, 2.).is_err());
         assert!(verify(probe, false, 10.).is_err());
