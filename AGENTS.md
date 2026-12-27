@@ -14,3 +14,5 @@ HTTP byte-range support must retain bounded chunk reads and hold concurrency per
 Construct the userscript UI with DOM APIs (`createElement`, `append`, `textContent`). YouTube enforces Trusted Types and rejects HTML injection sinks such as `innerHTML`.
 
 The ytclip Makefile owns image push, diagnostics collection, and YouTube cookie upload/rotation. Infrastructure provisioning remains in i2nfra.
+
+Keep the root README user-facing. Technical development and deployment docs belong in server/README.md and client/README.md. Commit client/dist/ytclip.user.js with source changes, update its metadata version for releases, and preserve it during make clean. The default server is https://ytclip.i2n.duckdns.org.

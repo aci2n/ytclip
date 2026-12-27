@@ -1,0 +1,29 @@
+# ytclip userscript
+
+The root [user guide](../README.md) explains installation and everyday usage.
+
+The script targets Firefox with Tampermonkey and uses modern JavaScript and standard GM APIs. Violentmonkey's content-context metadata is included to support pages with strict CSP. Chrome and Violentmonkey have not been browser-tested. The UI is constructed using DOM APIs without assigning HTML strings.
+
+## Build and test
+
+Run from the repository root:
+
+```sh
+make build
+make test-client
+make check
+```
+
+The build concatenates `src/header.txt`, `src/core.js`, and `src/app.js` in that order to produce the readable, installable [userscript](dist/ytclip.user.js?raw=1). Commit the generated file together with source changes. Increment its metadata version for releases so userscript managers can recognize updates. `make check` verifies the committed bundle matches its source, and `make clean` preserves it.
+
+Client unit tests use Node's built-in test runner and a small DOM/GM API fixture. No browser E2E tests are required. Never use actual YouTube media in automated tests.
+
+## Configuration and behavior
+
+The default origin is `https://ytclip.i2n.duckdns.org`; local development can configure `http://127.0.0.1:8080` using the settings menu. Existing saved server choices are preserved on script updates. Remote origins require HTTPS. The userscript stores its server origin and API key privately through GM storage and configures credentials in native dialogs, outside the page DOM.
+
+The source form accepts only two-digit `MM:SS` or `HH:MM:SS` timestamps. Minutes and seconds range from 00 to 59. The API receives integer milliseconds. The menu initializes the start position from the player and offers playback capture buttons for both boundaries.
+
+Privileged GM requests send the API key only for creation. The script polls public status, stops polling on terminal errors, and backs off on temporary failures. It remembers the latest accepted job and ignores stale polling responses. Once complete, the open and share actions use the same public clip endpoint, which serves inline media with byte ranges. No API key is embedded in links.
+
+To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).
