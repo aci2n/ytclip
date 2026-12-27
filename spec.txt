@@ -54,7 +54,7 @@ Requirements:
 - quadlets, private networking, database bootstrap, secrets, HTTPS routing, and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
 
 ## Access, sharing, and abuse limits
-- API keys are required only for creating jobs. Status and completed clip endpoints are public through unguessable UUID v4 links; no public job listing.
+- API keys are required for creating jobs and for listing the jobs created with that key. Status and completed clip endpoints are public through unguessable UUID v4 links; no public job listing.
 - anyone holding a clip link may download it until expiry. No additional signing/encryption or key is required for sharing.
 - keys are manually issued/revoked by the server admin CLI: `ytclip key issue NAME` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
@@ -66,6 +66,7 @@ Requirements:
 
 ## API and media
 - POST /api/jobs accepts URL, integer start_ms/end_ms, and mode (`video`/`audio`). A `precise` flag from older clients is ignored. Return HTTP 202 with UUID and status URL.
+- GET /api/jobs lists the unexpired jobs of the caller's API key, newest first, including the optional client-supplied title and the source URL.
 - GET /api/jobs/{id} reports state, phase, nullable percentage, timestamps, error, and completed download URL.
 - GET /api/jobs/{id}/clip returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
 - video output: VP9 video plus Opus audio in MP4 (.mp4); audio-only output: Ogg Opus (.opus). No separate resolution limit in v1.
@@ -81,7 +82,7 @@ Requirements:
 ## Client and validation
 - a corner button on watch and Shorts pages, or a Tampermonkey menu command, expands a compact non-modal start/end form that leaves the page usable. Hide it in fullscreen and clear times when the video changes. The form has a video/audio choice. Initialize start from current playback time where available. Accept only MM:SS or HH:MM:SS, with two digits per field and minutes/seconds from 00 to 59. Provide capture buttons for both boundaries and inline validation.
 - a separate native settings menu configures server origin and API key. Require HTTPS except for loopback development origins. Default to https://ytclip.i2n.duckdns.org and preserve existing saved server choices.
-- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and remember the five latest accepted jobs, plus older pending ones, across navigation and tabs even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
+- show phase/progress/errors, offer open-clip and copy-share-link actions using the same browser playback URL, and show the key's clip history from the server, linking each title to the source video. Remember pending job IDs across navigation and page loads, even if the panel closes before submission returns. Derive section download progress from FFmpeg output time.
 - keep polling pending jobs across navigation and page reloads; back off transient failures and stop on permanent/terminal responses.
 - Firefox is primary; retain Chrome-compatible Tampermonkey APIs without browser E2E testing.
 - unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.

@@ -50,11 +50,5 @@ const ClipCore = {
   isPending(job) {
     return job.state !== "completed" && job.state !== "failed";
   },
-  // Jobs are ordered newest first. Never forget one that is still running.
-  recentJobs(jobs, now) {
-    return jobs
-      .filter((job) => !job.expires_at || Date.parse(job.expires_at) > now)
-      .filter((job, index) => index < 5 || this.isPending(job));
-  },
 };
 if (typeof module !== "undefined") module.exports = ClipCore;

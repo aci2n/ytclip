@@ -5,6 +5,8 @@ pub struct Request {
     pub start_ms: i64,
     pub end_ms: i64,
     pub mode: String,
+    /// Shown only in the creator's own job list.
+    pub title: Option<String>,
 }
 impl Request {
     pub fn validate(&mut self, max_ms: i64) -> Result<(), String> {
@@ -15,6 +17,15 @@ impl Request {
         if !matches!(self.mode.as_str(), "video" | "audio") {
             return Err("mode must be video or audio".into());
         }
+        self.title = self.title.take().and_then(|title| {
+            let title: String = title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            let title = title.trim();
+            (!title.is_empty()).then(|| title.into())
+        });
         let u = url::Url::parse(&self.url).map_err(|_| "invalid URL")?;
         if !matches!(u.scheme(), "http" | "https")
             || !u.username().is_empty()
@@ -108,8 +119,10 @@ mod tests {
             start_ms: 0,
             end_ms: 120000,
             mode: "audio".into(),
+            title: Some("  A\u{0}\n title ".into()),
         };
         assert!(r.validate(120000).is_ok());
+        assert_eq!(r.title.as_deref(), Some("A title"));
         r.url = "https://youtube.com.evil/watch?v=abcdefghijk".into();
         assert!(r.validate(120000).is_err());
         r.start_ms = -1;

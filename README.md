@@ -40,7 +40,7 @@ You only need to configure the key once. Keep it private.
 5. Click **Clip**. You can collapse the panel, watch something else, or queue another clip while it processes. The corner button shows progress.
 6. Under **Recent**, select **Open** to play the clip in the browser, or **Copy link** to send the same link to someone else. The browser's media viewer can save the clip.
 
-Your five latest clips stay listed after you close the tab, until they expire.
+**Recent** shows the clips made with your API key in any browser, until they expire. Click a title to open the original video. Anyone using the same key sees the same list.
 
 Clips can be up to two minutes long. Anyone with a share link can play it without an API key until it expires seven days after completion.
 

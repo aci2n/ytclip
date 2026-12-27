@@ -12,19 +12,22 @@ function reply(request, body, status = 200) {
   request.onload({ status, responseText: JSON.stringify(body) });
 }
 
-function savedJob(id, state = "running") {
+function job(id, state = "running", details = {}) {
   return {
-    base: BASE,
     id,
-    title: id,
-    range: "00:01–00:02",
     state,
     phase: state,
-    download_url: `/api/jobs/${id}/clip`,
+    title: id,
+    url: "https://www.youtube.com/watch?v=abcdefghijk",
+    start_ms: 42000,
+    end_ms: 50000,
+    download_url: state === "completed" ? `/api/jobs/${id}/clip` : null,
+    ...details,
   };
 }
 
-function setup(saved = {}, respond) {
+// `server` is the job list the fake server returns; tests may change it.
+function setup(saved = {}, server = [], respond) {
   const storage = new Map(Object.entries(saved));
   const requests = [];
   const copied = [];
@@ -56,8 +59,9 @@ function setup(saved = {}, respond) {
         this.insert(children, this.children.length);
         if (tag === "select" && children.length) this.value = children[0].value;
       },
-      prepend(...children) {
-        this.insert(children, 0);
+      insertBefore(child, next) {
+        const index = next ? this.children.indexOf(next) : this.children.length;
+        this.insert([child], index);
       },
       insert(children, index) {
         this.children.splice(index, 0, ...children);
@@ -119,14 +123,12 @@ function setup(saved = {}, respond) {
       requests.push(request);
       if (respond) return respond(request);
       if (request.method === "POST") {
-        return reply(request, { id: `job${++nextJob}` }, 202);
+        const id = `job${++nextJob}`;
+        const { title } = JSON.parse(request.data);
+        server.unshift(job(id, "completed", { title }));
+        return reply(request, { id }, 202);
       }
-      reply(request, {
-        state: "completed",
-        phase: "completed",
-        progress: 100,
-        download_url: `${new URL(request.url).pathname}/clip`,
-      });
+      reply(request, { jobs: server });
     },
     setTimeout: (callback, delay) => {
       timers.set(++nextTimer, { callback, delay });
@@ -154,8 +156,16 @@ function setup(saved = {}, respond) {
     pill: find((node) => node.className?.startsWith("pill")),
     status: find((node) => node.role === "status"),
     field: (name) => find((node) => node.name === name),
-    links: () => host.shadow.descendants().filter((node) => node.tag === "a"),
-    jobs: () => storage.get("jobs") ?? [],
+    links: (text) =>
+      host.shadow
+        .descendants()
+        .filter((node) => node.tag === "a" && node.textContent === text),
+    titles: () =>
+      host.shadow
+        .descendants()
+        .filter((node) => node.className === "title")
+        .map((node) => node.textContent),
+    pending: () => Array.from(storage.get("pending") ?? []),
     open: () => menu["Clip this video"](),
     submit() {
       return this.form.onsubmit({ preventDefault() {} });
@@ -211,23 +221,29 @@ test("blur normalizes valid times and reports invalid ones", () => {
   assert.match(s.find((node) => node.role === "alert").textContent, /MM:SS/);
 });
 
-test("completed clip can be opened and shared; key is sent only on creation", async () => {
+test("completed clip can be opened, shared and traced to its video", async () => {
   const s = setup({ key: "secret" });
   s.open();
+  await flush();
   s.field("end").value = "00:50";
   await s.submit();
   await flush();
-  assert.equal(s.requests.length, 2);
-  assert.equal(s.requests[0].headers.Authorization, "Bearer secret");
-  assert.equal(JSON.parse(s.requests[0].data).start_ms, 42000);
-  assert.equal(s.requests[1].headers.Authorization, undefined);
-  assert.equal(s.jobs()[0].title, "Example video");
-  assert.equal(s.jobs()[0].range, "00:42–00:50");
-  const [link] = s.links();
+  const creation = s.requests.find((request) => request.method === "POST");
+  assert.equal(creation.headers.Authorization, "Bearer secret");
+  assert.equal(JSON.parse(creation.data).start_ms, 42000);
+  assert.equal(JSON.parse(creation.data).title, "Example video");
+  assert.equal(s.requests.at(-1).url, `${BASE}/api/jobs?limit=20`);
+  assert.equal(s.requests.at(-1).headers.Authorization, "Bearer secret");
+  const [link] = s.links("Open");
   assert.equal(link.hidden, false);
   assert.equal(link.href, `${BASE}/api/jobs/job1/clip`);
-  assert.equal(link.target, "_blank");
   assert.equal(link.rel, "noopener noreferrer");
+  const [source] = s.links("Example video");
+  assert.equal(
+    source.href,
+    "https://www.youtube.com/watch?v=abcdefghijk&t=42s",
+  );
+  assert.ok(s.byText("00:42–00:50"));
   s.byText("Copy link").onclick();
   assert.equal(s.copied[0], link.href);
   assert.equal(s.timers.size, 0);
@@ -245,71 +261,10 @@ test("invalid input and missing keys send no request", async () => {
     s.open();
     s.field("end").value = end;
     await s.submit();
-    assert.equal(s.requests.length, 0);
+    assert.ok(s.requests.every((request) => request.method === "GET"));
     assert.match(s.status.textContent, message);
     assert.equal(s.find((node) => node.type === "submit").disabled, false);
   }
-});
-
-test("several clips are tracked and progress updates keep existing rows", async () => {
-  let created = 0;
-  let progress = 10;
-  const s = setup({ key: "secret" }, (request) => {
-    if (request.method === "POST") {
-      return reply(request, { id: `job${++created}` }, 202);
-    }
-    reply(request, { state: "running", phase: "downloading", progress });
-  });
-  s.open();
-  s.field("end").value = "00:50";
-  await s.submit();
-  await s.submit();
-  await flush();
-  assert.deepEqual(
-    Array.from(s.jobs(), (job) => job.id),
-    ["job2", "job1"],
-  );
-  assert.equal(s.timers.size, 1);
-  const before = s.links();
-  progress = 42;
-  await s.tick();
-  assert.equal(s.pill.textContent, "Clipping 42%");
-  assert.ok(s.byText("downloading 42%"));
-  assert.deepEqual(
-    s.links().map((link, index) => link === before[index]),
-    [true, true],
-  );
-});
-
-test("pending jobs resume on load while finished jobs need no request", async () => {
-  const s = setup({
-    jobs: [savedJob("pending"), savedJob("done", "completed")],
-  });
-  await flush();
-  assert.deepEqual(
-    s.requests.map((request) => request.url),
-    [`${BASE}/api/jobs/pending`],
-  );
-  assert.equal(s.pill.textContent, "Clip ready");
-  assert.equal(s.timers.size, 0);
-});
-
-test("navigation clears times but keeps tracking the clip", async () => {
-  const s = setup({ jobs: [savedJob("pending")] }, (request) =>
-    reply(request, { state: "running", phase: "extracting" }),
-  );
-  await flush();
-  s.open();
-  s.field("end").value = "00:50";
-  // YouTube repeats this event for the current video.
-  s.navigate(s.location.href);
-  assert.equal(s.field("end").value, "00:50");
-  s.navigate("https://www.youtube.com/");
-  assert.equal(s.form.hidden, true);
-  assert.equal(s.field("end").value, "");
-  assert.equal(s.root.hidden, false);
-  await flush();
-  assert.equal(s.timers.size, 1);
 });
 
 test("times are not submitted for a different video", async () => {
@@ -318,52 +273,8 @@ test("times are not submitted for a different video", async () => {
   s.field("end").value = "00:50";
   s.location.href = "https://www.youtube.com/watch?v=lmnopqrstuv";
   await s.submit();
-  assert.equal(s.requests.length, 0);
+  assert.ok(s.requests.every((request) => request.method === "GET"));
   assert.equal(s.field("end").value, "");
-});
-
-test("a job accepted after navigation is saved", async () => {
-  let pending;
-  const s = setup({ key: "secret" }, (request) => {
-    pending = request;
-  });
-  s.open();
-  s.field("end").value = "00:50";
-  const submitting = s.submit();
-  s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
-  reply(pending, { id: "accepted" }, 202);
-  await submitting;
-  assert.equal(s.jobs()[0].id, "accepted");
-  assert.equal(s.jobs()[0].title, "Example video");
-});
-
-test("missing jobs are forgotten and other client errors are terminal", async () => {
-  const s = setup(
-    { jobs: [savedJob("missing"), savedJob("rejected")] },
-    (request) =>
-      reply(request, { error: "nope" }, request.url.endsWith("missing") ? 404 : 400),
-  );
-  await flush();
-  assert.deepEqual(
-    Array.from(s.jobs(), (job) => [job.id, job.state]),
-    [["rejected", "failed"]],
-  );
-  assert.equal(s.timers.size, 0);
-});
-
-test("temporary failures back off and recover", async () => {
-  let failing = true;
-  const s = setup({ jobs: [savedJob("pending")] }, (request) => {
-    if (failing) return request.onerror();
-    reply(request, { state: "running", phase: "downloading" });
-  });
-  await flush();
-  const delays = [];
-  for (let i = 0; i < 5; i++) delays.push(await s.tick());
-  assert.deepEqual(delays, [2000, 4000, 8000, 15000, 15000]);
-  failing = false;
-  await s.tick();
-  assert.equal(await s.tick(), 1000);
 });
 
 test("control hides in fullscreen and away from videos", () => {
@@ -392,17 +303,141 @@ test("keys stay inside the panel and Escape collapses it", () => {
   assert.equal(stopped, 2);
 });
 
-test("a clip finished by another tab updates this tab", async () => {
-  const s = setup({ jobs: [savedJob("shared")] }, (request) =>
-    reply(request, { state: "running", phase: "downloading", progress: 42 }),
-  );
+test("Shorts capture time from the Shorts player", () => {
+  const s = setup();
+  s.navigate("https://www.youtube.com/shorts/abcdefghijk");
+  s.open();
+  assert.equal(s.field("start").value, "00:07");
+});
+
+test("history follows server order and progress keeps existing rows", async () => {
+  const server = [job("b", "running", { progress: 10 }), job("a", "queued")];
+  const s = setup({ key: "secret" }, server);
+  s.open();
   await flush();
-  assert.equal(s.pill.textContent, "Clipping 42%");
-  s.storage.set("jobs", [savedJob("shared", "completed")]);
+  assert.deepEqual(s.titles(), ["b", "a"]);
+  const before = s.links("Open");
+  server[0].progress = 42;
+  server.unshift(job("c", "completed"));
+  server.push(job("old", "failed", { title: null, error: "Broken" }));
   await s.tick();
+  assert.deepEqual(s.titles(), ["c", "b", "a", "Untitled video"]);
+  assert.ok(s.links("Open")[1] === before[0]);
+  assert.ok(s.byText("running 42%"));
+  assert.ok(s.byText("Broken"));
+  assert.equal(s.pill.textContent, "Clipping 42%");
+  assert.equal(s.timers.size, 1);
+});
+
+test("a full page of clips can be extended", async () => {
+  const server = Array.from({ length: 20 }, (_, i) => job(`${i}`, "completed"));
+  const s = setup({ key: "secret" }, server);
+  s.open();
+  await flush();
+  const more = s.byText("Show more");
+  assert.equal(more.hidden, false);
+  more.onclick();
+  await flush();
+  assert.match(s.requests.at(-1).url, /limit=100$/);
+  assert.equal(more.hidden, true);
+});
+
+test("a page load contacts the server only while clips are pending", async () => {
+  const idle = setup({ key: "secret" }, [job("done", "completed")]);
+  await flush();
+  assert.equal(idle.requests.length, 0);
+
+  const s = setup({ key: "secret", pending: ["done"] }, [
+    job("done", "completed"),
+  ]);
+  await flush();
+  assert.equal(s.requests.length, 1);
   assert.equal(s.pill.textContent, "Clip ready");
-  assert.equal(s.links()[0].hidden, false);
+  assert.deepEqual(s.pending(), []);
   assert.equal(s.timers.size, 0);
+});
+
+test("navigation clears times but keeps tracking the clip", async () => {
+  const s = setup({ key: "secret", pending: ["a"] }, [job("a")]);
+  await flush();
+  s.open();
+  s.field("end").value = "00:50";
+  // YouTube repeats this event for the current video.
+  s.navigate(s.location.href);
+  assert.equal(s.field("end").value, "00:50");
+  s.navigate("https://www.youtube.com/");
+  assert.equal(s.form.hidden, true);
+  assert.equal(s.field("end").value, "");
+  assert.equal(s.root.hidden, false);
+  await flush();
+  assert.equal(s.timers.size, 1);
+});
+
+test("a job accepted after navigation is tracked", async () => {
+  let creation;
+  const s = setup({ key: "secret" }, [], (request) => {
+    if (request.method === "POST") creation = request;
+    else reply(request, { jobs: creation ? [job("accepted")] : [] });
+  });
+  s.open();
+  await flush();
+  s.field("end").value = "00:50";
+  const submitting = s.submit();
+  s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
+  reply(creation, { id: "accepted" }, 202);
+  await submitting;
+  await flush();
+  assert.deepEqual(s.pending(), ["accepted"]);
+  assert.equal(s.pill.textContent, "Clipping…");
+});
+
+test("a clip created while the list loads is fetched right after", async () => {
+  const lists = [];
+  const s = setup({ key: "secret" }, [], (request) => {
+    if (request.method === "POST") reply(request, { id: "new" }, 202);
+    else lists.push(request);
+  });
+  s.open();
+  s.field("end").value = "00:50";
+  await s.submit();
+  assert.equal(lists.length, 1);
+  reply(lists[0], { jobs: [] });
+  await flush();
+  assert.equal(lists.length, 2);
+  reply(lists[1], { jobs: [job("new")] });
+  await flush();
+  assert.deepEqual(s.titles(), ["new"]);
+  assert.deepEqual(s.pending(), ["new"]);
+});
+
+test("rejected keys and unsupported servers stop polling", async () => {
+  for (const [status, responseText, message] of [
+    [401, '{"error":"invalid API key"}', /invalid API key/],
+    [405, "", /HTTP 405/],
+  ]) {
+    const s = setup({ key: "secret", pending: ["a"] }, [], (request) =>
+      request.onload({ status, responseText }),
+    );
+    await flush();
+    assert.equal(s.timers.size, 0);
+    assert.deepEqual(s.pending(), []);
+    assert.ok(s.find((node) => message.test(node.textContent)));
+  }
+});
+
+test("temporary failures back off and recover", async () => {
+  let failing = true;
+  const s = setup({ key: "secret", pending: ["a"] }, [], (request) => {
+    if (failing) return request.onload({ status: 502, responseText: "<html>" });
+    reply(request, { jobs: [job("a")] });
+  });
+  await flush();
+  const delays = [];
+  for (let i = 0; i < 5; i++) delays.push(await s.tick());
+  assert.deepEqual(delays, [2000, 4000, 8000, 15000, 15000]);
+  failing = false;
+  await s.tick();
+  assert.equal(await s.tick(), 1000);
 });
 
 test("times entered after submitting survive reopening", async () => {
@@ -420,36 +455,17 @@ test("times entered after submitting survive reopening", async () => {
   assert.equal(s.field("end").value, "01:10");
 });
 
-test("Shorts capture time from the Shorts player", () => {
-  const s = setup();
-  s.navigate("https://www.youtube.com/shorts/abcdefghijk");
-  s.open();
-  assert.equal(s.field("start").value, "00:07");
-});
-
-test("unreachable pending jobs eventually expire", async () => {
-  const s = setup({ key: "secret" }, (request) => {
-    if (request.method === "POST") return reply(request, { id: "job" }, 202);
-    reply(request, { state: "queued", phase: "queued", expires_at: null });
-  });
-  s.open();
-  s.field("end").value = "00:50";
-  await s.submit();
-  await flush();
-  const lifetime = Date.parse(s.jobs()[0].expires_at) - Date.now();
-  assert.ok(lifetime > 0 && lifetime <= 24 * 60 * 60 * 1000);
-});
-
 test("a submission rejected after navigation is reported", async () => {
-  let pending;
-  const s = setup({ key: "secret" }, (request) => {
-    pending = request;
+  let creation;
+  const s = setup({ key: "secret" }, [], (request) => {
+    if (request.method === "POST") creation = request;
+    else reply(request, { jobs: [] });
   });
   s.open();
   s.field("end").value = "00:50";
   const submitting = s.submit();
   s.navigate("https://www.youtube.com/watch?v=lmnopqrstuv");
-  reply(pending, { error: "API key quota exceeded" }, 429);
+  reply(creation, { error: "API key quota exceeded" }, 429);
   await submitting;
   assert.equal(s.pill.textContent, "Clip failed");
   s.open();

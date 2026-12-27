@@ -1,4 +1,4 @@
-use crate::{error, internal, ApiResult};
+use crate::{error, internal, ApiError, ApiResult};
 use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -39,17 +39,35 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+fn bearer(headers: &HeaderMap) -> Result<&str, ApiError> {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))
+}
+
+async fn find_key(pool: &PgPool, token: &str) -> Result<Uuid, ApiError> {
+    sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
+        .bind(digest(token))
+        .fetch_optional(pool)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))
+}
+
+/// Return the ID of the active API key that authorizes a request.
+pub async fn authenticate(pool: &PgPool, headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    find_key(pool, bearer(headers)?).await
+}
+
 pub async fn submit(
     app: &crate::App,
     headers: &HeaderMap,
     request: &crate::model::Request,
 ) -> ApiResult {
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
+    let token = bearer(headers)?;
     // Limit admission requests before they can occupy database connections.
     let _permit = match app.admissions.try_acquire() {
         Ok(permit) => permit,
@@ -62,14 +80,7 @@ pub async fn submit(
                 .into_response());
         }
     };
-    let digest = digest(token);
-    let key =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
-            .bind(&digest)
-            .fetch_optional(&app.pool)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))?;
+    let key = find_key(&app.pool, token).await?;
 
     let mut tx = app.pool.begin().await.map_err(internal)?;
     // Serialize admissions globally: queue/storage limits must hold across keys.
@@ -143,16 +154,19 @@ pub async fn submit(
             .into_response());
     }
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(id)
-        .bind(&request.url)
-        .bind(request.start_ms)
-        .bind(request.end_ms)
-        .bind(&request.mode)
-        .bind(key)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    sqlx::query(
+        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,title) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(id)
+    .bind(&request.url)
+    .bind(request.start_ms)
+    .bind(request.end_ms)
+    .bind(&request.mode)
+    .bind(key)
+    .bind(&request.title)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
     sqlx::query("INSERT INTO submissions(id,key_id,duration_ms) VALUES ($1,$2,$3)")
         .bind(id)
         .bind(key)

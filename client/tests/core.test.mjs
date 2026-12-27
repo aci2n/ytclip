@@ -61,21 +61,3 @@ test("trusted server origins", () => {
   ])
     assert.throws(() => core.server(s));
 });
-
-test("recent jobs drop expired and old finished entries but keep pending ones", () => {
-  const now = Date.parse("2026-01-08T00:00:00Z");
-  const finished = (id, expires_at = "2026-01-09T00:00:00Z") => ({
-    id,
-    state: "completed",
-    expires_at,
-  });
-  const jobs = [
-    finished("expired", "2026-01-07T00:00:00Z"),
-    ...["a", "b", "c", "d", "e", "f"].map((id) => finished(id)),
-    { id: "running", state: "running" },
-  ];
-  assert.deepEqual(
-    core.recentJobs(jobs, now).map((job) => job.id),
-    ["a", "b", "c", "d", "e", "running"],
-  );
-});

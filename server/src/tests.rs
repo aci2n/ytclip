@@ -65,7 +65,8 @@ async fn check_api(pool: PgPool) {
         "url": "https://youtu.be/abcdefghijk",
         "start_ms": 0,
         "end_ms": 1000,
-        "mode": "video"
+        "mode": "video",
+        "title": "Example"
     }"#;
     let submit = |auth: bool| {
         let mut r = Request::post("/api/jobs").header("content-type", "application/json");
@@ -116,6 +117,37 @@ async fn check_api(pool: PgPool) {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(id.get_version_num(), 4);
+    // Only the key that created a job can list it.
+    let other = "c".repeat(64);
+    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'other',$2)")
+        .bind(Uuid::new_v4())
+        .bind(auth::digest(&other))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (token, count) in [(&token, 1), (&other, 0)] {
+        let request = Request::get("/api/jobs?limit=5")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let jobs = value["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), count);
+        if let Some(job) = jobs.first() {
+            assert_eq!(job["id"], id.to_string());
+            assert_eq!(job["title"], "Example");
+            assert_eq!(job["end_ms"], 1000);
+            assert_eq!(job["url"], "https://www.youtube.com/watch?v=abcdefghijk");
+        }
+    }
+    let anonymous = Request::get("/api/jobs").body(Body::empty()).unwrap();
+    assert_eq!(
+        router.clone().oneshot(anonymous).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
     let path = format!("/api/jobs/{id}/clip");
     assert_eq!(
         router
@@ -216,6 +248,9 @@ async fn check_api(pool: PgPool) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let public: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(public.get("url").is_none() && public.get("title").is_none());
     let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
     let results = futures_util::future::join_all(futures).await;
     assert_eq!(

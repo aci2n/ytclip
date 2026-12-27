@@ -170,8 +170,14 @@ const ClipStyles = `
 
   .title {
     overflow: hidden;
+    color: inherit;
+    text-decoration: none;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .title:hover {
+    text-decoration: underline;
   }
 
   .details {

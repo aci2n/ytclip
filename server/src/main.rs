@@ -4,10 +4,10 @@ mod model;
 mod network;
 mod worker;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
     Json, Router,
 };
 use serde_json::json;
@@ -23,12 +23,13 @@ pub struct App {
     admissions: Arc<Semaphore>,
     limits: Limits,
 }
-type ApiResult = Result<Response, (StatusCode, Json<serde_json::Value>)>;
-fn error(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
+type ApiError = (StatusCode, Json<serde_json::Value>);
+type ApiResult = Result<Response, ApiError>;
+fn error(status: StatusCode, message: &str) -> ApiError {
     (status, Json(json!({"error":message})))
 }
 
-fn internal(e: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
+fn internal(e: sqlx::Error) -> ApiError {
     tracing::error!(error=%e, "database operation failed");
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -69,10 +70,72 @@ async fn create(
     auth::submit(&app, &headers, &request).await
 }
 
+/// Public job details. Never add the source, title or key here.
+fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
+    let id: Uuid = row.get("id");
+    let state: String = row.get("state");
+    let download_url = (state == "completed").then(|| format!("/api/jobs/{id}/clip"));
+    json!({
+        "id": id,
+        "state": state,
+        "mode": row.get::<String, _>("mode"),
+        "phase": row.get::<String, _>("phase"),
+        "progress": row.get::<Option<f64>, _>("progress"),
+        "error": row.get::<Option<String>, _>("error"),
+        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
+        "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
+        "download_url": download_url,
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct ListOptions {
+    limit: Option<i64>,
+}
+
+/// List the unexpired jobs created with the caller's API key, newest first.
+async fn list(
+    State(app): State<App>,
+    Query(options): Query<ListOptions>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let key = auth::authenticate(&app.pool, &headers).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT id, state, mode, phase, progress, error,
+               created_at, finished_at, expires_at,
+               title, url, start_ms, end_ms
+        FROM jobs
+        WHERE key_id = $1
+          AND (expires_at IS NULL OR expires_at > now())
+        ORDER BY created_at DESC, id
+        LIMIT $2
+        "#,
+    )
+    .bind(key)
+    .bind(options.limit.unwrap_or(20).clamp(1, 100))
+    .fetch_all(&app.pool)
+    .await
+    .map_err(internal)?;
+    let jobs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let mut job = job_json(row);
+            job["title"] = json!(row.get::<Option<String>, _>("title"));
+            job["url"] = json!(row.get::<String, _>("url"));
+            job["start_ms"] = json!(row.get::<i64, _>("start_ms"));
+            job["end_ms"] = json!(row.get::<i64, _>("end_ms"));
+            job
+        })
+        .collect();
+    Ok(Json(json!({ "jobs": jobs })).into_response())
+}
+
 async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
     let row = sqlx::query(
         r#"
-        SELECT state, mode, phase, progress, error,
+        SELECT id, state, mode, phase, progress, error,
                created_at, finished_at, expires_at
         FROM jobs
         WHERE id = $1
@@ -84,25 +147,7 @@ async fn status(State(app): State<App>, Path(id): Path<Uuid>) -> ApiResult {
     .await
     .map_err(internal)?
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "job not found"))?;
-    let state: String = row.get("state");
-    let download_url = if state == "completed" {
-        Some(format!("/api/jobs/{id}/clip"))
-    } else {
-        None
-    };
-    Ok(Json(json!({
-        "id": id,
-        "state": state,
-        "mode": row.get::<String, _>("mode"),
-        "phase": row.get::<String, _>("phase"),
-        "progress": row.get::<Option<f64>, _>("progress"),
-        "error": row.get::<Option<String>, _>("error"),
-        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-        "finished_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at"),
-        "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"),
-        "download_url": download_url,
-    }))
-    .into_response())
+    Ok(Json(job_json(&row)).into_response())
 }
 
 async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
@@ -332,7 +377,7 @@ fn router(app: App) -> Router {
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
             }),
         )
-        .route("/api/jobs", post(create))
+        .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", get(status))
         .route("/api/jobs/{id}/clip", get(clip))
         .layer(axum::middleware::map_response(

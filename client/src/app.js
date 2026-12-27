@@ -2,7 +2,7 @@
   const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
   const MIN_DELAY = 1000;
   const MAX_DELAY = 15000;
-  const PENDING_LIFETIME = 24 * 60 * 60 * 1000;
+  const MAX_LISTED = 100;
   const api = (base, path, method = "GET", data, key) =>
     new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -15,16 +15,15 @@
         data: data ? JSON.stringify(data) : undefined,
         timeout: 15000,
         onload: (r) => {
+          let body;
           try {
-            const body = JSON.parse(r.responseText);
-            if (r.status >= 400)
-              throw Object.assign(Error(body.error || `HTTP ${r.status}`), {
-                status: r.status,
-              });
-            resolve(body);
-          } catch (e) {
-            reject(e);
+            body = JSON.parse(r.responseText);
+          } catch {
+            // Proxies and routing errors do not always return JSON.
           }
+          if (r.status < 400 && body) return resolve(body);
+          const message = body?.error || `Server error (HTTP ${r.status})`;
+          reject(Object.assign(Error(message), { status: r.status }));
         },
         onerror: () => reject(Error("Network error")),
         ontimeout: () => reject(Error("Request timed out")),
@@ -99,6 +98,11 @@
     hidden: true,
   });
   const recent = element("div", { className: "recent" });
+  const recentError = element("div", { className: "error" });
+  const showMore = button("Show more", () => {
+    limit = MAX_LISTED;
+    refresh();
+  });
   const collapseButton = button("–", collapse, "collapse");
   collapseButton.setAttribute("aria-label", "Collapse");
 
@@ -118,7 +122,9 @@
     element("div", { className: "actions" }, mode, submit),
     status,
     recentTitle,
+    recentError,
     recent,
+    showMore,
   );
   const pill = button("Clip", expand, "pill");
   const root = element("div", { className: "root" }, pill, form);
@@ -135,13 +141,17 @@
   }
 
   const rows = new Map();
-  let pendingIds = new Set();
+  let jobs = [];
+  let limit = 20;
+  // Remembered across page loads to resume polling and announce results.
+  let pendingIds = new Set(GM_getValue("pending", []));
   let expanded = false;
   let startFresh = true;
   let notice = "";
   let page = currentPage();
   let timer;
-  let polling = false;
+  let loading = false;
+  let reload = false;
   let delay = MIN_DELAY;
 
   function currentPage() {
@@ -198,7 +208,7 @@
       capture(start);
     }
     render();
-    startPolling();
+    refresh();
   }
 
   function collapse() {
@@ -221,20 +231,9 @@
     render();
   }
 
-  function loadJobs() {
-    return ClipCore.recentJobs(GM_getValue("jobs", []), Date.now());
-  }
-
-  function saveJobs(jobs) {
-    GM_setValue("jobs", ClipCore.recentJobs(jobs, Date.now()));
-    render();
-  }
-
-  // Reload before writing because other tabs share this list.
-  function updateJob(id, changes) {
-    saveJobs(
-      loadJobs().map((job) => (job.id === id ? { ...job, ...changes } : job)),
-    );
+  function setPending(ids) {
+    pendingIds = new Set(ids);
+    GM_setValue("pending", [...pendingIds]);
   }
 
   function createRow(job) {
@@ -255,18 +254,25 @@
       "link",
     );
     const progress = element("progress", { max: 100 });
+    const title = job.title || "Untitled video";
+    const range = [job.start_ms, job.end_ms]
+      .map((ms) => ClipCore.formatTime(ms / 1000))
+      .join("–");
     const node = element(
       "div",
       { className: "job" },
-      element("div", {
+      element("a", {
         className: "title",
-        textContent: job.title,
-        title: job.title,
+        href: `${job.url}&t=${Math.floor(job.start_ms / 1000)}s`,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: title,
+        title: `Open on YouTube: ${title}`,
       }),
       element(
         "div",
         { className: "details" },
-        element("span", { className: "range", textContent: job.range }),
+        element("span", { className: "range", textContent: range }),
         state,
         openClip,
         share,
@@ -298,35 +304,32 @@
   }
 
   // Update rows in place so polling never interrupts a click on another clip.
-  function renderJobs(jobs) {
+  function renderJobs() {
     for (const [id, row] of rows) {
       if (jobs.some((job) => job.id === id)) continue;
       row.node.remove();
       rows.delete(id);
     }
+    let next = null;
     for (const job of [...jobs].reverse()) {
       let row = rows.get(job.id);
       if (!row) {
         row = createRow(job);
         rows.set(job.id, row);
-        recent.prepend(row.node);
+        recent.insertBefore(row.node, next);
       }
+      next = row.node;
       row.update(job);
     }
     recentTitle.hidden = jobs.length === 0;
+    showMore.hidden = jobs.length < limit || limit === MAX_LISTED;
   }
 
   function render() {
-    const jobs = loadJobs();
-    const pending = jobs.filter(ClipCore.isPending);
-    const active = pending.find((job) => job.progress != null);
-    // Compare with the last render to notice jobs finished by any tab.
-    for (const job of jobs) {
-      if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
-      notice = job.state === "completed" ? "Clip ready" : "Clip failed";
-    }
-    pendingIds = new Set(pending.map((job) => job.id));
-    if (pending.length > 0) {
+    if (pendingIds.size > 0) {
+      const active = jobs.find(
+        (job) => ClipCore.isPending(job) && job.progress != null,
+      );
       pill.textContent = active
         ? `Clipping ${active.progress.toFixed(0)}%`
         : "Clipping…";
@@ -339,52 +342,53 @@
     form.hidden = !expanded;
     root.hidden =
       Boolean(document.fullscreenElement) ||
-      !(page || expanded || pending.length > 0 || notice);
-    renderJobs(jobs);
+      !(page || expanded || pendingIds.size > 0 || notice);
+    renderJobs();
   }
 
-  function startPolling() {
-    delay = MIN_DELAY;
-    if (!polling) poll();
+  async function loadJobs() {
+    const key = GM_getValue("key", "");
+    if (!key) {
+      jobs = [];
+      setPending([]);
+      return;
+    }
+    const base = ClipCore.server(GM_getValue("server", DEFAULT_SERVER));
+    const path = `/api/jobs?limit=${limit}`;
+    const list = await api(base, path, "GET", undefined, key);
+    jobs = list.jobs.map((job) => ({ ...job, base }));
+    for (const job of jobs) {
+      if (!pendingIds.has(job.id) || ClipCore.isPending(job)) continue;
+      notice = job.state === "completed" ? "Clip ready" : "Clip failed";
+    }
+    setPending(jobs.filter(ClipCore.isPending).map((job) => job.id));
   }
 
-  async function poll() {
+  // Load the clip list, then keep polling while any clip is pending.
+  async function refresh() {
     clearTimeout(timer);
-    render();
-    const pending = loadJobs().filter(ClipCore.isPending);
-    if (pending.length === 0) return;
-    polling = true;
-    const results = await Promise.all(pending.map(refresh));
-    polling = false;
-    delay = results.every(Boolean)
-      ? MIN_DELAY
-      : Math.min(delay * 2, MAX_DELAY);
-    if (loadJobs().some(ClipCore.isPending)) timer = setTimeout(poll, delay);
-  }
-
-  // Return false after a temporary failure so polling backs off.
-  async function refresh({ base, id }) {
+    if (loading) {
+      reload = true;
+      return;
+    }
+    loading = true;
     try {
-      const job = await api(base, `/api/jobs/${id}`);
-      updateJob(id, {
-        state: job.state,
-        phase: job.phase,
-        progress: job.progress,
-        error: job.error,
-        download_url: job.download_url,
-        ...(job.expires_at ? { expires_at: job.expires_at } : {}),
-      });
-      return true;
+      await loadJobs();
+      recentError.textContent = "";
+      delay = MIN_DELAY;
     } catch (error) {
-      if (error.status === 404) {
-        saveJobs(loadJobs().filter((job) => job.id !== id));
-        return true;
-      }
-      if (error.status >= 400 && error.status < 500 && error.status !== 429) {
-        updateJob(id, { state: "failed", error: error.message });
-        return true;
-      }
-      return false;
+      recentError.textContent = `Could not load clips: ${error.message}`;
+      delay = Math.min(delay * 2, MAX_DELAY);
+      const { status } = error;
+      if (status >= 400 && status < 500 && status !== 429) setPending([]);
+    }
+    loading = false;
+    render();
+    if (reload) {
+      reload = false;
+      refresh();
+    } else if (pendingIds.size > 0) {
+      timer = setTimeout(refresh, delay);
     }
   }
 
@@ -414,21 +418,22 @@
       const title = document.title
         .replace(/^\(\d+\+?\) /, "")
         .replace(/ - YouTube$/, "");
-      const range = `${start.value}–${end.value}`;
       status.textContent = "Submitting";
-      const { id } = await api(base, "/api/jobs", "POST", body, key);
-      // Remember accepted jobs even if the user has moved on.
-      // Give up on them after a day if their server never reports a result.
-      const expires_at = new Date(Date.now() + PENDING_LIFETIME).toISOString();
-      saveJobs([
-        { base, id, title, range, state: "queued", phase: "queued", expires_at },
-        ...loadJobs(),
-      ]);
+      const { id } = await api(
+        base,
+        "/api/jobs",
+        "POST",
+        { ...body, title },
+        key,
+      );
+      // Track accepted jobs even if the user has moved on.
+      setPending([...pendingIds, id]);
+      render();
       if (page === submittedPage) {
         startFresh = true;
         status.textContent = "";
       }
-      startPolling();
+      refresh();
     } catch (error) {
       if (page === submittedPage) {
         status.textContent = error.message;
@@ -448,5 +453,5 @@
   document.addEventListener("fullscreenchange", render);
   document.body.append(host);
   render();
-  startPolling();
+  if (pendingIds.size > 0) refresh();
 })();
