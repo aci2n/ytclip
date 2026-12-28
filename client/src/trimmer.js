@@ -25,12 +25,8 @@ function createTrimmer(above, buttons, press) {
   });
   const fields = { start: field("start", "S"), end: field("end", "E") };
   const length = element("span");
-  const play = action(
-    {
-      id: "ytclip-preview",
-      title: "Preview",
-      onclick: () => preview.start(),
-    },
+  const playButton = action(
+    { id: "ytclip-preview", title: "Preview (P)", onclick: play },
     icon("M7 5v14l11-7z"),
     length,
   );
@@ -45,7 +41,7 @@ function createTrimmer(above, buttons, press) {
       fields.start,
       "–",
       fields.end,
-      play,
+      playButton,
       ...buttons,
     ),
   );
@@ -156,6 +152,15 @@ function createTrimmer(above, buttons, press) {
     move(edge, time);
   }
 
+  // Play the clip from its start.
+  function play() {
+    if (!selection) return;
+    // Only the field with the focus can be half typed.
+    const focused = (field) => field === document.activeElement;
+    Object.values(fields).find(focused)?.onchange();
+    preview.start();
+  }
+
   function show(edge) {
     preview.show(edge);
     render();
@@ -184,7 +189,7 @@ function createTrimmer(above, buttons, press) {
     const seconds = roundTime(end - start);
     length.textContent = `${seconds} s${seconds === LONGEST ? " max" : ""}`;
     // The length alone would be its name.
-    play.ariaLabel = `Preview, ${length.textContent}`;
+    playButton.ariaLabel = `Preview, ${length.textContent}`;
   }
 
   function open(now, videoDuration) {
@@ -215,6 +220,7 @@ function createTrimmer(above, buttons, press) {
     open,
     update,
     moveHere,
+    play,
     close,
     // Whether the selection belongs to the video in the player.
     matches: () => Boolean(preview?.matches()),

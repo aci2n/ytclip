@@ -29,6 +29,7 @@ Principles: little on the screen, few concepts, native elements, and instant rea
 | **X** | Open or close the clipper | Close it |
 | **S**, **E** | Start or end at the current moment, in whole seconds that include it | The same, after applying what was typed as the other end |
 | **Shift+S**, **Shift+E** | Start or end exactly there | The same |
+| **P** | Play the clip from its start | The same, after applying what was typed |
 | **Esc** | Close the clipper | Undo typing |
 | **↑**, **↓** | YouTube's | Move by a second, or a tenth with **Shift** |
 | **Space** | YouTube's | Play or pause |
@@ -38,7 +39,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 ## Playback
 
 - While the clipper is open, the video pauses when it reaches the end of the clip, or just before its own end, where YouTube would play the next one. The user can play on from there or seek anywhere.
-- ▶ plays the clip from its start.
+- ▶ and **P** play the clip from its start.
 - Dragging pauses the video and shows the frame at each time.
 - After a change, the video goes to the new start or end. If it is playing, it goes on from the start, or from 3 seconds before the new end. If it is paused, it stays paused.
 

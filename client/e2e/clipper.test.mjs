@@ -469,6 +469,20 @@ test("shortcuts work while typing times", async () => {
   await type(1, "1:35");
   await firefox.press("Control", "e");
   await selects("1:23", "1:35", "8 s");
+  // P plays what was typed as either end.
+  for (const [index, text, ...times] of [
+    [0, "1:27", "1:27", "1:35", "8 s"],
+    [1, "1:33", "1:27", "1:33", "6 s"],
+  ]) {
+    await type(index, text);
+    await firefox.press("p");
+    await selects(...times);
+    await firefox.wait(
+      () => !video.paused && video.currentTime > 87 && video.currentTime < 89,
+    );
+    await firefox.run(() => video.pause());
+  }
+  await type(1, "1:39");
   // Holding Escape only ends typing.
   await firefox.run(() => {
     for (const repeat of [false, true]) {
@@ -476,7 +490,7 @@ test("shortcuts work while typing times", async () => {
       document.activeElement.dispatchEvent(new KeyboardEvent("keydown", init));
     }
   });
-  await selects("1:23", "1:31", "8 s");
+  await selects("1:27", "1:33", "6 s");
   await type(1, "1:35");
   await firefox.press("x");
   await selects();
@@ -601,6 +615,12 @@ test("the preview plays the clip once", async () => {
   await firefox.wait(() => video.paused);
   assert.equal(await firefox.run(() => video.dataset.ended), undefined);
   await click("30 s");
+  await firefox.wait(() => video.currentTime > 170 && video.currentTime < 172);
+  await seek(180);
+  // With Shift, the key is YouTube's.
+  await firefox.press("Shift", "P");
+  assert.ok(await firefox.run(() => video.currentTime >= 180));
+  await firefox.press("p");
   await firefox.wait(() => video.currentTime > 170 && video.currentTime < 172);
   await seek(174.5);
   await firefox.press("e");

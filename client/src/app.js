@@ -194,6 +194,8 @@ function setupApp() {
       x: toggle,
       s: () => moveHere("start", event.shiftKey),
       e: () => moveHere("end", event.shiftKey),
+      // With Shift, this is YouTube's own.
+      p: event.shiftKey ? null : play,
     }[event.key.toLowerCase()];
     if (!event.repeat) act?.();
     return Boolean(act);
@@ -201,6 +203,10 @@ function setupApp() {
 
   function moveHere(edge, exactly) {
     if (!button.disabled) trimmer.moveHere(edge, exactly);
+  }
+
+  function play() {
+    if (!button.disabled) trimmer.play();
   }
 
   GM_registerMenuCommand("Add a device", addDevice);
