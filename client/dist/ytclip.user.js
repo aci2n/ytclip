@@ -832,7 +832,8 @@ function createTrimmer(...buttons) {
   function leave() {
     if (!selection) return;
     const { start, end, opened } = selection;
-    const { currentTime } = YouTube.video();
+    // The player may already be gone.
+    const { currentTime } = YouTube.video() ?? {};
     const inside = currentTime >= start && currentTime <= end;
     if (inside && currentTime < opened) jump(opened);
     close();
