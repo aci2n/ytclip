@@ -17,7 +17,7 @@ use sqlx::{postgres::PgRow, Row};
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct ClipRequest {
     url: String,
     start_ms: i64,
@@ -304,20 +304,77 @@ pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 mod tests {
     use super::*;
 
-    #[test]
-    fn validation() {
-        let mut r = ClipRequest {
+    fn valid() -> ClipRequest {
+        ClipRequest {
             url: "https://youtu.be/abcdefghijk".into(),
             start_ms: 0,
-            end_ms: 120000,
+            end_ms: 1000,
             mode: "audio".into(),
             title: Some("  A\u{0}\n title ".into()),
-        };
-        assert!(r.validate(120000).is_ok());
-        assert_eq!(r.title.as_deref(), Some("A title"));
-        r.url = "https://youtube.com.evil/watch?v=abcdefghijk".into();
-        assert!(r.validate(120000).is_err());
-        r.start_ms = -1;
-        assert!(r.validate(120000).is_err());
+        }
+    }
+
+    #[test]
+    fn titles_are_cleaned() {
+        let mut request = valid();
+        request.validate(120_000).unwrap();
+        assert_eq!(request.title.as_deref(), Some("A title"));
+    }
+
+    #[test]
+    fn video_urls_become_canonical() {
+        for url in [
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            "https://m.youtube.com/watch?list=example&v=abcdefghijk&t=5s",
+            "https://youtu.be/abcdefghijk?t=5",
+            "https://youtube.com/shorts/abcdefghijk",
+            "https://www.youtube.com/embed/abcdefghijk",
+        ] {
+            assert_eq!(
+                video_url(url).as_deref(),
+                Ok("https://www.youtube.com/watch?v=abcdefghijk"),
+                "{url}"
+            );
+        }
+        for url in [
+            "abcdefghijk",
+            "ftp://youtu.be/abcdefghijk",
+            "https://user@youtu.be/abcdefghijk",
+            "https://youtube.com.evil/watch?v=abcdefghijk",
+            "https://www.youtube.com/watch?v=short",
+            "https://www.youtube.com/watch?v=abcdefghij%26",
+            "https://www.youtube.com/playlist?list=abcdefghijk",
+        ] {
+            assert!(video_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn invalid_requests_are_refused() {
+        assert!(valid().validate(120_000).is_ok());
+        for mut request in [
+            ClipRequest {
+                start_ms: -1,
+                ..valid()
+            },
+            ClipRequest {
+                end_ms: 0,
+                ..valid()
+            },
+            ClipRequest {
+                end_ms: 120_001,
+                ..valid()
+            },
+            ClipRequest {
+                mode: "gif".into(),
+                ..valid()
+            },
+            ClipRequest {
+                url: "https://example.com/abcdefghijk".into(),
+                ..valid()
+            },
+        ] {
+            assert!(request.validate(120_000).is_err(), "{request:?}");
+        }
     }
 }

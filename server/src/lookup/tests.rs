@@ -52,6 +52,28 @@ async fn failures_are_not_kept() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Marked results are restricted to public videos when they are downloaded.
+#[tokio::test]
+async fn lookups_with_a_session_are_marked_and_refresh_it() {
+    let source = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let cookies = |value: &str| {
+        format!(
+            "# Netscape HTTP Cookie File\n\
+             .youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\t{value}\n"
+        )
+    };
+    std::fs::write(&source, cookies("old")).unwrap();
+    let config = Config {
+        youtube_cookies: Some(source.clone()),
+        ..Config::default()
+    };
+    let (lookups, root) = setup("sed -i s/old/new/ cookies.txt; echo info", config);
+    assert!(lookups.fresh(URL).await.unwrap().authenticated);
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), cookies("new"));
+    std::fs::remove_file(source).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn advance_lookups_are_limited() {
     let config = Config {

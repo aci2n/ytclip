@@ -320,7 +320,38 @@ async fn check_submissions(pool: PgPool) {
         .unwrap();
     assert_eq!(id.get_version_num(), 4);
 
-    // Four more reach the limit, even at the same time.
+    // One clip of a second was accepted. Each of these limits refuses another.
+    let other = auth::generate_token();
+    add_account(&pool, "other", &other).await;
+    let defaults = Config::default();
+    let pending = Config {
+        account_pending_jobs: 1,
+        ..defaults.clone()
+    };
+    let daily = Config {
+        account_daily_ms: 1999,
+        ..defaults.clone()
+    };
+    let global = Config {
+        max_pending_jobs: 1,
+        ..defaults
+    };
+    for (config, token, reason) in [
+        (pending, &server.token, "1 unfinished clips"),
+        (daily.clone(), &server.token, "clip minutes in 24 hours"),
+        (global, &other, "waiting on the server"),
+    ] {
+        assert_refused(&server, config, token, reason).await;
+    }
+    // Deleting the clip does not give its minutes back.
+    let path = format!("/api/jobs/{id}");
+    let deleted = server
+        .send(request("DELETE", &path, Some(&server.token), ""))
+        .await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert_refused(&server, daily, &server.token, "clip minutes in 24 hours").await;
+
+    // Four more reach the limit, even at the same time. The deleted one counts.
     let responses = futures_util::future::join_all((0..10).map(|_| server.submit())).await;
     let accepted = responses
         .iter()
@@ -330,6 +361,21 @@ async fn check_submissions(pool: PgPool) {
     let limited = json_body(server.submit().await).await;
     let message = limited["error"].as_str().unwrap();
     assert!(message.contains("5 clips per minute"), "{message}");
+}
+
+/// Submit a clip to the server with other limits, which must refuse it.
+async fn assert_refused(server: &Server, config: Config, token: &str, reason: &str) {
+    let app = App {
+        config: Arc::new(config),
+        ..server.app.clone()
+    };
+    let submission = submission(Some(token), CLIP_REQUEST);
+    let response = router(app).oneshot(submission).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "{reason}");
+    assert!(response.headers().contains_key("retry-after"));
+    let body = json_body(response).await;
+    let message = body["error"].as_str().unwrap();
+    assert!(message.contains(reason), "{message}");
 }
 
 #[tokio::test]
@@ -375,17 +421,26 @@ async fn check_jobs(pool: PgPool) {
         (&"completed".into(), &"Example".into())
     );
     assert_eq!(job["views"], 0);
-    // Only the account that created a job can delete it.
-    for (token, expected) in [
-        (None, StatusCode::UNAUTHORIZED),
-        (Some(other.as_str()), StatusCode::NOT_FOUND),
-        (Some(token.as_str()), StatusCode::OK),
-        (Some(token.as_str()), StatusCode::NOT_FOUND),
-    ] {
-        let path = format!("/api/jobs/{newer}");
-        let response = server.send(request("DELETE", &path, token, "")).await;
-        assert_eq!(response.status(), expected);
+    // Only the account that created a job or a clip can delete it.
+    let share_page = format!("/c/{id}");
+    assert_eq!(server.get(&share_page).await.status(), StatusCode::OK);
+    for id in [newer, id] {
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(other.as_str()), StatusCode::NOT_FOUND),
+            (Some(token.as_str()), StatusCode::OK),
+            (Some(token.as_str()), StatusCode::NOT_FOUND),
+        ] {
+            let path = format!("/api/jobs/{id}");
+            let response = server.send(request("DELETE", &path, token, "")).await;
+            assert_eq!(response.status(), expected);
+        }
     }
+    assert_eq!(
+        server.get(&share_page).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(server.list(other, 5).await.len(), 1);
 }
 
 #[tokio::test]
