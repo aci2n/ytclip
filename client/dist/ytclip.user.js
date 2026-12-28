@@ -1332,9 +1332,7 @@ function setupInvite() {
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.
 
-if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {
-  setupInvite();
-} else {
+function setupApp() {
   const SCISSORS =
     "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
     "M8.5 8.5 20 20M8.5 15.5 20 4";
@@ -1482,6 +1480,12 @@ if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") 
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
+}
+// The userscript runs on YouTube and on the clip server's invite page.
+if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {
+  setupInvite();
+} else {
+  setupApp();
 }
 
 }

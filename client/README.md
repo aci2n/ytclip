@@ -27,7 +27,8 @@ The sources in `src/` are plain JavaScript functions and constants. `make bundle
 | `clips.js` | The list of clips above the bar, and the number on the button |
 | `settings.js` | Dialogs for the key and the server |
 | `invite.js` | Guided setup and private invite activation |
-| `app.js` | The button and the shortcuts, which put all this together |
+| `app.js` | The button and the shortcuts, which put all this together on YouTube |
+| `main.js` | Starts `app.js` or, on an invite page, `invite.js` |
 
 Parts of the page with a state are made by a `create…` function, which returns its nodes and what others can do with it. Everything else is a plain function.
 

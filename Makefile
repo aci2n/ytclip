@@ -6,7 +6,7 @@ LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
 # Sources are ordinary JavaScript in dependency order.
-CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js)
+CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js main.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
 .PHONY: build bundle run test test-client test-browser check container test-db clean
