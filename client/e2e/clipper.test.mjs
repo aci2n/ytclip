@@ -159,6 +159,15 @@ const refuses = (reason) =>
     reason,
   );
 
+/** Press keys one after the other, before the server can answer the first. */
+const pressAtOnce = (...keys) =>
+  firefox.run((...keys) => {
+    for (const key of keys) {
+      const press = new KeyboardEvent("keydown", { key, bubbles: true });
+      document.body.dispatchEvent(press);
+    }
+  }, ...keys);
+
 /** Drag a handle. The bar shows 150 seconds. */
 async function drag(edge, seconds) {
   const width = await firefox.run(
@@ -594,25 +603,32 @@ test("the key is requested when it is missing or wrong", async () => {
 });
 
 test("a refused clip stays selected with the reason", async () => {
-  refusal = '{"error":"API key quota reached: 5 clips per minute"}';
+  const reason = "API key quota reached: 5 clips per minute";
+  refusal = JSON.stringify({ error: reason });
   await seek(50.5);
   await firefox.press("x");
   await click("Clip");
-  await refuses("API key quota reached: 5 clips per minute");
+  await refuses(reason);
   await selects("0:21", "0:51", "30 s");
   await shows();
+  await firefox.press("Escape");
+  await firefox.press("x");
+  await refuses("");
+  await click("Clip");
+  await refuses(reason);
   refusal = "";
   // Pressing X twice asks for one clip.
-  await firefox.run(() => {
-    for (let i = 0; i < 2; i++) {
-      const press = new KeyboardEvent("keydown", { key: "x", bubbles: true });
-      document.body.dispatchEvent(press);
-    }
-  });
+  await pressAtOnce("x", "x");
   await shows("Clipping 42%");
   await selects();
   await refuses("");
-  assert.equal(ranges().length, 2);
+  // Without the trimmer, the reason is where the clip would have been.
+  refusal = JSON.stringify({ error: reason });
+  await firefox.press("x");
+  await pressAtOnce("x", "Escape");
+  await shows("Clipping 42%", reason);
+  await selects();
+  assert.equal(ranges().length, 4);
 });
 
 test("results wait until they can be seen", async () => {
