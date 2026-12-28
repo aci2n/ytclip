@@ -1,11 +1,14 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.5.4
+// @version      0.6.0
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @match        https://www.youtube.com/*
+// @match        https://ytclip.i2n.duckdns.org/invite
+// @match        http://localhost/invite
+// @match        http://127.0.0.1/invite
 // @noframes
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue

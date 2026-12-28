@@ -3,6 +3,7 @@ WORKDIR /src
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/src ./src
 COPY server/migrations ./migrations
+COPY server/templates ./templates
 RUN cargo build --release --locked --bin ytclip
 
 # yt-dlp runs YouTube's JavaScript in Deno, without access to files, the

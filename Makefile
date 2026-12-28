@@ -6,7 +6,7 @@ LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
 # Each module comes after those that it imports.
-CLIENT_MODULES := $(addprefix client/src/,youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js app.js)
+CLIENT_MODULES := $(addprefix client/src/,youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 # Put the modules into one script, without their imports and exports. In strict
 # mode, a block with two functions of the same name is an error.
@@ -69,3 +69,9 @@ ytclip-cookies:
 key-issue:
 	@printf '%s' '$(NAME)' | grep -Eqx '[A-Za-z0-9._-]+' || { echo 'Set NAME to letters, digits, dots, dashes or underscores' >&2; exit 1; }
 	@ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip ytclip key issue $(NAME)'
+
+.PHONY: invite-issue
+invite-issue: export INVITE_NAME := $(NAME)
+invite-issue:
+	@case "$$INVITE_NAME" in ''|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores' >&2; exit 1;; esac
+	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $$INVITE_NAME"

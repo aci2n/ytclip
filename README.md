@@ -4,7 +4,17 @@ Create short clips of YouTube videos and share a link that plays directly in the
 
 <img src="doc/clipper.png" width="560" alt="The scissors in the player's control bar, and above them a bar with two handles around the selected part">
 
-## 1. Install a userscript manager
+## Get an invitation
+
+Ask your ytclip administrator for an invite link and open it in the desktop browser you use for YouTube. The guide will walk you through installing a userscript manager and ytclip, then offer an **Activate invite** button that configures everything automatically. Return to the invite page and refresh it after installing the userscript if necessary.
+
+Invitations are single-use and expire. Keep the link private until you activate it. If it expires or has already been used, ask for a fresh invitation.
+
+## Manual setup
+
+If you received an API key directly, follow these steps instead.
+
+### 1. Install a userscript manager
 
 Violentmonkey on Firefox is recommended:
 
@@ -15,13 +25,13 @@ Violentmonkey on Firefox is recommended:
 
 Tampermonkey, other compatible userscript managers and Chrome may also work. On Chrome, enable **Allow User Scripts** in the extension's settings if requested ([instructions](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)).
 
-## 2. Install ytclip
+### 2. Install ytclip
 
 [**Install the ytclip userscript**](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js)
 
 Accept the installation prompt from your userscript manager. It will check for updates automatically if updates are enabled. If your browser displays the source instead, save the `.user.js` file and import it through the manager's dashboard.
 
-## 3. Configure your API key
+### 3. Configure your API key
 
 Request an API key from the ytclip administrator. You need it to create clips.
 
@@ -34,7 +44,7 @@ To replace the key later, select **Set API key** in your userscript manager's to
 
 You only need to configure the key once. Keep it private.
 
-## 4. Create and share clips
+## Create and share clips
 
 1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on until the end of the clip.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag. Click **▶** to play the clip from its start.

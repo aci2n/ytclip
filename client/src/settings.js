@@ -3,11 +3,19 @@
 import { getKey, getServer, setKey, setServer } from "./server.js";
 
 export function askForKey() {
+  const origin = getServer();
   const key = prompt(
-    "API key (stored privately by your userscript manager)",
+    `API key for ${origin} (stored privately by your userscript manager)`,
     getKey(),
   );
-  if (key !== null) setKey(key);
+  if (key === null) return;
+  if (origin !== getServer()) {
+    alert(
+      "The clip server changed while this dialog was open. Set the API key again.",
+    );
+    return;
+  }
+  setKey(key);
 }
 
 export function askForServer() {

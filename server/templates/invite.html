@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up ytclip</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 2rem 1rem 4rem;
+      background: Canvas;
+      color: CanvasText;
+    }
+    main {
+      max-width: 38rem;
+      margin: auto;
+    }
+    h1 {
+      margin: 0 0 .5rem;
+      font-size: 2rem;
+      line-height: 1.2;
+    }
+    h2 {
+      margin: 0 0 .5rem;
+      font-size: 1.15rem;
+    }
+    p {
+      margin: .5rem 0 1rem;
+    }
+    ol {
+      padding: 0;
+      list-style: none;
+      counter-reset: step;
+    }
+    li {
+      position: relative;
+      margin: 1rem 0;
+      padding: 1.2rem 1.2rem 1.2rem 3.6rem;
+      border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+      border-radius: .8rem;
+      counter-increment: step;
+    }
+    li::before {
+      content: counter(step);
+      position: absolute;
+      left: 1rem;
+      top: 1rem;
+      display: grid;
+      place-items: center;
+      width: 1.8rem;
+      height: 1.8rem;
+      border-radius: 50%;
+      background: color-mix(in srgb, CanvasText 10%, Canvas);
+      font-weight: 600;
+    }
+    [data-ytclip-invite] .install-step::before {
+      content: '✓';
+      background: #146b49;
+      color: white;
+    }
+    [data-ytclip-invite] .install-details,
+    [data-ytclip-invite] #waiting {
+      display: none;
+    }
+    .installed {
+      display: none;
+    }
+    [data-ytclip-invite] .installed {
+      display: block;
+      margin-bottom: 0;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .65rem;
+      align-items: center;
+    }
+    button, .button {
+      display: inline-block;
+      padding: .55rem .9rem;
+      border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas);
+      border-radius: .5rem;
+      background: Canvas;
+      color: CanvasText;
+      font: inherit;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .primary {
+      background: #1965c1;
+      border-color: #1965c1;
+      color: white;
+    }
+    button:disabled {
+      opacity: .55;
+      cursor: default;
+    }
+    a:not(.button) {
+      color: LinkText;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #ytclip-invite-status {
+      overflow-wrap: anywhere;
+    }
+    #ytclip-invite-success {
+      padding: 1rem 1.2rem;
+      border: 1px solid #36805f;
+      border-radius: .8rem;
+    }
+  </style>
+</head>
+<body>
+  <main id="ytclip-invite">
+    <h1>Welcome to ytclip</h1>
+    <p>Create and share short clips directly from YouTube. Follow these steps to activate your invitation.</p>
+    <ol>
+      <li class="install-step">
+        <h2>Install a userscript manager</h2>
+        <div class="install-details">
+          <p>Violentmonkey on Firefox is recommended. If you already have a compatible userscript manager, skip to the next step.</p>
+          <div class="actions">
+            <a class="button" href="https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/" target="_blank" rel="noopener noreferrer">Violentmonkey for Firefox</a>
+            <a class="button" href="https://chromewebstore.google.com/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag" target="_blank" rel="noopener noreferrer">Violentmonkey for Chrome</a>
+          </div>
+          <p>On Chrome, enable Allow User Scripts in the extension settings if prompted. Tampermonkey may also work.</p>
+        </div>
+        <p class="installed">Userscript manager detected.</p>
+      </li>
+      <li class="install-step">
+        <h2>Install ytclip</h2>
+        <div class="install-details">
+          <p>Open the userscript and accept the installation or update prompt. If you see its source code, import the file through your userscript manager.</p>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js" target="_blank" rel="noopener noreferrer">Install or update ytclip</a>
+            <button type="button" id="refresh">Refresh this page</button>
+          </div>
+          <p>Return here and refresh after installing ytclip if activation is still unavailable.</p>
+          <p id="custom-server" hidden>For this server, add <code id="invite-match"></code> to ytclip’s user matches in your userscript manager, then refresh.</p>
+        </div>
+        <p class="installed">ytclip is ready.</p>
+      </li>
+      <li>
+        <h2>Activate your invitation</h2>
+        <p id="waiting">Waiting for ytclip. Your invitation will be used when you activate it.</p>
+        <p id="ytclip-invite-status" role="status" aria-live="polite" hidden></p>
+        <button type="button" class="primary" id="ytclip-invite-activate" disabled>Activate invite</button>
+      </li>
+    </ol>
+    <section id="ytclip-invite-success" hidden>
+      <h2>You're ready to clip!</h2>
+      <p>Open a YouTube video and click the scissors in the player controls or press <kbd>X</kbd>. Adjust the start and end, then click Clip. ytclip copies the share link when your clip is ready.</p>
+      <p>If YouTube is already open, refresh its tab to load your settings.</p>
+      <a class="button primary" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer">Open YouTube</a>
+    </section>
+    <noscript>Enable JavaScript to activate your invitation.</noscript>
+  </main>
+  <script>
+    document.getElementById("refresh").addEventListener("click", () => location.reload());
+    function showWaiting() {
+      document.getElementById("waiting").textContent = location.hash
+        ? "Waiting for ytclip. Your invitation will be used when you activate it."
+        : "Open the complete invitation link you received to activate ytclip.";
+    }
+    window.addEventListener("hashchange", showWaiting);
+    showWaiting();
+    const builtInMatch = location.origin === "https://ytclip.i2n.duckdns.org" ||
+      (location.protocol === "http:" && ["localhost", "127.0.0.1"].includes(location.hostname));
+    if (!builtInMatch) {
+      document.getElementById("invite-match").textContent = location.origin + "/invite";
+      document.getElementById("custom-server").hidden = false;
+    }
+  </script>
+</body>
+</html>

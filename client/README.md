@@ -26,6 +26,7 @@ The sources in `src/` are ES modules of plain functions. `make bundle`, which th
 | `preview.js` | Plays the chosen part in YouTube's player, and undoes that |
 | `clips.js` | The list of clips above the bar, and the number on the button |
 | `settings.js` | Dialogs for the key and the server |
+| `invite.js` | Guided setup and private invite activation |
 | `app.js` | The button and the shortcuts, which put all this together |
 
 Parts of the page with a state are made by a `create…` function, which returns its nodes and what others can do with it. Everything else is a plain function.
@@ -34,7 +35,9 @@ Unit tests use Node's built-in test runner and cover the first three. `make test
 
 ## Configuration and behavior
 
-The default origin is `https://ytclip.i2n.duckdns.org`; local development can configure `http://127.0.0.1:8080` using **Set clip server** in the userscript manager's menu, which discards the key so it never reaches another server. Existing saved server choices are preserved on script updates. Remote origins require HTTPS. The userscript stores its server origin and API key privately through GM storage and configures credentials in native dialogs, outside the page DOM.
+The default origin is `https://ytclip.i2n.duckdns.org`; local development can configure `http://127.0.0.1:8080` using **Set clip server** in the userscript manager's menu, which discards the key so it never reaches another server. Existing saved server choices are preserved on script updates. Remote origins require HTTPS. The userscript stores its server origin and API key together in private GM storage, so simultaneous changes cannot mix credentials across servers. Existing separate stored values are read until settings are next changed. Manual credentials are configured in native dialogs, outside the page DOM.
+
+On an invite page, the script signals its presence through a DOM attribute and enables activation. It reads the invite code from the URL fragment only on explicit activation and requests a new key without sending the existing one. It confirms replacement of existing credentials, saves the returned key in GM storage, and removes the used fragment from the current history entry. Only the status is shown in the guide. The default server and HTTP loopback hosts `localhost` and `127.0.0.1` are included in the metadata. For a custom origin, add its `/invite` URL to ytclip's user matches in your manager and refresh.
 
 The script adds one button to the player's control bar. A click opens the trimmer with 30 seconds selected, half of them before the current moment and half after it, and another one closes it. The button moves to the corner of the window on Shorts or where `src/youtube.js` cannot find a visible control bar. It is disabled for livestreams and while YouTube's player shows an ad (`#movie_player.ad-showing`), whose times are ignored.
 

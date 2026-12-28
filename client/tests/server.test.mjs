@@ -6,6 +6,8 @@ import {
   listClips,
   prepareClip,
   requestClip,
+  redeemInvite,
+  setKey,
   setServer,
   shareLink,
   waitForClip,
@@ -76,17 +78,32 @@ test("requests go to the default server with the key", async () => {
   assert.equal(data, undefined);
 });
 
+test("existing saved server choices and keys survive an upgrade", async () => {
+  storage.set("server", "https://clips.example");
+  respond = (request) => reply(request, 200, { jobs: [] });
+  await listClips();
+  assert.equal(requests[0].url, "https://clips.example/api/jobs?limit=100");
+  assert.equal(requests[0].headers.Authorization, "Bearer secret");
+  assert.equal(storage.has("credentials"), false);
+  setKey("replacement");
+  assert.deepEqual(storage.get("credentials"), {
+    origin: "https://clips.example",
+    key: "replacement",
+  });
+});
+
 test("another server never receives the previous one's key", () => {
   const saved = [];
-  globalThis.GM_setValue = (...entry) => saved.push(entry);
+  globalThis.GM_setValue = (...entry) => {
+    saved.push(entry);
+    storage.set(...entry);
+  };
   setServer(" https://clips.example/ ");
   assert.deepEqual(saved, [
-    ["key", ""],
-    ["server", "https://clips.example"],
+    ["credentials", { origin: "https://clips.example", key: "" }],
   ]);
-  storage.set("server", "https://clips.example");
   setServer("https://clips.example");
-  assert.equal(saved.length, 2);
+  assert.equal(saved.length, 1);
 });
 
 test("only trusted server origins are accepted", () => {
@@ -112,7 +129,7 @@ test("only trusted server origins are accepted", () => {
 test("a rejected key is forgotten, unless it was replaced", async () => {
   const error = { error: "invalid API key" };
   respond = (request) => {
-    storage.set("key", "newer");
+    setKey("newer");
     reply(request, 401, error);
   };
   await assert.rejects(prepareClip("url"), /invalid API key/);
@@ -173,10 +190,66 @@ test("a refusal ends the wait", async () => {
 
 test("another key is not used to look for the clip", async () => {
   const replaced = (request) => {
-    storage.set("key", "newer");
+    setKey("newer");
     request.onerror();
   };
   const { message } = await clip(replaced, []);
   assert.equal(message, "The API key has changed");
   assert.equal(requests.length, 2);
+});
+
+test("redeeming an invite configures its server without sending the old key", async () => {
+  const code = "a".repeat(64);
+  const key = "b".repeat(64);
+  respond = (request) => reply(request, 201, { key });
+  await redeemInvite("https://clips.example", code);
+  const [request] = requests;
+  assert.equal(request.method, "POST");
+  assert.equal(request.url, "https://clips.example/invite/redeem");
+  assert.equal(request.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(request.data), { code });
+  assert.equal(getServer(), "https://clips.example");
+  assert.equal(getKey(), key);
+});
+
+test("a failed invite preserves the previous server and key", async () => {
+  for (const [status, body] of [
+    [410, { error: "This invite has already been used" }],
+    [201, { key: "invalid" }],
+    [201, { key: ["b".repeat(64)] }],
+    [201, { error: { toString: null } }],
+    [503, { error: "server is busy" }],
+  ]) {
+    respond = (request) => reply(request, status, body);
+    await assert.rejects(redeemInvite("https://clips.example", "a".repeat(64)));
+    assert.equal(getServer(), "https://ytclip.i2n.duckdns.org");
+    assert.equal(getKey(), "secret");
+  }
+  await assert.rejects(redeemInvite("http://clips.example", "a".repeat(64)));
+  assert.equal(requests.length, 5);
+});
+
+test("concurrent invite completions each save a matching server and key", async () => {
+  const firstKey = "a".repeat(64);
+  const secondKey = "b".repeat(64);
+  const code = "c".repeat(64);
+  respond = () => {};
+  const first = redeemInvite("https://first.example", code);
+  const second = redeemInvite("https://second.example", code);
+  reply(requests[1], 201, { key: secondKey });
+  await second;
+  assert.deepEqual(storage.get("credentials"), {
+    origin: "https://second.example",
+    key: secondKey,
+  });
+  reply(requests[0], 201, { key: firstKey });
+  await first;
+  assert.deepEqual(storage.get("credentials"), {
+    origin: "https://first.example",
+    key: firstKey,
+  });
+  respond = (request) => reply(request, 200, { jobs: [] });
+  await listClips();
+  assert.equal(requests[2].url, "https://first.example/api/jobs?limit=100");
+  assert.equal(requests[2].headers.Authorization, `Bearer ${firstKey}`);
 });
