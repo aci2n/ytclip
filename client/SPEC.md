@@ -1,0 +1,60 @@
+# What the clipper does
+
+This describes everything that users see. The [client guide](README.md) explains how it is built, and [spec.txt](../spec.txt) covers the server, accounts and limits.
+
+Principles: little on the screen, few concepts, native elements, and instant reactions. Playback, the focus and all other keys stay with YouTube.
+
+## Scissors
+
+- One button in the player's control bar opens and closes the clipper. Without a control bar, as on Shorts, it is in the corner of the window.
+- A badge counts the clips being made. After the last one, it shows **✓**, or **!** if any failed, until the clipper opens. Clips that end while the clipper is open leave no mark.
+- During ads and on livestreams it is disabled, and its tooltip says why.
+
+## Clipper
+
+- It opens above the scissors, or in the corner of the window while these are out of view. It also works in fullscreen, and the Tab key reaches it from the scissors.
+- It starts with 30 seconds: 20 before the current moment and 10 after it, or the first or last 30 of the video near its ends.
+- From top to bottom, it has the list of clips, the reason if the server refused a clip, the bar, and a row with both times, ▶ with the length, **Clip** and **Cancel**.
+- The scissors, **Cancel**, **X**, **Esc**, a click outside the player and the clipper, and another video close it. The video stays where it is, playing or paused.
+
+## Choosing the times
+
+- A clip has 1 to 120 seconds.
+- **Bar:** it shows 150 seconds around the selection and the playback position. A click or drag on it seeks. The handles at both ends move by whole seconds and stop at each other, at the longest clip and at the edge of the bar, which moves on when they are dropped there.
+- **Fields:** they accept times such as 83, 1:23 or 1:23.5. **Enter** or leaving the field applies them.
+- **Shortcuts:** see below. For these and typed times, the other end follows if the clip would be too short or too long.
+
+| Key | Anywhere on the page | In a time field |
+|---|---|---|
+| **X** | Open or close the clipper | Close it |
+| **S**, **E** | Start or end at the current moment, in whole seconds that include it | The same, after applying what was typed as the other end |
+| **Shift+S**, **Shift+E** | Start or end exactly there | The same |
+| **Esc** | Close the clipper | Undo typing |
+| **↑**, **↓** | YouTube's | Move by a second, or a tenth with **Shift** |
+| **Space** | YouTube's | Play or pause |
+
+Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
+
+## Playback
+
+- While the clipper is open, the video pauses when it reaches the end of the clip, or just before its own end, where YouTube would play the next one. The user can play on from there or seek anywhere.
+- ▶ plays the clip from its start.
+- Dragging pauses the video and shows the frame at each time.
+- After a change, the video goes to the new start or end. If it was playing, it goes on from the start, or from 3 seconds before the new end.
+
+## Making a clip
+
+- Only **Clip** makes one. The clipper closes once the server accepts it. If the server refuses, it stays open with the reason.
+- When the clip is ready, its link is copied and a notification shows it. A click on that opens the clip. If the clip fails, a notification says why.
+- Users can watch other videos meanwhile. After a page load, the link is not copied, but the clip still appears in the list.
+
+## List of clips
+
+- An arrow at the top of the clipper collapses and expands it. It starts expanded, and stays as the user leaves it until the page loads again.
+- First come the clips being made with their progress, then the failed ones with the reason, until the clipper closes with the list expanded, then the latest finished ones.
+- Each finished clip has its title, which opens its page and shows the views as a tooltip, its times, **Copy**, and **Delete**, which asks first.
+
+## Setup
+
+- Opening an invite link and clicking **Activate invite** sets up a device. There are no settings. Without a working key, the clipper says to open an invite link.
+- **Add a device**, in the userscript manager's menu, copies a link that sets up another device for the same account.

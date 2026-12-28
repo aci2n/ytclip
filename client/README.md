@@ -50,7 +50,7 @@ The guide only ever sees the status, not the key.
 
 ## Implementation notes
 
-The [specification](../spec.txt) describes how the button, the trimmer, the preview and the list of clips behave. These are the reasons for some of their code.
+The [functional specification](SPEC.md) describes how the clipper behaves. These are the reasons for some of their code.
 
 - **Ads:** they play in the same element as the video. `#movie_player.ad-showing` tells them apart.
 - **Size of the bar:** on the whole timeline of a long video, a clip would only be a few pixels wide.
