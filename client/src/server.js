@@ -24,7 +24,8 @@ function validateOrigin(value) {
 }
 
 // The key for an invite, saved before the server knows it. If its answer gets
-// lost, activating the invite again sends the same key, even after a reload.
+// lost, activating the invite again sends the same key, even after a reload. It
+// stays saved, so that opening a used invite again does no harm.
 function inviteKey(origin, code) {
   const pending = GM_getValue("invite", null);
   if (pending?.origin === origin && pending.code === code) return pending.key;
@@ -67,7 +68,6 @@ async function redeemInvite(origin, code) {
     });
   });
   GM_setValue("credentials", { origin, key });
-  GM_setValue("invite", null);
 }
 
 const NO_KEY = "Open an invite link to set up ytclip";
@@ -157,7 +157,11 @@ async function waitForClip(id, onProgress) {
     // Another key, or the key of another server, does not have this clip.
     const current = getCredentials();
     if (key !== current.key || origin !== current.origin) {
-      throw Error("The API key has changed");
+      throw Error(
+        current.key
+          ? "ytclip was set up again. Look for the clip in your list"
+          : NO_KEY,
+      );
     }
     let jobs;
     try {

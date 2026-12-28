@@ -20,6 +20,10 @@ pub async fn from_args<'a>(
                 .ok_or("account not found")?;
             Ok((id, name, rest))
         }
+        // Without its flag, the ID of an account would name a new, empty one.
+        [name, ..] if Uuid::parse_str(name).is_ok() => {
+            Err("use --account UUID for an existing account".into())
+        }
         [name, rest @ ..] if !name.trim().is_empty() && !name.starts_with("--") => {
             Ok((create(connection, name).await?, name.clone(), rest))
         }

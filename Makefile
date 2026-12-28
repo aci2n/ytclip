@@ -72,5 +72,6 @@ key-issue:
 .PHONY: invite-issue
 invite-issue: export INVITE_TARGET := $(or $(NAME),$(ACCOUNT))
 invite-issue:
+	@test -z '$(and $(NAME),$(ACCOUNT))' || { echo 'Set either NAME for a new account or ACCOUNT for an existing one' >&2; exit 1; }
 	@case "$$INVITE_TARGET" in ''|-*|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores, or ACCOUNT to an account ID' >&2; exit 1;; esac
 	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $(if $(NAME),,--account )$$INVITE_TARGET"

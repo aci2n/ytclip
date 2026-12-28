@@ -206,8 +206,16 @@ test("another key is not used to look for the clip", async () => {
     request.onerror();
   };
   const { message } = await clip(replaced, []);
-  assert.equal(message, "The API key has changed");
+  assert.match(message, /set up again/);
   assert.equal(requests.length, 2);
+});
+
+test("a clip says so when another tab lost the key", async () => {
+  const lost = (request) => {
+    setKey("");
+    request.onerror();
+  };
+  assert.match((await clip(lost, [])).message, NO_KEY);
 });
 
 test("an invite registers a new key without sending the old one", async () => {
@@ -229,7 +237,10 @@ test("an invite registers a new key without sending the old one", async () => {
   assert.deepEqual(rest, { code });
   assert.match(key, /^[a-f0-9]{64}$/);
   assert.deepEqual(storage.get("credentials"), { origin, key });
-  assert.equal(storage.get("invite"), null);
+  // The invite can be opened again, for example in another tab.
+  respond = (request) => reply(request, 201, {});
+  await redeemInvite(origin, code);
+  assert.equal(getKey(), key);
 });
 
 test("an invite can be tried again with the same key", async () => {
