@@ -52,7 +52,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 
 You can also type a time, such as 1:23 or 1:23.5. **Space** still plays and pauses the video then.
 
-To see your clips, click the scissors and then the arrow at the top. The list starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
+To see your clips, click the scissors and then the arrow at the top. The list stays open until you click the arrow again. It starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
 
 While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be in the list once it is finished. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 

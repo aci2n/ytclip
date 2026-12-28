@@ -38,7 +38,7 @@ export function createPreview(selection, now) {
   }
 
   // Where the video is, or is about to go.
-  function time() {
+  function playhead() {
     return destination ?? video.currentTime;
   }
 
@@ -135,7 +135,7 @@ export function createPreview(selection, now) {
 
   return {
     matches,
-    time,
+    playhead,
     toggle,
     seek,
     start,
