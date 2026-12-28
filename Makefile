@@ -65,8 +65,10 @@ ytclip-cookies:
 	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && test "$$(wc -c < upload.tmp)" -eq '"$$(wc -c < "$(COOKIE_FILE)")"' && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"
 
 .PHONY: invite-issue
-invite-issue: export INVITE_TARGET := $(or $(NAME),$(ACCOUNT))
+# The shell checks these values, so make must not paste them into the recipe.
+invite-issue: export INVITE_NAME := $(value NAME)
+invite-issue: export INVITE_ACCOUNT := $(value ACCOUNT)
 invite-issue:
-	@test -z '$(and $(NAME),$(ACCOUNT))' || { echo 'Set either NAME for a new account or ACCOUNT for an existing one' >&2; exit 1; }
-	@case "$$INVITE_TARGET" in ''|-*|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores, or ACCOUNT to an account ID' >&2; exit 1;; esac
-	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $(if $(NAME),,--account )$$INVITE_TARGET"
+	@test -z "$$INVITE_NAME" || test -z "$$INVITE_ACCOUNT" || { echo 'Set either NAME for a new account or ACCOUNT for an existing one' >&2; exit 1; }
+	@case "$$INVITE_NAME$$INVITE_ACCOUNT" in ''|-*|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores, or ACCOUNT to an account ID' >&2; exit 1;; esac
+	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $${INVITE_ACCOUNT:+--account }$$INVITE_NAME$$INVITE_ACCOUNT"

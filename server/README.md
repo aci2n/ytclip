@@ -8,11 +8,12 @@ Creation requires an API key. Share pages and clips are public bearer links with
 
 Run commands from the repository root. See [client development](../client/README.md) for userscript details.
 
-Install stable Rust, PostgreSQL 18 through Podman, FFmpeg (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. yt-dlp runs YouTube's JavaScript in Deno, which denies it access to files, environment variables and the network. Media programs start with only `PATH` and `HOME` set, so they do not see `DATABASE_URL`. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
+Install stable Rust, PostgreSQL 18 through Podman, FFmpeg 8.1 or newer (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. yt-dlp runs YouTube's JavaScript in Deno, which denies it access to files, environment variables and the network. Media programs start with only `PATH` and `HOME` set, so they do not see `DATABASE_URL`. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
 
 ```
 make build
 make test
+make test-browser
 make check
 make test-db
 make clean
@@ -20,7 +21,7 @@ make clean
 
 `make clean` deletes `server/target/`, preserving the committed userscript and downloaded dependency caches.
 
-`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. No browser E2E tests are used. `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
+`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. `make test-browser` tests the userscript in headless Firefox against a mock page and server; see [client development](../client/README.md#build-and-test). `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 
 Create a development database, export `DATABASE_URL` and `PUBLIC_URL=http://127.0.0.1:8080`, then run:
 
@@ -54,11 +55,11 @@ make run RUN_ARGS='invite revoke INVITE_UUID'
 
 With a name, this creates an account. With `--account`, it adds a device to an existing one, which also restores access after all devices were lost. The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` or `make invite-issue ACCOUNT=ACCOUNT_UUID` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
 
-The guide at `/invite` detects ytclip and explains installation. On activation, the userscript generates an API key, saves it in its private storage and sends it with the code from the URL fragment to `/api/invites/redeem`. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
+The guide at `/invite` explains the installation of ytclip, which then [activates the invite](../client/README.md#activating-an-invite). Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
 
-Redemption adds an API key to the account of the invite and marks the invite redeemed in one transaction. `invite list` reports the status and the account. If the recipient loses the response, activating the invite again in the same browser succeeds with the same key.
+Redemption adds an API key to the account of the invite and marks the invite redeemed in one transaction. `invite list` reports the status and the account.
 
-The invite guide is embedded from `templates/invite.html`; no template engine is needed. The userscript automatically matches the default public origin and the HTTP loopback hosts `localhost` and `127.0.0.1`. For other origins the guide explains how to add a user match in the userscript manager.
+The invite guide is embedded from `templates/invite.html`; no template engine is needed.
 
 ## HTTP API
 
@@ -73,7 +74,7 @@ Everything under `/c` and the `/invite` guide are public. All endpoints under `/
 
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
 - `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after `ACCOUNT_LOOKUPS_PER_HOUR` or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
-- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, phase, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
+- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job of the same account, including its clip and links. A queued job is dropped and a running one stops within about a second, although a lookup in progress finishes and is kept.
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
@@ -83,9 +84,11 @@ Everything under `/c` and the `/invite` guide are public. All endpoints under `/
 - `POST /api/invites/redeem`: JSON `{ "code": "INVITE_CODE", "key": "API_KEY" }`, with 64 random hexadecimal digits as the new key. Returns `201`, also when repeated with the same key; `400` for malformed keys, `404` for invalid or unknown codes, `410` for revoked or expired invites and those redeemed with another key. The code authorizes this operation, independent of API keys.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
+Every response, including public media and images, has `X-Robots-Tag: noindex`, so that search engines do not list clips.
+
 Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another account's job; `413` for large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
 
-Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Extraction looks up the video's formats and signed addresses with yt-dlp, one video at a time. The result stays in memory for an hour (at most 20 videos), so extraction is skipped if the client asked for the lookup in advance or the video was clipped recently. A second yt-dlp run downloads from that result, with a duration/live-source filter. If an earlier result is rejected or no longer works, the job looks the video up again once. A video made private can still be clipped from an earlier result for up to an hour. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
+Jobs are queued, running, completed or failed. A running job first looks up the video's formats and signed addresses with yt-dlp, one video at a time. The result stays in memory for an hour (at most 20 videos), so the lookup is skipped if the client asked for the lookup in advance or the video was clipped recently. A second yt-dlp run downloads from that result, with a duration/live-source filter. If an earlier result is rejected or no longer works, the job looks the video up again once. A video made private can still be clipped from an earlier result for up to an hour. FFmpeg section downloads report progress from processed media time. The percentage is null when it is unknown, for example during a lookup. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
 ## Configuration
 
@@ -110,7 +113,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
 
-Keys are checked before the request body is read. At most four submissions enter admission concurrently; others wait up to one second. Keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg 8.1 and later downloads in 10 MB requests, because YouTube throttles longer ones; in tests this was about four times faster. The server detects support. The image therefore uses Debian testing, whose security fixes can arrive later than in the stable release; rebuild it regularly. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. The server does not limit how long a request body takes. Put it behind an HTTPS reverse proxy that buffers request bodies up to 16 KB (`request_buffers` in Caddy), and never expose it directly. Configure additional request limits there as needed.
+Keys are checked before the request body is read. At most four submissions enter admission concurrently; others wait up to one second. Keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg downloads in 10 MB requests, because YouTube throttles longer ones; in tests this was about four times faster. This requires FFmpeg 8.1 or newer. The image therefore uses Debian testing, whose security fixes can arrive later than in the stable release; rebuild it regularly. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. The server does not limit how long a request body takes. Put it behind an HTTPS reverse proxy that buffers request bodies up to 16 KB (`request_buffers` in Caddy), and never expose it directly. Configure additional request limits there as needed.
 
 ## Storage
 
