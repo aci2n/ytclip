@@ -3,6 +3,7 @@ use crate::{
     auth,
     config::Config,
     downloads::Downloads,
+    invites,
     lookup::Lookups,
     storage, worker,
 };
@@ -491,7 +492,8 @@ async fn check_api(pool: PgPool) {
         0
     );
     check_storage(&pool, key, other_key).await;
-    worker::tests::test_queue(pool, key, other_key).await;
+    worker::tests::test_queue(pool.clone(), key, other_key).await;
+    check_invites(&pool, router).await;
 }
 
 /// Storage is shared fairly by the keys in use.
@@ -595,4 +597,98 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
         .execute(pool)
         .await
         .unwrap();
+}
+
+async fn check_invites(pool: &PgPool, router: axum::Router) {
+    let (id, code) = invites::issue(pool, "invited user", 7).await.unwrap();
+    let (revoked_id, revoked) = invites::issue(pool, "revoked invite", 7).await.unwrap();
+    invites::admin(pool, &["revoke".into(), revoked_id.to_string()])
+        .await
+        .unwrap();
+    let (_, expired) = invites::issue(pool, "expired invite", -1).await.unwrap();
+    let page = router
+        .clone()
+        .oneshot(Request::get("/invite").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    assert_eq!(page.headers()["referrer-policy"], "no-referrer");
+    let page = to_bytes(page.into_body(), 64 * 1024).await.unwrap();
+    assert!(std::str::from_utf8(&page)
+        .unwrap()
+        .contains("ytclip-invite-activate"));
+    let redeem = |code: &str| {
+        Request::post("/invite/redeem")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({ "code": code }).to_string()))
+            .unwrap()
+    };
+    for (code, expected) in [
+        ("invalid".to_string(), StatusCode::NOT_FOUND),
+        (auth::generate_token(), StatusCode::NOT_FOUND),
+        (expired, StatusCode::GONE),
+        (revoked, StatusCode::GONE),
+    ] {
+        let response = router.clone().oneshot(redeem(&code)).await.unwrap();
+        assert_eq!(response.status(), expected);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert!(serde_json::from_slice::<serde_json::Value>(&body)
+            .unwrap()
+            .get("key")
+            .is_none());
+    }
+    let (first, second) = tokio::join!(
+        router.clone().oneshot(redeem(&code)),
+        router.clone().oneshot(redeem(&code)),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    let (accepted, refused) = if first.status() == StatusCode::CREATED {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    assert_eq!(refused.status(), StatusCode::GONE);
+    assert_eq!(accepted.headers()["cache-control"], "no-store");
+    let body = to_bytes(accepted.into_body(), 1024).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = body["key"].as_str().unwrap();
+    assert!(auth::valid_token(token));
+    assert_ne!(token, code);
+    let stored: (String, String, String) = sqlx::query_as(
+        "SELECT invites.digest, api_keys.digest, api_keys.name FROM invites
+         JOIN api_keys ON key_id=api_keys.id WHERE invites.id=$1 AND redeemed_at IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            auth::digest(&code),
+            auth::digest(token),
+            "invited user".into()
+        )
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE name='invited user'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    let list = Request::get("/api/jobs")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(list).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert!(invites::admin(pool, &["revoke".into(), id.to_string()])
+        .await
+        .is_err());
+    invites::admin(pool, &["list".into()]).await.unwrap();
+    let repeated = router.oneshot(redeem(&code)).await.unwrap();
+    assert_eq!(repeated.status(), StatusCode::GONE);
 }

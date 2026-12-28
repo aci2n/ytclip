@@ -5,25 +5,41 @@ use axum::{
     response::IntoResponse,
 };
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use std::time::Duration;
 use uuid::Uuid;
 pub fn digest(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
+pub fn generate_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+pub fn valid_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub async fn issue(
+    connection: &mut PgConnection,
+    name: &str,
+) -> Result<(Uuid, String), sqlx::Error> {
+    let id = Uuid::new_v4();
+    let token = generate_token();
+    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,$2,$3)")
+        .bind(id)
+        .bind(name)
+        .bind(digest(&token))
+        .execute(connection)
+        .await?;
+    Ok((id, token))
+}
+
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("issue") => {
             let name = args.get(1).ok_or("key issue requires a name")?;
-            let id = Uuid::new_v4();
-            let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-            sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,$2,$3)")
-                .bind(id)
-                .bind(name)
-                .bind(digest(&token))
-                .execute(pool)
-                .await?;
+            let (id, token) = issue(&mut *pool.acquire().await?, name).await?;
             println!("ID: {id}\nAPI key (save now): {token}");
         }
         Some("revoke") => {
@@ -103,7 +119,7 @@ impl FromRequestParts<App> for ApiKey {
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            .filter(|v| valid_token(v))
             .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
         sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
             .bind(digest(token))

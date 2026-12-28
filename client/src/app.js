@@ -2,6 +2,10 @@
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.
 (() => {
+  if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {
+    setupInvite();
+    return;
+  }
   // Whether the server is being asked for a clip.
   let asking = false;
 
@@ -106,11 +110,17 @@
 
   // Credentials use native dialogs, which YouTube's page cannot read.
   function setKey() {
+    const origin = ClipServer.origin();
     const key = prompt(
-      "API key (stored privately by your userscript manager)",
+      `API key for ${origin} (stored privately by your userscript manager)`,
       ClipServer.key(),
     );
-    if (key !== null) ClipServer.setKey(key);
+    if (key === null) return;
+    if (origin !== ClipServer.origin()) {
+      alert("The clip server changed while this dialog was open. Set the API key again.");
+      return;
+    }
+    ClipServer.setKey(key);
   }
 
   function hasKey() {

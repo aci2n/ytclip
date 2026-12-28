@@ -4,6 +4,7 @@ mod config;
 mod cookies;
 mod downloads;
 mod failure;
+mod invites;
 mod lookup;
 mod media;
 mod model;
@@ -38,6 +39,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "key") {
         return auth::admin(&pool, &args[1..]).await;
+    }
+    if args.first().is_some_and(|a| a == "invite") {
+        return invites::admin(&pool, &args[1..]).await;
     }
     let config = Arc::new(config::Config::from_env()?);
     for program in ["yt-dlp", "ffmpeg", "ffprobe", "deno"] {

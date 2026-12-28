@@ -1,10 +1,19 @@
 // The clip server and the API key for it, both kept by the userscript manager.
 const ClipServer = {
-  key: () => GM_getValue("key", ""),
-  setKey: (key) => GM_setValue("key", key.trim()),
+  // Store the server and its key together so simultaneous settings changes in
+  // different tabs cannot associate one server's key with another origin.
+  // Read the previous storage format until settings are first changed.
+  credentials: () => GM_getValue("credentials", null) ?? {
+    origin: GM_getValue("server", "https://ytclip.i2n.duckdns.org"),
+    key: GM_getValue("key", ""),
+  },
+  key: () => ClipServer.credentials().key,
+  setKey(key) {
+    GM_setValue("credentials", { origin: this.origin(), key: key.trim() });
+  },
 
-  origin: () => GM_getValue("server", "https://ytclip.i2n.duckdns.org"),
-  setOrigin(value) {
+  origin: () => ClipServer.credentials().origin,
+  validateOrigin(value) {
     const url = new URL(value.trim());
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     const secure =
@@ -12,10 +21,50 @@ const ClipServer = {
     if (!secure || url.href !== `${url.origin}/`) {
       throw Error("Use an HTTPS origin, or HTTP on loopback");
     }
-    if (url.origin === this.origin()) return;
-    // Clear the key first: other tabs must not send it to the new server.
-    this.setKey("");
-    GM_setValue("server", url.origin);
+    return url.origin;
+  },
+  setOrigin(value) {
+    const origin = this.validateOrigin(value);
+    if (origin === this.origin()) return;
+    GM_setValue("credentials", { origin, key: "" });
+  },
+
+  // Exchange an invite without sending the existing API key. Save credentials
+  // only after the server has returned a valid replacement.
+  async redeem(origin, code) {
+    origin = this.validateOrigin(origin);
+    const key = await new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "POST",
+        url: origin + "/invite/redeem",
+        headers: { "Content-Type": "application/json" },
+        data: JSON.stringify({ code }),
+        anonymous: true,
+        timeout: 15000,
+        onload: ({ status, responseText }) => {
+          let body;
+          try {
+            body = JSON.parse(responseText);
+          } catch {
+            // A proxy may return an HTML error instead.
+          }
+          if (
+            status === 201 &&
+            typeof body?.key === "string" &&
+            /^[a-f0-9]{64}$/i.test(body.key)
+          ) {
+            return resolve(body.key);
+          }
+          const message = typeof body?.error === "string"
+            ? body.error
+            : `Server error (HTTP ${status})`;
+          reject(Object.assign(Error(message), { status }));
+        },
+        onerror: () => reject(Error("Network error")),
+        ontimeout: () => reject(Error("Request timed out")),
+      });
+    });
+    GM_setValue("credentials", { origin, key });
   },
 
   // The share page of a finished clip.
@@ -25,10 +74,10 @@ const ClipServer = {
 
   request(method, path, data) {
     return new Promise((resolve, reject) => {
-      const key = this.key();
+      const { origin, key } = this.credentials();
       GM_xmlhttpRequest({
         method,
-        url: this.origin() + path,
+        url: origin + path,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${key}`,
@@ -44,7 +93,12 @@ const ClipServer = {
           }
           if (status < 400 && body) return resolve(body);
           // Forget a rejected key, unless it was replaced in the meantime.
-          if (status === 401 && key === this.key()) this.setKey("");
+          if (status === 401) {
+            const current = this.credentials();
+            if (key === current.key && origin === current.origin) {
+              GM_setValue("credentials", { origin, key: "" });
+            }
+          }
           const message = body?.error ?? `Server error (HTTP ${status})`;
           reject(Object.assign(Error(message), { status }));
         },
@@ -72,12 +126,13 @@ const ClipServer = {
 
   // Wait for a clip and return it once its link works.
   async finish(id, onProgress) {
-    const key = this.key();
+    const { origin, key } = this.credentials();
     let delay = 1000;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, delay));
       // Another key, or the key of another server, does not have this clip.
-      if (key !== this.key()) throw Error("The API key has changed");
+      const current = this.credentials();
+      if (key !== current.key || origin !== current.origin) throw Error("The API key has changed");
       let list;
       try {
         list = await this.request("GET", "/api/jobs");

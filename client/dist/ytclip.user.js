@@ -1,11 +1,14 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.5.4
+// @version      0.6.0
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @match        https://www.youtube.com/*
+// @match        https://ytclip.i2n.duckdns.org/invite
+// @match        http://localhost/invite
+// @match        http://127.0.0.1/invite
 // @noframes
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue
@@ -94,11 +97,20 @@ const YouTube = {
 if (typeof module !== "undefined") module.exports = YouTube;
 // The clip server and the API key for it, both kept by the userscript manager.
 const ClipServer = {
-  key: () => GM_getValue("key", ""),
-  setKey: (key) => GM_setValue("key", key.trim()),
+  // Store the server and its key together so simultaneous settings changes in
+  // different tabs cannot associate one server's key with another origin.
+  // Read the previous storage format until settings are first changed.
+  credentials: () => GM_getValue("credentials", null) ?? {
+    origin: GM_getValue("server", "https://ytclip.i2n.duckdns.org"),
+    key: GM_getValue("key", ""),
+  },
+  key: () => ClipServer.credentials().key,
+  setKey(key) {
+    GM_setValue("credentials", { origin: this.origin(), key: key.trim() });
+  },
 
-  origin: () => GM_getValue("server", "https://ytclip.i2n.duckdns.org"),
-  setOrigin(value) {
+  origin: () => ClipServer.credentials().origin,
+  validateOrigin(value) {
     const url = new URL(value.trim());
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     const secure =
@@ -106,10 +118,50 @@ const ClipServer = {
     if (!secure || url.href !== `${url.origin}/`) {
       throw Error("Use an HTTPS origin, or HTTP on loopback");
     }
-    if (url.origin === this.origin()) return;
-    // Clear the key first: other tabs must not send it to the new server.
-    this.setKey("");
-    GM_setValue("server", url.origin);
+    return url.origin;
+  },
+  setOrigin(value) {
+    const origin = this.validateOrigin(value);
+    if (origin === this.origin()) return;
+    GM_setValue("credentials", { origin, key: "" });
+  },
+
+  // Exchange an invite without sending the existing API key. Save credentials
+  // only after the server has returned a valid replacement.
+  async redeem(origin, code) {
+    origin = this.validateOrigin(origin);
+    const key = await new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "POST",
+        url: origin + "/invite/redeem",
+        headers: { "Content-Type": "application/json" },
+        data: JSON.stringify({ code }),
+        anonymous: true,
+        timeout: 15000,
+        onload: ({ status, responseText }) => {
+          let body;
+          try {
+            body = JSON.parse(responseText);
+          } catch {
+            // A proxy may return an HTML error instead.
+          }
+          if (
+            status === 201 &&
+            typeof body?.key === "string" &&
+            /^[a-f0-9]{64}$/i.test(body.key)
+          ) {
+            return resolve(body.key);
+          }
+          const message = typeof body?.error === "string"
+            ? body.error
+            : `Server error (HTTP ${status})`;
+          reject(Object.assign(Error(message), { status }));
+        },
+        onerror: () => reject(Error("Network error")),
+        ontimeout: () => reject(Error("Request timed out")),
+      });
+    });
+    GM_setValue("credentials", { origin, key });
   },
 
   // The share page of a finished clip.
@@ -119,10 +171,10 @@ const ClipServer = {
 
   request(method, path, data) {
     return new Promise((resolve, reject) => {
-      const key = this.key();
+      const { origin, key } = this.credentials();
       GM_xmlhttpRequest({
         method,
-        url: this.origin() + path,
+        url: origin + path,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${key}`,
@@ -138,7 +190,12 @@ const ClipServer = {
           }
           if (status < 400 && body) return resolve(body);
           // Forget a rejected key, unless it was replaced in the meantime.
-          if (status === 401 && key === this.key()) this.setKey("");
+          if (status === 401) {
+            const current = this.credentials();
+            if (key === current.key && origin === current.origin) {
+              GM_setValue("credentials", { origin, key: "" });
+            }
+          }
           const message = body?.error ?? `Server error (HTTP ${status})`;
           reject(Object.assign(Error(message), { status }));
         },
@@ -166,12 +223,13 @@ const ClipServer = {
 
   // Wait for a clip and return it once its link works.
   async finish(id, onProgress) {
-    const key = this.key();
+    const { origin, key } = this.credentials();
     let delay = 1000;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, delay));
       // Another key, or the key of another server, does not have this clip.
-      if (key !== this.key()) throw Error("The API key has changed");
+      const current = this.credentials();
+      if (key !== current.key || origin !== current.origin) throw Error("The API key has changed");
       let list;
       try {
         list = await this.request("GET", "/api/jobs");
@@ -1069,10 +1127,91 @@ function createClips(button) {
 
   return { list, load, follow, fail };
 }
+// The invite page and userscript communicate through the guide's DOM. Only
+// this privileged script sees the API key returned by the server.
+function setupInvite() {
+  const guide = document.getElementById("ytclip-invite");
+  const button = document.getElementById("ytclip-invite-activate");
+  const status = document.getElementById("ytclip-invite-status");
+  const success = document.getElementById("ytclip-invite-success");
+  if (!guide || !button || !status || !success) return;
+  const origin = ClipServer.validateOrigin(location.origin);
+  const code = () => location.hash.slice(1);
+  const valid = () => /^[a-f0-9]{64}$/i.test(code());
+  let busy = false;
+
+  function update() {
+    if (busy) return;
+    const configured = ClipServer.origin() === origin && Boolean(ClipServer.key());
+    success.hidden = true;
+    button.hidden = false;
+    button.disabled = !valid();
+    if (valid()) {
+      status.textContent = "Click Activate invite to configure ytclip automatically.";
+    } else if (code()) {
+      status.textContent = "This invitation link is invalid. Request a new link from your administrator.";
+    } else if (configured) {
+      status.textContent = "ytclip is configured for this server.";
+      button.hidden = true;
+      success.hidden = false;
+    } else {
+      status.textContent = "Open the complete invitation link you received.";
+    }
+  }
+
+  button.addEventListener("click", async (event) => {
+    if (!event.isTrusted || busy || !valid()) return;
+    if (
+      ClipServer.key() &&
+      !confirm(
+        `Activate the invite from ${origin}? This replaces your existing ytclip API key and server settings. Save your old key from the userscript menu on YouTube first if you still need to manage its clips.`,
+      )
+    ) return;
+    const invite = code();
+    busy = true;
+    button.disabled = true;
+    status.textContent = "Activating your invitation…";
+    try {
+      await ClipServer.redeem(origin, invite);
+    } catch (error) {
+      const advice = error.status === 404 || error.status === 410
+        ? "Request a new invitation from your administrator."
+        : "Try again. If the invitation has been used, contact your administrator.";
+      status.textContent = `${error.message}. ${advice}`;
+      busy = false;
+      if (code() !== invite) update();
+      else button.disabled = !valid();
+      return;
+    }
+    busy = false;
+    if (code() !== invite) {
+      update();
+      return;
+    }
+    // Keep the fragment during installation so a refresh works. Once used,
+    // remove it from this history entry when the browser permits it.
+    try {
+      history.replaceState(null, "", location.pathname + location.search);
+    } catch {
+      // The credentials are already saved; history cleanup is best effort.
+    }
+    status.textContent = "Invitation activated. Your API key has been saved.";
+    button.hidden = true;
+    success.hidden = false;
+  });
+  window.addEventListener("hashchange", update);
+  status.hidden = false;
+  guide.dataset.ytclipInvite = "1";
+  update();
+}
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.
 (() => {
+  if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {
+    setupInvite();
+    return;
+  }
   // Whether the server is being asked for a clip.
   let asking = false;
 
@@ -1177,11 +1316,17 @@ function createClips(button) {
 
   // Credentials use native dialogs, which YouTube's page cannot read.
   function setKey() {
+    const origin = ClipServer.origin();
     const key = prompt(
-      "API key (stored privately by your userscript manager)",
+      `API key for ${origin} (stored privately by your userscript manager)`,
       ClipServer.key(),
     );
-    if (key !== null) ClipServer.setKey(key);
+    if (key === null) return;
+    if (origin !== ClipServer.origin()) {
+      alert("The clip server changed while this dialog was open. Set the API key again.");
+      return;
+    }
+    ClipServer.setKey(key);
   }
 
   function hasKey() {

@@ -9,6 +9,12 @@ import { launch } from "./firefox.mjs";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const html = read("page.html");
 const script = read("../dist/ytclip.user.js");
+const invitePage = read("../../server/templates/invite.html");
+const manager = read("manager.js");
+const inviteCode = "a".repeat(64);
+const inviteKey = "b".repeat(64);
+let scriptInstalled = false;
+let inviteRefusal;
 
 let firefox;
 let origin;
@@ -27,6 +33,24 @@ const server = createServer(async (request, response) => {
       "require-trusted-types-for 'script'",
     );
     return response.end(html);
+  }
+  if (url === "/invite") {
+    response.setHeader("content-type", "text/html");
+    const injected = scriptInstalled
+      ? '<script src="/manager.js"></script><script src="/ytclip.user.js"></script>'
+      : "";
+    return response.end(invitePage.replace("</body>", injected + "</body>"));
+  }
+  if (method === "POST" && url === "/invite/redeem") {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    requests.push({ method, url, key: request.headers.authorization, body: JSON.parse(body) });
+    if (inviteRefusal) return response.writeHead(503).end(JSON.stringify({ error: inviteRefusal }));
+    return response.writeHead(201).end(JSON.stringify({ key: inviteKey }));
+  }
+  if (url === "/manager.js") {
+    response.setHeader("content-type", "text/javascript");
+    return response.end(manager);
   }
   if (url === "/ytclip.user.js") {
     response.setHeader("content-type", "text/javascript");
@@ -67,7 +91,7 @@ after(async () => {
 async function open(path) {
   await firefox.open(origin + path);
   await firefox.wait(() => video.readyState >= 1);
-  await firefox.run(() => (storage.key = "secret"));
+  await firefox.run(() => ClipServer.setKey("secret"));
 }
 
 beforeEach(async () => {
@@ -728,7 +752,7 @@ test("without a control bar, the button is in the corner", async () => {
 });
 
 test("the key is requested when it is missing or wrong", async () => {
-  await firefox.run(() => (storage.key = ""));
+  await firefox.run(() => ClipServer.setKey(""));
   await firefox.press("x");
   await selects();
   firefox.answer("wrong");
@@ -741,7 +765,7 @@ test("the key is requested when it is missing or wrong", async () => {
   assert.equal(posted("/api/jobs")[0].key, "Bearer secret");
   complete("clip1");
   await marks("");
-  await firefox.run(() => (storage.key = "wrong"));
+  await firefox.run(() => ClipServer.setKey("wrong"));
   await firefox.press("x");
   await toggleList();
   await lists("invalid API key", "Example video0:00–0:30CopyDelete");
@@ -778,4 +802,46 @@ test("a refused clip stays selected with the reason", async () => {
   await toggleList();
   const clip = "Example video0:21–0:51";
   await lists(clip + reason, `${clip} 42%`);
+});
+
+test("the invite guide detects installation and activates only on a real click", async () => {
+  const redeemed = () => requests.filter(({ url }) => url === "/invite/redeem");
+  scriptInstalled = false;
+  inviteRefusal = "";
+  await firefox.open(`${origin}/invite#${inviteCode}`);
+  assert.equal(await firefox.run(() => document.querySelector("#ytclip-invite-activate").disabled), true);
+  assert.equal(await firefox.run(() => document.querySelector("#refresh").checkVisibility()), true);
+  assert.equal(redeemed().length, 0);
+  scriptInstalled = true;
+  await firefox.click(await find("#refresh"));
+  await firefox.wait(() => !document.querySelector("#ytclip-invite-activate").disabled);
+  assert.equal(await firefox.run(() => document.querySelector("#refresh").checkVisibility()), false);
+  assert.equal(await firefox.run(() => location.hash), `#${inviteCode}`);
+  await firefox.run(() => document.querySelector("#ytclip-invite-activate").click());
+  assert.equal(redeemed().length, 0);
+  // Declining replacement keeps the invite and the previous credentials.
+  await firefox.run(() => ClipServer.setKey("previous"));
+  await firefox.click(await find("#ytclip-invite-activate"));
+  assert.equal(redeemed().length, 0);
+  assert.equal(await firefox.run(() => ClipServer.key()), "previous");
+  firefox.answer("");
+  inviteRefusal = "server is busy";
+  await firefox.click(await find("#ytclip-invite-activate"));
+  await firefox.wait(() => document.querySelector("#ytclip-invite-status").textContent.includes("server is busy"));
+  assert.equal(await firefox.run(() => ClipServer.key()), "previous");
+  assert.equal(await firefox.run(() => location.hash), `#${inviteCode}`);
+  inviteRefusal = "";
+  await firefox.click(await find("#ytclip-invite-activate"));
+  await firefox.wait(() => !document.querySelector("#ytclip-invite-success").hidden);
+  assert.deepEqual(redeemed(), Array.from({ length: 2 }, () => ({
+    method: "POST",
+    url: "/invite/redeem",
+    key: undefined,
+    body: { code: inviteCode },
+  })));
+  assert.equal(await firefox.run(() => ClipServer.key()), inviteKey);
+  assert.equal(await firefox.run(() => ClipServer.origin()), origin);
+  assert.equal(await firefox.run(() => location.hash), "");
+  assert.equal(await firefox.run((key) => document.documentElement.outerHTML.includes(key), inviteKey), false);
+  assert.deepEqual(firefox.errors, []);
 });

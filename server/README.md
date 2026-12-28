@@ -29,12 +29,31 @@ make run RUN_ARGS='key issue personal'
 make run
 ```
 
-Startup and key commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
+Startup, key and invite commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
 
 ```
 make run RUN_ARGS='key list'
 make run RUN_ARGS='key revoke KEY_UUID'
 ```
+
+## Issue invitations
+
+Invite links are the preferred way to set up userscript clients. Set `PUBLIC_URL` to your HTTPS server origin (or a loopback HTTP origin for development), then run:
+
+```sh
+make run RUN_ARGS='invite issue alice'
+make run RUN_ARGS='invite issue alice --expires-in 14'
+make run RUN_ARGS='invite list'
+make run RUN_ARGS='invite revoke INVITE_UUID'
+```
+
+The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
+
+The guide at `/invite` detects ytclip and explains installation. On activation, the userscript sends the code from the URL fragment to `/invite/redeem` and stores the returned API key and server origin in its private storage. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired.
+
+Redemption creates a named API key and marks the invite redeemed in one transaction. `invite list` reports the invite status and the resulting key ID. Use `key revoke` for a redeemed invitation's API key. If redemption succeeds but the recipient loses the response or cannot save the key, revoke that key and issue a fresh invitation.
+
+The invite guide is embedded from `templates/invite.html`; no template engine is needed. The userscript automatically matches the default public origin and the HTTP loopback hosts `localhost` and `127.0.0.1`. For other origins the guide explains how to add a user match in the userscript manager.
 
 ## HTTP API
 
@@ -47,6 +66,8 @@ Everything under `/c` is public; everything under `/api` requires an API key.
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
+- `GET /invite`: public installation guide for invite recipients. It does not consume an invitation.
+- `POST /invite/redeem`: JSON `{ "code": "INVITE_CODE" }`. Returns `201` with `{ "key": "API_KEY" }` only once; `404` for invalid or unknown codes, `410` for redeemed, revoked or expired invites. The code authorizes this operation, independent of API keys.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
 Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another key's job; `408` or `413` for slow or large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
@@ -72,7 +93,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `KEY_DAILY_SECONDS` | 1800 |
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
-| `PUBLIC_URL` | optional origin, such as `https://clips.example`, for images and media in link previews |
+| `PUBLIC_URL` | origin, such as `https://clips.example`, for images and media in link previews; required for issuing invitations |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
 
@@ -116,7 +137,7 @@ The migrations were combined into one again when clips got their own table, so a
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
 ```
 
-Issue new API keys afterwards with `make key-issue NAME=personal`. The key is shown only once.
+Issue new invitations afterwards with `make invite-issue NAME=personal`, or use `make key-issue NAME=personal` for manual setup. The invite code or key is shown only once.
 
 ## Debugging deployed jobs
 

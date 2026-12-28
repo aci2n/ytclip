@@ -2,6 +2,7 @@ use crate::{
     auth::{self, ApiKey},
     config::Config,
     downloads::Downloads,
+    invites,
     lookup::Lookups,
     model, share,
 };
@@ -56,7 +57,7 @@ pub fn internal(e: sqlx::Error) -> ApiError {
     )
 }
 
-async fn read_body<T: serde::de::DeserializeOwned>(
+pub async fn read_body<T: serde::de::DeserializeOwned>(
     request: axum::extract::Request,
 ) -> Result<T, ApiError> {
     let body = Json::<T>::from_request(request, &());
@@ -213,6 +214,8 @@ pub fn router(app: App) -> Router {
         .route("/c/{id}", get(share::page))
         .route("/c/{id}/image.jpg", get(share::image))
         .route("/c/{id}/{file}", get(share::clip))
+        .route("/invite", get(invites::page))
+        .route("/invite/redeem", post(invites::redeem))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", axum::routing::delete(delete))
         .route("/api/lookups", post(prepare))
