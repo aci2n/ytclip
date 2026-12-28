@@ -65,7 +65,9 @@ ytclip-cookies:
 	ssh $(SSH_OPTS) $(HOST) 'umask 077; cd ~/.local/share/ytclip/youtube && cat > upload.tmp && test "$$(wc -c < upload.tmp)" -eq '"$$(wc -c < "$(COOKIE_FILE)")"' && mv upload.tmp cookies.txt' < "$(COOKIE_FILE)"
 
 .PHONY: invite-issue
-# The shell checks these values, so make must not paste them into the recipe.
+# The shell checks these values, so make must not expand them or paste them into
+# the recipe.
+unexport NAME ACCOUNT
 invite-issue: export INVITE_NAME := $(value NAME)
 invite-issue: export INVITE_ACCOUNT := $(value ACCOUNT)
 invite-issue:
