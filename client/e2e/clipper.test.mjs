@@ -86,7 +86,7 @@ storage.credentials.key = "${savedKey}";`);
   if (method === "DELETE") {
     const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
     if (index < 0) {
-      return response.writeHead(404).end('{"error":"job not found"}');
+      return response.writeHead(404).end('{"error":"The clip was already deleted"}');
     }
     jobs.splice(index, 1);
   }
@@ -714,7 +714,7 @@ test("the list has the latest clips and what to do with them", async () => {
   jobs = [];
   await click("Delete");
   await lists("No clips yet");
-  assert.equal(firefox.dialogs.at(-1), "job not found");
+  assert.equal(firefox.dialogs.at(-1), "The clip was already deleted");
 });
 
 test("the list is loaded before the trimmer opens, which refreshes it", async (t) => {
@@ -965,9 +965,9 @@ test("the invite guide detects installation and activates only on a real click",
   assert.equal(redeemed().length, 0);
   assert.equal(await firefox.run(() => storage.credentials.key), "previous");
   firefox.answer("");
-  inviteRefusal = "server is busy";
+  inviteRefusal = "The server is busy";
   await firefox.click(await find("#ytclip-invite-activate"));
-  await firefox.wait(() => document.querySelector("#ytclip-invite-status").textContent.includes("server is busy"));
+  await firefox.wait(() => document.querySelector("#ytclip-invite-status").textContent.includes("The server is busy"));
   assert.equal(await firefox.run(() => storage.credentials.key), "previous");
   assert.equal(await firefox.run(() => location.hash), `#${inviteCode}`);
   inviteRefusal = "";
