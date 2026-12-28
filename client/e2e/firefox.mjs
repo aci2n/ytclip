@@ -63,6 +63,7 @@ async function connect(url) {
   });
   const replies = new Map();
   const errors = [];
+  const dialogs = [];
   let nextId = 0;
   let answer;
   socket.onmessage = ({ data }) => {
@@ -75,6 +76,7 @@ async function connect(url) {
     } else if (message.method === "log.entryAdded") {
       if (message.params.level === "error") errors.push(message.params.text);
     } else if (message.method === "browsingContext.userPromptOpened") {
+      dialogs.push(message.params.message);
       send("browsingContext.handleUserPrompt", {
         context,
         accept: answer !== undefined,
@@ -148,6 +150,7 @@ async function connect(url) {
 
   return {
     errors,
+    dialogs,
     run,
     wait,
     drag,

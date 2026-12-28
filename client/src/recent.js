@@ -29,14 +29,16 @@ function createRecent() {
   function describe({ id, title, start_ms, end_ms, views, share_url }) {
     const url = ClipServer.origin() + share_url;
     const name = title || "Untitled video";
-    const range = [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000));
+    const range = [start_ms, end_ms]
+      .map((ms) => ClipRange.format(ms / 1000))
+      .join("–");
     return element(
       "div",
       { className: "ytclip-clip" },
       link(name, url, {
         title: `${name} (${views === 1 ? "1 view" : `${views} views`})`,
       }),
-      element("span", { textContent: range.join("–") }),
+      element("span", { textContent: range }),
       action("Copy", {
         onclick({ target }) {
           GM_setClipboard(url);
@@ -44,12 +46,12 @@ function createRecent() {
           setTimeout(() => (target.textContent = "Copy"), 2000);
         },
       }),
-      action("Delete", { onclick: () => remove(id) }),
+      action("Delete", { onclick: () => remove(id, `${name} (${range})`) }),
     );
   }
 
-  async function remove(id) {
-    if (!confirm("Delete this clip? Its link will stop working.")) return;
+  async function remove(id, clip) {
+    if (!confirm(`Delete ${clip}? Its link will stop working.`)) return;
     try {
       await ClipServer.request("DELETE", `/api/jobs/${id}`);
     } catch (error) {

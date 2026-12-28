@@ -76,7 +76,8 @@
 
   // Polling and results take seconds. Let them pass faster.
   const { setTimeout: wait } = window;
-  window.setTimeout = (callback, delay) => wait(callback, delay / 10);
+  window.setTimeout = (callback, delay, ...args) =>
+    wait(callback, delay < 1000 ? delay : delay / 10, ...args);
 
   // The userscript manager.
   const storage = { server: location.origin };

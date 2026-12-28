@@ -49,7 +49,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 | **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
 | **X** | Make the clip |
 | **R** | Show or hide your recent clips |
-| **Esc** | Cancel |
+| **Esc** | Cancel, or leave fullscreen |
 
 You can also type a time, such as 1:23 or 1:23.5.
 

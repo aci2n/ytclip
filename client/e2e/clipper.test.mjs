@@ -155,8 +155,28 @@ const selects = (...expected) =>
 const refuses = (reason) =>
   becomes(
     () =>
-      firefox.run(() => document.querySelector("#ytclip-refusal").textContent),
+      firefox.run(() => {
+        const refusal = document.querySelector("#ytclip-refusal");
+        return refusal.checkVisibility() ? refusal.textContent : "";
+      }),
     reason,
+  );
+
+/** Wait until the handles and the playback position are here on the bar. */
+const draws = (...expected) =>
+  becomes(
+    () =>
+      firefox.run(() => {
+        const box = (selector) =>
+          document.querySelector(selector).getBoundingClientRect();
+        const track = box("#ytclip-track");
+        return [
+          box(".ytclip-start").right,
+          box(".ytclip-end").left,
+          box("#ytclip-playhead").left,
+        ].map((x) => Math.round(((x - track.left) * 150) / track.width));
+      }),
+    expected,
   );
 
 /** Press keys one after the other, before the server can answer the first. */
@@ -199,7 +219,7 @@ test("two clicks clip what was just played and copy the link", async () => {
   await clickButton();
   await shows("Clipping 42%");
   await selects();
-  await isAt(51);
+  await isAt(50.4);
   assert.deepEqual(posted("/api/jobs"), [
     {
       method: "POST",
@@ -236,6 +256,8 @@ test("the handles move the ends and show their frames", async () => {
   await drag("start", -20);
   await selects("0:51", "1:41", "50 s");
   await isAt(51);
+  // The bar starts at 0:11.
+  await draws(40, 90, 40);
   await drag("end", 9);
   await selects("0:51", "1:50", "59 s");
   await isAt(110);
@@ -274,6 +296,10 @@ test("handles pause a playing video, which then plays the change", async () => {
 test("times can be typed", async () => {
   await seek(100.5);
   await clickButton();
+  // In fullscreen, the trimmer is in the player, which has its own shortcuts.
+  await firefox.run(() => {
+    document.body.onkeydown = ({ key }) => (document.body.dataset.key = key);
+  });
   const type = async (index, text) => {
     const input = await firefox.run((index) => {
       const input = document.querySelectorAll("#ytclip-times input")[index];
@@ -304,10 +330,15 @@ test("times can be typed", async () => {
   await seek(170);
   await firefox.press("Enter");
   await isAt(170);
+  // Taking a handle or clicking a button ends typing.
+  await type(0, "3:00");
+  await drag("end", -3);
+  await selects("3:00", "3:16", "16 s");
   await type(0, "3:05");
   await click("Clip");
   await shows("Clipping 42%");
-  assert.deepEqual(ranges(), [[185000, 199300]]);
+  assert.deepEqual(ranges(), [[185000, 196000]]);
+  assert.equal(await firefox.run(() => document.body.dataset.key), undefined);
 });
 
 test("X, S, E and Escape do everything from the keyboard", async () => {
@@ -326,8 +357,16 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   assert.deepEqual(ranges(), [[60000, 71000]]);
   await firefox.press("x");
   await selects("0:42", "1:12", "30 s");
+  await seek(45);
   await firefox.press("Escape");
   await selects();
+  await isAt(71);
+  // Near the start, the clip has parts that were not played yet.
+  await seek(5);
+  await firefox.press("x");
+  await selects("0:00", "0:30", "30 s");
+  await firefox.press("Escape");
+  await isAt(5);
 });
 
 test("letters can still be typed and used in browser shortcuts", async () => {
@@ -358,6 +397,17 @@ test("the video repeats the clip while it is being chosen", async () => {
   await seek(174.5);
   await firefox.press("e");
   await selects("2:51", "2:55", "4 s");
+  // Updates of the playback position are too rare to start over on time.
+  const furthest = await firefox.run(async () => {
+    video.currentTime = 174.7;
+    let last = 0;
+    while (video.currentTime >= last) {
+      last = video.currentTime;
+      await new Promise(requestAnimationFrame);
+    }
+    return last;
+  });
+  assert.ok(furthest < 175.1, `${furthest}`);
   // Seeking past the end is not undone, to look for another one.
   await seek(176);
   await firefox.wait(() => video.currentTime > 176.5);
@@ -381,7 +431,8 @@ test("the trimmer is above the button while that is in view", async () => {
           place === "button"
             ? [button.right, button.top]
             : [clientWidth, clientHeight];
-        const seen = document.elementFromPoint(trimmer.left + 20, trimmer.top + 9);
+        const { left, top } = trimmer;
+        const seen = document.elementFromPoint(left + 20, top + 9);
         return (
           seen?.closest("#ytclip-trimmer") &&
           Math.round(x - trimmer.right) === right &&
@@ -398,6 +449,12 @@ test("the trimmer is above the button while that is in view", async () => {
   await near("button", 0, 20);
   await firefox.run(() => document.exitFullscreen());
   await firefox.wait(() => !document.fullscreenElement);
+  // The open list would not fit above the button.
+  await firefox.run(() => {
+    const button = document.querySelector("#ytclip-button");
+    scrollBy(0, button.getBoundingClientRect().top - 325);
+  });
+  await near("corner", 16, 20);
   await firefox.run(() => scrollTo(0, 2000));
   await near("corner", 16, 20);
   await firefox.run(() => scrollTo(0, 0));
@@ -408,18 +465,20 @@ test("clips are in YouTube's header, where they do not cover the video", async (
   await firefox.press("x");
   await firefox.press("x");
   await shows("Clipping 42%");
-  const place = () => {
-    const chips = document.querySelector("#ytclip-chips");
-    const { left, bottom } = chips.getBoundingClientRect();
-    const { clientHeight } = document.documentElement;
-    return [chips.parentElement.id, left, clientHeight - bottom];
+  const covers = () => {
+    const chip = document.querySelector(".ytclip-chip").getBoundingClientRect();
+    const player = movie_player.getBoundingClientRect();
+    return chip.bottom > player.top;
   };
-  const [parent] = await firefox.run(place);
-  assert.equal(parent, "end");
+  assert.equal(await firefox.run(covers), false);
   await firefox.run(() => document.querySelector("ytd-masthead").remove());
   await seek(5);
   await shows("Clipping 42%");
-  assert.deepEqual(await firefox.run(place), ["", 16, 16]);
+  const corner = await firefox.run(() => {
+    const chip = document.querySelector(".ytclip-chip").getBoundingClientRect();
+    return [chip.left, document.documentElement.clientHeight - chip.bottom];
+  });
+  assert.deepEqual(corner, [16, 16]);
 });
 
 test("links that finish together are copied together", async () => {
@@ -455,7 +514,6 @@ test("recent clips are in a list that starts closed", async () => {
     await selects("0:11", "0:41", "30 s");
     await firefox.press("x");
     await selects();
-    await seek(40.5);
   }
   complete("clip1");
   await shows("Link copiedOpen", "Clipping 42%");
@@ -487,6 +545,7 @@ test("recent clips are in a list that starts closed", async () => {
   // Deleting needs a confirmation.
   await click("Delete");
   await lists(row, row);
+  assert.match(firefox.dialogs.at(-1), /Example video \(0:11–0:41\)/);
   firefox.answer("");
   await click("Delete");
   await lists(row);
@@ -500,7 +559,7 @@ test("recent clips are in a list that starts closed", async () => {
   await lists("No clips yet");
   await firefox.press("Escape");
   await firefox.press("x");
-  await selects("0:12", "0:42", "30 s");
+  await selects("0:11", "0:41", "30 s");
   await lists();
 });
 
@@ -510,11 +569,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await firefox.press("x");
   await shows("Clipping 42%");
   await firefox.press("x");
-  await selects("0:12", "0:42", "30 s");
-  // The address changes before the video, whose times are not for the new one.
-  await firefox.run(() => history.pushState(null, "", "/watch?v=zyxwvutsrqp"));
-  await click("Clip");
-  await selects("0:12", "0:42", "30 s");
+  await selects("0:11", "0:41", "30 s");
   // Leave a time half typed, which has no effect afterwards.
   await firefox.click(await find("#ytclip-times input"));
   await firefox.type("5");
@@ -533,14 +588,36 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await firefox.wait(() => document.querySelector("#ytclip-button").hidden);
   complete("clip1");
   await shows("Link copiedOpen");
-  assert.equal(ranges().length, 1);
+});
+
+test("a video is never clipped with the times of the one before", async () => {
+  await seek(100.5);
+  await clickButton();
+  await selects("1:11", "1:41", "30 s");
+  // The address changes first. The times of the new video are not known yet.
+  await firefox.run(() => history.pushState(null, "", "/watch?v=lmnopqrstuv"));
+  await click("Clip");
+  await selects("1:11", "1:41", "30 s");
+  await firefox.run(
+    () =>
+      new Promise((resolve) => {
+        video.addEventListener("loadedmetadata", resolve, { once: true });
+        video.src = URL.createObjectURL(silence(20));
+      }),
+  );
+  await click("Clip");
+  await selects("0:00", "0:20", "20 s");
+  assert.deepEqual(ranges(), []);
 });
 
 test("ads and livestreams cannot be clipped", async () => {
   await seek(50.5);
   await clickButton();
   // An ad plays in the same element, with its own times.
-  await firefox.run(() => movie_player.classList.add("ad-showing"));
+  await firefox.run(() => {
+    movie_player.classList.add("ad-showing");
+    movie_player.onclick = () => (movie_player.dataset.clicked = true);
+  });
   await seek(30);
   const disabled = () => document.querySelector("#ytclip-button").disabled;
   assert.equal(await firefox.run(disabled), true);
@@ -548,6 +625,8 @@ test("ads and livestreams cannot be clipped", async () => {
   await click("Clip");
   await drag("end", -5);
   await selects("0:21", "0:51", "30 s");
+  const clicked = () => movie_player.dataset.clicked;
+  assert.equal(await firefox.run(clicked), undefined);
   await firefox.press("Escape");
   await selects();
   await isAt(30);
@@ -638,6 +717,13 @@ test("results wait until they can be seen", async () => {
   await shows();
   complete("clip1");
   await firefox.wait(() => copied.length);
+  await firefox.press("x");
+  await selects("0:00", "0:30", "30 s");
+  await firefox.press("x");
+  await selects();
+  complete("clip2");
+  await firefox.wait(() => copied.length === 2);
+  assert.equal(await firefox.run(() => copied[1]), `${origin}/c/clip2`);
   // Results stay for 8 seconds in view, which are 0.8 here.
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await pause(1000);
@@ -648,11 +734,11 @@ test("results wait until they can be seen", async () => {
     });
     return document.exitFullscreen();
   });
-  await shows("Link copiedOpen");
+  await shows("Link copiedOpen", "Link copiedOpen");
   await pause(1000);
-  await shows("Link copiedOpen");
+  await shows("Link copiedOpen", "Link copiedOpen");
   await firefox.run(() => delete document.hidden);
   await pause(300);
-  await shows("Link copiedOpen");
+  await shows("Link copiedOpen", "Link copiedOpen");
   await shows();
 });

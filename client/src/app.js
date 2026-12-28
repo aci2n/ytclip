@@ -77,12 +77,13 @@
     const { fullscreenElement } = document;
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
-    // The chips must not cover the video, so they wait for the end of fullscreen.
+    // Nothing there covers the video. Fullscreen has no such place.
     place(chips, YouTube.header() ?? document.body, "prepend");
     chips.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
-    trimmer.node.inert = button.disabled;
+    // Inert nodes let clicks through to the video, so not the whole trimmer.
+    for (const part of trimmer.node.children) part.inert = button.disabled;
     if (trimmer.selection?.page !== page) trimmer.close();
     if (playable) trimmer.update(event);
   }
@@ -90,6 +91,9 @@
   function clip() {
     update();
     if (button.disabled) return;
+    // The address changes before the video, so this can still be the old one.
+    const { duration } = YouTube.video();
+    if (Math.abs(duration - trimmer.selection?.duration) > 1) trimmer.close();
     if (trimmer.selection) finish();
     else open();
   }
@@ -109,7 +113,6 @@
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
     asking = true;
-    refusal.textContent = "";
     update();
     try {
       const id = await ClipServer.create({
@@ -119,8 +122,8 @@
         start_ms: Math.round(start * 1000),
         end_ms: Math.round(end * 1000),
       });
-      trimmer.leave();
       follow(id);
+      trimmer.leave();
     } catch (error) {
       refuse(error);
     }
@@ -136,9 +139,10 @@
         chip.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
       chip.replaceChildren("Link copied", link("Open", url));
-      // Another clip may have finished before its link was pasted.
+      // Another clip may have finished before its link was pasted. In
+      // fullscreen, that can be long ago.
       const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
-      GM_setClipboard(links.join("\n"));
+      GM_setClipboard(chips.hidden ? url : links.join("\n"));
       recent.refresh();
     } catch (error) {
       chip.replaceChildren(error.message);
@@ -201,7 +205,7 @@
       const { isIntersecting } = changes.at(-1);
       bubble.classList.toggle("ytclip-corner", !isIntersecting);
     },
-    { rootMargin: "-310px 0px 0px" },
+    { rootMargin: "-380px 0px 0px" },
   ).observe(button);
   update();
 })();

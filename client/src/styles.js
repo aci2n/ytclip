@@ -9,7 +9,7 @@ const ClipStyles = `
   }
 
   #ytclip-button:disabled,
-  #ytclip-trimmer[inert] {
+  #ytclip-trimmer > [inert] {
     opacity: 0.4;
   }
 
@@ -88,10 +88,11 @@ const ClipStyles = `
     color: #ff8a80;
   }
 
-  /* Beside the buttons in YouTube's header, whose search box can shrink. */
+  /* Beside the buttons in YouTube's header. Only its search box shrinks. */
+  #end:has(.ytclip-chip),
   #ytclip-chips,
   .ytclip-chip {
-    flex: none;
+    flex-shrink: 0;
   }
 
   /* Without that header. */

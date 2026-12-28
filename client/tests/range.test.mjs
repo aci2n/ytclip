@@ -94,6 +94,7 @@ test("times are read and written like YouTube's", () => {
   }
   assert.equal(ClipRange.parse(" 83 "), 83);
   assert.equal(ClipRange.parse("1:2"), 62);
+  assert.equal(ClipRange.parse("1:23,5"), 83.5);
   assert.equal(ClipRange.format(59.9999), "1:00");
   for (const text of ["", "x", "1:", ":5", "-1:00", "1:2:3:4", "1.5.2", "1e3"]) {
     assert.ok(Number.isNaN(ClipRange.parse(text)), text);

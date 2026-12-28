@@ -73,22 +73,18 @@ const YouTube = {
       .replace(/ - YouTube$/, "");
   },
 
-  // The first of these that is visible on the page.
-  visible(...selectors) {
-    const nodes = selectors.map((selector) => document.querySelector(selector));
-    return nodes.find((node) => node?.getClientRects().length > 0) ?? null;
-  },
-
-  // The place for a button in the watch player's control bar.
+  // The place for a button in the watch player's control bar, if it is visible.
   controls() {
     if (!this.page().startsWith("watch:")) return null;
-    const { watch } = this.player;
-    return this.visible(...this.buttonGroups.map((group) => `${watch} ${group}`));
+    const groups = this.buttonGroups.map((group) =>
+      document.querySelector(`${this.player.watch} ${group}`),
+    );
+    return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
   // The place for messages, which cannot cover the video there.
   header() {
-    return this.visible(this.headerButtons);
+    return document.querySelector(this.headerButtons);
   },
 
   // YouTube changes videos without loading the page. A new video loading is a
@@ -255,7 +251,7 @@ const ClipRange = {
 
   // Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
   parse(text) {
-    const parts = text.trim().split(":");
+    const parts = text.trim().replace(",", ".").split(":");
     const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
     if (!numbers || parts.length > 3) return NaN;
     return parts.reduce((total, part) => total * 60 + Number(part), 0);
@@ -282,7 +278,7 @@ const ClipStyles = `
   }
 
   #ytclip-button:disabled,
-  #ytclip-trimmer[inert] {
+  #ytclip-trimmer > [inert] {
     opacity: 0.4;
   }
 
@@ -361,10 +357,11 @@ const ClipStyles = `
     color: #ff8a80;
   }
 
-  /* Beside the buttons in YouTube's header, whose search box can shrink. */
+  /* Beside the buttons in YouTube's header. Only its search box shrinks. */
+  #end:has(.ytclip-chip),
   #ytclip-chips,
   .ytclip-chip {
-    flex: none;
+    flex-shrink: 0;
   }
 
   /* Without that header. */
@@ -604,7 +601,8 @@ function createTrimmer(...buttons) {
   const MARGIN = 0.5;
 
   // While open, the chosen start and end, the page and duration of the video,
-  // the view of it in the bar, the playback position, and whether it is held.
+  // the view of it in the bar, the playback position now and when this was
+  // opened, and whether something is held.
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
@@ -672,6 +670,8 @@ function createTrimmer(...buttons) {
         render();
       },
       onkeydown(event) {
+        // In fullscreen, YouTube's player around this has its own shortcuts.
+        event.stopPropagation();
         const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
         if (direction) {
           event.preventDefault();
@@ -691,6 +691,8 @@ function createTrimmer(...buttons) {
   function draggable(node, { take, move, drop }) {
     node.onpointerdown = (down) => {
       if (down.button !== 0) return;
+      // This also takes over a time that is still being typed.
+      keepFocus(down);
       const video = YouTube.video();
       const { paused } = video;
       video.pause();
@@ -793,6 +795,7 @@ function createTrimmer(...buttons) {
       ...ClipRange.suggest(now, duration),
       duration,
       page: YouTube.page(),
+      opened: now,
       position: now,
     };
     node.hidden = false;
@@ -802,13 +805,19 @@ function createTrimmer(...buttons) {
   // Follow the playback position, and start over at the end of the clip.
   function update(event) {
     if (!selection) return;
-    const { currentTime, seeking } = YouTube.video();
+    const { currentTime, seeking, paused, playbackRate } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { start, end, duration, position } = selection;
     const last = Math.min(end, duration - MARGIN);
     // The user can still go past the end, to look for another one.
-    const played = event?.type === "timeupdate" && !seeking;
-    if (played && position <= last && currentTime > last) jump(start);
+    if (event?.type === "timeupdate" && !seeking && position <= last) {
+      const left = (last - currentTime) / playbackRate;
+      if (left < 0) jump(start);
+      // The next event can be a quarter of a second away, which is too late.
+      else if (left < 0.3 && !paused) {
+        setTimeout(update, left * 1000 + 5, event);
+      }
+    }
     selection.position = currentTime;
     place("--now", currentTime);
   }
@@ -819,12 +828,13 @@ function createTrimmer(...buttons) {
     node.hidden = true;
   }
 
-  // Close, and go on after the clip instead of somewhere in the middle of it.
+  // Close, and do not play again what was already played before opening.
   function leave() {
     if (!selection) return;
-    const { start, end } = selection;
+    const { start, end, opened } = selection;
     const { currentTime } = YouTube.video();
-    if (currentTime >= start && currentTime < end) jump(end);
+    const inside = currentTime >= start && currentTime <= end;
+    if (inside && currentTime < opened) jump(opened);
     close();
   }
 
@@ -871,14 +881,16 @@ function createRecent() {
   function describe({ id, title, start_ms, end_ms, views, share_url }) {
     const url = ClipServer.origin() + share_url;
     const name = title || "Untitled video";
-    const range = [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000));
+    const range = [start_ms, end_ms]
+      .map((ms) => ClipRange.format(ms / 1000))
+      .join("–");
     return element(
       "div",
       { className: "ytclip-clip" },
       link(name, url, {
         title: `${name} (${views === 1 ? "1 view" : `${views} views`})`,
       }),
-      element("span", { textContent: range.join("–") }),
+      element("span", { textContent: range }),
       action("Copy", {
         onclick({ target }) {
           GM_setClipboard(url);
@@ -886,12 +898,12 @@ function createRecent() {
           setTimeout(() => (target.textContent = "Copy"), 2000);
         },
       }),
-      action("Delete", { onclick: () => remove(id) }),
+      action("Delete", { onclick: () => remove(id, `${name} (${range})`) }),
     );
   }
 
-  async function remove(id) {
-    if (!confirm("Delete this clip? Its link will stop working.")) return;
+  async function remove(id, clip) {
+    if (!confirm(`Delete ${clip}? Its link will stop working.`)) return;
     try {
       await ClipServer.request("DELETE", `/api/jobs/${id}`);
     } catch (error) {
@@ -981,12 +993,13 @@ function createRecent() {
     const { fullscreenElement } = document;
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
-    // The chips must not cover the video, so they wait for the end of fullscreen.
+    // Nothing there covers the video. Fullscreen has no such place.
     place(chips, YouTube.header() ?? document.body, "prepend");
     chips.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
-    trimmer.node.inert = button.disabled;
+    // Inert nodes let clicks through to the video, so not the whole trimmer.
+    for (const part of trimmer.node.children) part.inert = button.disabled;
     if (trimmer.selection?.page !== page) trimmer.close();
     if (playable) trimmer.update(event);
   }
@@ -994,6 +1007,9 @@ function createRecent() {
   function clip() {
     update();
     if (button.disabled) return;
+    // The address changes before the video, so this can still be the old one.
+    const { duration } = YouTube.video();
+    if (Math.abs(duration - trimmer.selection?.duration) > 1) trimmer.close();
     if (trimmer.selection) finish();
     else open();
   }
@@ -1013,7 +1029,6 @@ function createRecent() {
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
     asking = true;
-    refusal.textContent = "";
     update();
     try {
       const id = await ClipServer.create({
@@ -1023,8 +1038,8 @@ function createRecent() {
         start_ms: Math.round(start * 1000),
         end_ms: Math.round(end * 1000),
       });
-      trimmer.leave();
       follow(id);
+      trimmer.leave();
     } catch (error) {
       refuse(error);
     }
@@ -1040,9 +1055,10 @@ function createRecent() {
         chip.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
       chip.replaceChildren("Link copied", link("Open", url));
-      // Another clip may have finished before its link was pasted.
+      // Another clip may have finished before its link was pasted. In
+      // fullscreen, that can be long ago.
       const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
-      GM_setClipboard(links.join("\n"));
+      GM_setClipboard(chips.hidden ? url : links.join("\n"));
       recent.refresh();
     } catch (error) {
       chip.replaceChildren(error.message);
@@ -1105,7 +1121,7 @@ function createRecent() {
       const { isIntersecting } = changes.at(-1);
       bubble.classList.toggle("ytclip-corner", !isIntersecting);
     },
-    { rootMargin: "-310px 0px 0px" },
+    { rootMargin: "-380px 0px 0px" },
   ).observe(button);
   update();
 })();

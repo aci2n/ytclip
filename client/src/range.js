@@ -56,7 +56,7 @@ const ClipRange = {
 
   // Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
   parse(text) {
-    const parts = text.trim().split(":");
+    const parts = text.trim().replace(",", ".").split(":");
     const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
     if (!numbers || parts.length > 3) return NaN;
     return parts.reduce((total, part) => total * 60 + Number(part), 0);

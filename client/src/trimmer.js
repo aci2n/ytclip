@@ -9,7 +9,8 @@ function createTrimmer(...buttons) {
   const MARGIN = 0.5;
 
   // While open, the chosen start and end, the page and duration of the video,
-  // the view of it in the bar, the playback position, and whether it is held.
+  // the view of it in the bar, the playback position now and when this was
+  // opened, and whether something is held.
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
@@ -77,6 +78,8 @@ function createTrimmer(...buttons) {
         render();
       },
       onkeydown(event) {
+        // In fullscreen, YouTube's player around this has its own shortcuts.
+        event.stopPropagation();
         const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
         if (direction) {
           event.preventDefault();
@@ -96,6 +99,8 @@ function createTrimmer(...buttons) {
   function draggable(node, { take, move, drop }) {
     node.onpointerdown = (down) => {
       if (down.button !== 0) return;
+      // This also takes over a time that is still being typed.
+      keepFocus(down);
       const video = YouTube.video();
       const { paused } = video;
       video.pause();
@@ -198,6 +203,7 @@ function createTrimmer(...buttons) {
       ...ClipRange.suggest(now, duration),
       duration,
       page: YouTube.page(),
+      opened: now,
       position: now,
     };
     node.hidden = false;
@@ -207,13 +213,19 @@ function createTrimmer(...buttons) {
   // Follow the playback position, and start over at the end of the clip.
   function update(event) {
     if (!selection) return;
-    const { currentTime, seeking } = YouTube.video();
+    const { currentTime, seeking, paused, playbackRate } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { start, end, duration, position } = selection;
     const last = Math.min(end, duration - MARGIN);
     // The user can still go past the end, to look for another one.
-    const played = event?.type === "timeupdate" && !seeking;
-    if (played && position <= last && currentTime > last) jump(start);
+    if (event?.type === "timeupdate" && !seeking && position <= last) {
+      const left = (last - currentTime) / playbackRate;
+      if (left < 0) jump(start);
+      // The next event can be a quarter of a second away, which is too late.
+      else if (left < 0.3 && !paused) {
+        setTimeout(update, left * 1000 + 5, event);
+      }
+    }
     selection.position = currentTime;
     place("--now", currentTime);
   }
@@ -224,12 +236,13 @@ function createTrimmer(...buttons) {
     node.hidden = true;
   }
 
-  // Close, and go on after the clip instead of somewhere in the middle of it.
+  // Close, and do not play again what was already played before opening.
   function leave() {
     if (!selection) return;
-    const { start, end } = selection;
+    const { start, end, opened } = selection;
     const { currentTime } = YouTube.video();
-    if (currentTime >= start && currentTime < end) jump(end);
+    const inside = currentTime >= start && currentTime <= end;
+    if (inside && currentTime < opened) jump(opened);
     close();
   }
 
