@@ -3,7 +3,7 @@
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-/// Let an admin command add something to a new account, `NAME`, or to an
+/// The account that an admin invites someone to: a new one, `NAME`, or an
 /// existing one, `--account UUID`. Returns its ID, its name and the other
 /// arguments.
 pub async fn from_args<'a>(
@@ -51,25 +51,20 @@ pub async fn lock(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx:
     Ok(row.is_some())
 }
 
-/// Revoke one key of an account, or all of them. Its unused invites go too: a
-/// lost device could have made them. Clips and their links stay.
-pub async fn revoke(pool: &PgPool, id: Uuid, key: Option<Uuid>) -> Result<bool, sqlx::Error> {
+/// Revoke all keys and unused invites of an account. Its clips and their links
+/// stay, and another invite gives access to them again.
+pub async fn revoke(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     if !lock(&mut tx, id).await? {
         return Ok(false);
     }
     // Invites first. This waits for one being redeemed, whose key is then seen.
-    sqlx::query("UPDATE invites SET revoked = true WHERE account_id = $1 AND key_id IS NULL")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "UPDATE api_keys SET revoked = true WHERE account_id = $1 AND ($2::uuid IS NULL OR id = $2)",
-    )
-    .bind(id)
-    .bind(key)
-    .execute(&mut *tx)
-    .await?;
+    for revoke in [
+        "UPDATE invites SET revoked = true WHERE account_id = $1 AND key_id IS NULL",
+        "UPDATE api_keys SET revoked = true WHERE account_id = $1",
+    ] {
+        sqlx::query(revoke).bind(id).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -78,7 +73,7 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
     match args {
         [command, id] if command == "revoke" => {
             let id: Uuid = id.parse()?;
-            if !revoke(pool, id, None).await? {
+            if !revoke(pool, id).await? {
                 return Err("account not found".into());
             }
             println!("Revoked all keys and unused invites of account {id}");

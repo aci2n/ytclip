@@ -1,15 +1,11 @@
-use crate::{
-    accounts,
-    api::{error, internal, too_many, ApiError, ApiResult, App},
-};
+use crate::api::{error, internal, too_many, ApiError, ApiResult, App};
 use axum::{
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, Row};
 use std::time::Duration;
 use uuid::Uuid;
 pub fn digest(key: &str) -> String {
@@ -38,66 +34,6 @@ pub async fn issue(
         .execute(connection)
         .await?;
     Ok(id)
-}
-
-pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let usage = "usage: ytclip key issue (NAME | --account UUID) | key list | key revoke UUID";
-    match args.first().map(String::as_str) {
-        Some("issue") => {
-            let mut tx = pool.begin().await?;
-            let (account, name, rest) = accounts::from_args(&mut tx, &args[1..]).await?;
-            if !rest.is_empty() {
-                return Err(usage.into());
-            }
-            let token = generate_token();
-            let id = issue(&mut tx, account, &token).await?;
-            tx.commit().await?;
-            println!("Account: {account} ({name})\nID: {id}\nAPI key (save now): {token}");
-        }
-        Some("revoke") if args.len() == 2 => {
-            let id: Uuid = args[1].parse()?;
-            let account = sqlx::query_scalar("SELECT account_id FROM api_keys WHERE id = $1")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?
-                .ok_or("key not found")?;
-            accounts::revoke(pool, account, Some(id)).await?;
-            println!("Revoked key {id} and unused invites of its account");
-        }
-        Some("list") if args.len() == 1 => {
-            let keys = sqlx::query(
-                r#"
-                SELECT api_keys.id, account_id, api_keys.created_at, revoked, name
-                FROM api_keys
-                JOIN accounts ON accounts.id = account_id
-                ORDER BY name, account_id, api_keys.created_at
-                "#,
-            )
-            .fetch_all(pool)
-            .await?;
-            println!(
-                "{:36}  STATUS   {:20}  {:36}  NAME",
-                "ID", "CREATED (UTC)", "ACCOUNT ID"
-            );
-            for key in keys {
-                println!(
-                    "{}  {:7}  {}  {}  {}",
-                    key.get::<Uuid, _>("id"),
-                    if key.get("revoked") {
-                        "revoked"
-                    } else {
-                        "active"
-                    },
-                    key.get::<DateTime<Utc>, _>("created_at")
-                        .format("%Y-%m-%d %H:%M:%SZ"),
-                    key.get::<Uuid, _>("account_id"),
-                    key.get::<String, _>("name"),
-                );
-            }
-        }
-        _ => return Err(usage.into()),
-    }
-    Ok(())
 }
 
 /// Who sent a request, according to its API key. As an extractor, it rejects a

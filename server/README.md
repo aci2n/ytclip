@@ -25,23 +25,20 @@ make clean
 Create a development database, export `DATABASE_URL` and `PUBLIC_URL=http://127.0.0.1:8080`, then run:
 
 ```
-make run RUN_ARGS='key issue personal'
+make run RUN_ARGS='invite issue personal'
 make run
 ```
 
-An account owns clips, jobs and quotas. Each of its devices has its own API key, so one can be revoked without the others. `key issue` is for using the API directly; it creates an account with one key, or adds a key to an existing account with `--account`.
+An account owns clips, jobs and quotas. Each of its devices has its own API key, which it generates when it activates an invite. The database only has the SHA-256 digests of keys and invite codes. UUID job identifiers have 122 random bits.
 
-Startup and all of these commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Issued keys are random 244-bit values; UUID job identifiers have 122 random bits. List accounts with their usage in the last 24 hours, and their keys with the time they were added:
+Startup and all of these commands apply SQLx migrations. List accounts with their devices and their usage in the last 24 hours, and revoke one by its ID:
 
 ```
 make run RUN_ARGS='account list'
 make run RUN_ARGS='account revoke ACCOUNT_UUID'
-make run RUN_ARGS='key list'
-make run RUN_ARGS='key issue --account ACCOUNT_UUID'
-make run RUN_ARGS='key revoke KEY_UUID'
 ```
 
-Revoking a key also revokes the unused invites of its account, because a lost device could have made them. Revoking an account revokes all of its keys and unused invites. Neither deletes clips, and a new invite gives access to them again. For a stolen device, revoke the account and invite its owner again with `--account`: the thief can already have added another device, which revoking one key would leave in place.
+Revoking an account, for example after a device was stolen, revokes all of its keys and unused invites. It does not delete clips. A new invite with `--account` gives access to them again.
 
 ## Issue invitations
 
@@ -64,6 +61,13 @@ Redemption adds an API key to the account of the invite and marks the invite red
 The invite guide is embedded from `templates/invite.html`; no template engine is needed. The userscript automatically matches the default public origin and the HTTP loopback hosts `localhost` and `127.0.0.1`. For other origins the guide explains how to add a user match in the userscript manager.
 
 ## HTTP API
+
+Scripts activate an invite like any other device, once, and keep the key:
+
+```sh
+KEY=$(openssl rand -hex 32)
+curl --fail --json "{\"code\":\"INVITE_CODE\",\"key\":\"$KEY\"}" https://clips.example/api/invites/redeem
+```
 
 Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites/redeem`, which requires an invite code.
 
@@ -146,7 +150,7 @@ The migrations were combined into one again when accounts were added, so any dat
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
 ```
 
-Issue new invitations afterwards with `make invite-issue NAME=personal`, or use `make key-issue NAME=personal` for the API. The invite code or key is shown only once.
+Issue new invitations afterwards with `make invite-issue NAME=personal`. The invite code is shown only once.
 
 ## Debugging deployed jobs
 

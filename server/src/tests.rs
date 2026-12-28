@@ -251,18 +251,21 @@ async fn check_api(pool: PgPool) {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), expected);
     }
+    let mut connection = pool.acquire().await.unwrap();
     for (args, valid) in [
-        (["list"].as_slice(), true),
-        (&["issue"], false),
-        (&["issue", "example"], true),
-        (&["issue", "example", "extra"], false),
-        (&["issue", &account.to_string()], false),
-        (&["issue", "--account", &account.to_string()], true),
-        (&["issue", "--account", &Uuid::nil().to_string()], false),
+        (["example"].as_slice(), true),
+        (&["--account", &account.to_string()], true),
+        (&[], false),
+        (&["--account"], false),
+        (&["--account", &Uuid::nil().to_string()], false),
+        // The ID of an account is not a name.
+        (&[&account.to_string()], false),
     ] {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-        assert_eq!(auth::admin(&pool, &args).await.is_ok(), valid);
+        let found = accounts::from_args(&mut connection, &args).await;
+        assert_eq!(found.is_ok(), valid, "{args:?}");
     }
+    drop(connection);
     let anonymous = Request::get("/api/jobs").body(Body::empty()).unwrap();
     assert_eq!(
         router.clone().oneshot(anonymous).await.unwrap().status(),
@@ -461,7 +464,7 @@ async fn check_api(pool: PgPool) {
     let body = to_bytes(limited.into_body(), 4096).await.unwrap();
     let message = String::from_utf8(body.to_vec()).unwrap();
     assert!(message.contains("5 clips per minute"), "{message}");
-    assert!(accounts::revoke(&pool, account, None).await.unwrap());
+    assert!(accounts::revoke(&pool, account).await.unwrap());
     for request in [submit(true), list(&token, 5)] {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -709,7 +712,7 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     assert_eq!(repeated.status(), StatusCode::GONE);
 }
 
-/// Devices share an account, and each can be revoked. Leaves only a new one.
+/// Devices share an account, which can be revoked and restored. Leaves only a new one.
 async fn check_devices(pool: &PgPool, router: &axum::Router, account: Uuid, first: &str) {
     let send = |path: &str, token: &str, body: serde_json::Value| {
         let method = if path == "/api/jobs" { "GET" } else { "POST" };
@@ -777,30 +780,9 @@ async fn check_devices(pool: &PgPool, router: &axum::Router, account: Uuid, firs
         .execute(pool)
         .await
         .unwrap();
-    // Revoking a lost device leaves the others, but not the links it may have made.
-    let lost = &devices[1];
-    let (_, body) = send("/api/invites", lost, nothing.clone()).await;
+    // A device can make a link right before it is revoked.
+    let (_, body) = send("/api/invites", &devices[1], nothing.clone()).await;
     let link = body["url"].as_str().unwrap().to_string();
-    let lost_id: Uuid = sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1")
-        .bind(auth::digest(lost))
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    auth::admin(pool, &["revoke".into(), lost_id.to_string()])
-        .await
-        .unwrap();
-    let code = link.split('#').nth(1).unwrap();
-    let body = serde_json::json!({ "code": code, "key": auth::generate_token() });
-    let (status, _) = send("/api/invites/redeem", "", body).await;
-    assert_eq!(status, StatusCode::GONE);
-    for (device, expected) in [
-        (&devices[0], StatusCode::OK),
-        (lost, StatusCode::UNAUTHORIZED),
-        (&devices[2], StatusCode::OK),
-    ] {
-        let (status, _) = send("/api/jobs", device, nothing.clone()).await;
-        assert_eq!(status, expected);
-    }
     // Revoking the account leaves none.
     accounts::admin(pool, &["list".into()]).await.unwrap();
     let revoke = |id: Uuid| ["revoke".to_string(), id.to_string()];
@@ -810,6 +792,10 @@ async fn check_devices(pool: &PgPool, router: &axum::Router, account: Uuid, firs
         let (status, _) = send("/api/jobs", device, nothing.clone()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
+    let code = link.split('#').nth(1).unwrap();
+    let body = serde_json::json!({ "code": code, "key": auth::generate_token() });
+    let (status, _) = send("/api/invites/redeem", "", body).await;
+    assert_eq!(status, StatusCode::GONE);
     // Another invite gives access to its clips again.
     let mut connection = pool.acquire().await.unwrap();
     let args = ["--account".to_string(), account.to_string()];

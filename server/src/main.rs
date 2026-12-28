@@ -41,11 +41,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "account") {
         return accounts::admin(&pool, &args[1..]).await;
     }
-    if args.first().is_some_and(|a| a == "key") {
-        return auth::admin(&pool, &args[1..]).await;
-    }
     if args.first().is_some_and(|a| a == "invite") {
         return invites::admin(&pool, &args[1..]).await;
+    }
+    if !args.is_empty() {
+        return Err("usage: ytclip [account | invite]".into());
     }
     let config = Arc::new(config::Config::from_env()?);
     for program in ["yt-dlp", "ffmpeg", "ffprobe", "deno"] {

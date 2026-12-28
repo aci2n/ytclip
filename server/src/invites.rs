@@ -101,7 +101,7 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
                     .await?;
             if result.rows_affected() == 0 {
                 return Err(
-                    "invite not found or already redeemed; use key revoke for issued keys".into(),
+                    "invite not found or already redeemed; use account revoke instead".into(),
                 );
             }
             println!("Revoked invite {id}");
