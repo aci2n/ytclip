@@ -163,15 +163,15 @@ function setupApp() {
     if (event.ctrlKey || event.altKey || event.metaKey) return false;
     const act = {
       x: toggle,
-      s: () => moveHere("start"),
-      e: () => moveHere("end"),
+      s: () => moveHere("start", event.shiftKey),
+      e: () => moveHere("end", event.shiftKey),
     }[event.key.toLowerCase()];
     if (!event.repeat) act?.();
     return Boolean(act);
   }
 
-  function moveHere(edge) {
-    if (!button.disabled) trimmer.moveHere(edge);
+  function moveHere(edge, exactly) {
+    if (!button.disabled) trimmer.moveHere(edge, exactly);
   }
 
   GM_registerMenuCommand("Add a device", addDevice);

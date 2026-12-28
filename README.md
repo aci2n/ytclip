@@ -28,7 +28,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 
 | | |
 |---|---|
-| **S** or **E** | Start or end the clip at the current moment |
+| **S** or **E** | Start or end the clip at the current moment, in whole seconds or exactly there with **Shift** |
 | **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
 | **X** | Open or close the clipper |
 | **Esc** | Cancel, or leave fullscreen |

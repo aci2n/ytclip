@@ -71,7 +71,7 @@ function createTrimmer(above, buttons, press) {
       title:
         `Clip ${edge}, such as 1:23 or 1:23.5. ` +
         "Up and Down move it by 1 second, with Shift by 0.1. " +
-        `${key} moves it to the playback position`,
+        `${key} moves it to the playback position, with Shift exactly`,
       onchange() {
         // A video that was left behind can still have a time half typed.
         if (!selection) return;
@@ -143,11 +143,13 @@ function createTrimmer(above, buttons, press) {
     show(edge);
   }
 
-  // Move one end to the playback position, with that moment in the clip.
-  function moveHere(edge) {
+  // Move one end to the playback position, exactly or to a whole second with
+  // that moment in the clip.
+  function moveHere(edge, exactly) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    const time = round(preview.playhead());
+    const now = preview.playhead();
+    const time = exactly ? now : round(now);
     // The other end can still be half typed. This can move the video.
     fields[edge === "start" ? "end" : "start"].onchange();
     move(edge, time);

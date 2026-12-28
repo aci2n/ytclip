@@ -463,14 +463,20 @@ test("X, S, E and Escape work from the keyboard", async () => {
   await seek(70.2);
   await firefox.press("e");
   await selects("1:00", "1:11", "11 s");
+  await seek(68.25);
+  await firefox.press("Shift", "E");
+  await selects("1:00", "1:08.25", "8.25 s");
+  await seek(61.5);
+  await firefox.press("Shift", "S");
+  await selects("1:01.5", "1:08.25", "6.75 s");
   // Another X only closes the trimmer.
   await firefox.press("x");
   await selects();
   assert.deepEqual(ranges(), []);
-  await isAt(71);
+  await isAt(61.5);
   assert.equal(await firefox.run(() => video.paused), true);
   await firefox.press("x");
-  await selects("0:56", "1:26", "30 s");
+  await selects("0:47", "1:17", "30 s");
   await firefox.press("Escape");
   await selects();
 });
