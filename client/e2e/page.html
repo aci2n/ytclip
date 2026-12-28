@@ -1,21 +1,12 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Example video - YouTube</title>
-<ytd-masthead>
-  <input id="search">
-  <div id="end" class="ytd-masthead"><button>Create</button></div>
-</ytd-masthead>
 <button id="fullscreen">Fullscreen</button>
+<input id="search">
 <div id="comment" contenteditable></div>
 <style>
   body {
     height: 3000px;
-  }
-
-  ytd-masthead,
-  #end {
-    display: flex;
-    justify-content: space-between;
   }
 
   #movie_player {
@@ -74,10 +65,10 @@
   document.querySelector("#fullscreen").onclick = () =>
     document.querySelector("#movie_player").requestFullscreen();
 
-  // Polling and results take seconds. Let them pass faster.
+  // Polling takes seconds, and hovering half of one. Let them pass faster.
   const { setTimeout: wait } = window;
   window.setTimeout = (callback, delay, ...args) =>
-    wait(callback, delay < 1000 ? delay : delay / 10, ...args);
+    wait(callback, delay < 500 ? delay : delay / 10, ...args);
 
   // The userscript manager.
   const storage = { server: location.origin };

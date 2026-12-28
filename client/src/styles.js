@@ -1,6 +1,7 @@
 // IDs outrank YouTube's own rules, whichever load first.
 const ClipStyles = `
   #ytclip-button {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -13,8 +14,7 @@ const ClipStyles = `
     opacity: 0.4;
   }
 
-  #ytclip-button svg,
-  #ytclip-recent-button svg {
+  #ytclip-button svg {
     width: 24px;
     height: 24px;
     fill: none;
@@ -25,20 +25,31 @@ const ClipStyles = `
   }
 
   #ytclip-button[hidden],
+  #ytclip-badge:empty,
+  #ytclip-problem:empty,
   #ytclip-refusal:empty,
-  #ytclip-header[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
-  #ytclip-bubble,
-  #ytclip-header,
-  #ytclip-chips {
-    z-index: 9999;
-    display: flex;
-    color: #f1f1f1;
-    color-scheme: dark;
-    font: 14px Roboto, Arial, sans-serif;
+  /* On the top right corner of the icon, whatever the size of the button. */
+  #ytclip-badge {
+    position: absolute;
+    left: calc(50% + 2px);
+    bottom: calc(50% + 1px);
+    box-sizing: border-box;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #3ea6ff;
+    color: #0f0f0f;
+    font: bold 11px / 16px Roboto, Arial, sans-serif;
+    text-align: center;
+  }
+
+  #ytclip-badge.ytclip-failed {
+    background: #e00;
+    color: #fff;
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
@@ -52,9 +63,14 @@ const ClipStyles = `
     position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
+    z-index: 9999;
+    display: flex;
     flex-direction: column;
     gap: 8px;
     align-items: flex-end;
+    color: #f1f1f1;
+    color-scheme: dark;
+    font: 14px Roboto, Arial, sans-serif;
     pointer-events: none;
   }
 
@@ -87,87 +103,49 @@ const ClipStyles = `
 
   #ytclip-refusal {
     margin-bottom: 12px;
-    color: #ff8a80;
   }
 
-  /* Beside the buttons in YouTube's header. Only its search box shrinks. */
-  #end:has(#ytclip-header),
-  #ytclip-header,
-  .ytclip-chip {
-    flex-shrink: 0;
-  }
-
-  /* Without that header, there is only a place for the clips being made. */
-  body > #ytclip-header {
-    position: fixed;
-    left: 16px;
-    bottom: 16px;
-  }
-
-  body > #ytclip-header #ytclip-recent-button {
-    display: none;
-  }
-
-  .ytclip-chip {
-    display: flex;
-    align-items: center;
-    gap: 4px;
+  /* A tooltip above the button, which the browser puts on top of everything.
+     Percentages are of the space there. */
+  #ytclip-list {
+    position-anchor: --ytclip;
+    position-area: top span-left;
     box-sizing: border-box;
-    min-height: 36px;
-    max-width: min(400px, 40vw);
-    margin-right: 8px;
-    padding: 4px 16px;
-    border-radius: 18px;
-    background: #282828;
-  }
-
-  /* This grey is visible in YouTube's light and dark themes. */
-  #ytclip-recent-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    margin-right: 8px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: none;
-    color: #909090;
-    cursor: pointer;
-  }
-
-  #ytclip-recent-button svg {
-    width: 20px;
-    height: 20px;
-  }
-
-  #ytclip-recent-button:hover,
-  #ytclip-recent-button:has(+ :popover-open) {
-    background: rgb(144 144 144 / 25%);
-  }
-
-  /* Below its button. */
-  #ytclip-recent {
-    position-area: bottom span-left;
-    box-sizing: border-box;
-    max-width: min(480px, 100vw - 32px);
-    max-height: min(400px, 100vh - 80px);
-    margin: 8px 0;
-    padding: 8px 16px;
+    max-width: min(480px, 100vw);
+    max-height: min(280px, 100% - 28px);
+    margin: 0 0 20px;
+    padding: 8px 6px 8px 16px;
     border: 0;
     border-radius: 12px;
-    background: #282828;
+    background: rgb(28 28 28 / 90%);
     color: inherit;
+    pointer-events: auto;
+  }
+
+  #ytclip-list:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #ytclip-finished {
+    overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  #ytclip-finished:not(:empty) {
+    margin-bottom: 8px;
+  }
+
+  #ytclip-label {
+    align-self: flex-end;
+    margin-right: 10px;
   }
 
   .ytclip-clip {
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 34px;
-    margin-right: -10px;
+    min-height: 34px;
   }
 
   .ytclip-clip a {
@@ -179,13 +157,38 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
-  .ytclip-clip a:hover {
+  .ytclip-clip a:any-link:hover {
     text-decoration: underline;
   }
 
   .ytclip-clip span {
     color: #aaa;
     white-space: nowrap;
+  }
+
+  /* As wide as the buttons of a finished clip. */
+  .ytclip-clip progress {
+    box-sizing: border-box;
+    width: 128px;
+    margin: 0 10px 0 0;
+    accent-color: #3ea6ff;
+  }
+
+  .ytclip-clip.ytclip-failed,
+  #ytclip-problem,
+  #ytclip-refusal {
+    color: #ff8a80;
+  }
+
+  .ytclip-clip.ytclip-failed,
+  #ytclip-problem {
+    flex-wrap: wrap;
+    padding: 8px 10px 8px 0;
+  }
+
+  /* The reason has its own line. */
+  .ytclip-failed div {
+    flex-basis: 100%;
   }
 
   /* "Copied" is wider than "Copy". */
@@ -291,8 +294,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button,
-  .ytclip-clip button,
-  .ytclip-chip a {
+  .ytclip-clip button {
     flex: none;
     padding: 6px 10px;
     border: 0;
@@ -304,14 +306,8 @@ const ClipStyles = `
     cursor: pointer;
   }
 
-  .ytclip-chip a {
-    margin-right: -10px;
-    color: #3ea6ff;
-  }
-
   #ytclip-trimmer button:hover,
-  .ytclip-clip button:hover,
-  .ytclip-chip a:hover {
+  .ytclip-clip button:hover {
     background: rgb(255 255 255 / 15%);
   }
 

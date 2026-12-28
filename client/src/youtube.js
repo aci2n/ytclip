@@ -8,8 +8,6 @@ const YouTube = {
   buttonClass: "ytp-button",
   // Groups of buttons in the watch player's control bar, best first.
   buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
-  // The buttons at the top of every page.
-  headerButtons: "#end.ytd-masthead",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -61,18 +59,10 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The place for clips that are done or being made. There, they cannot cover
-  // the video.
-  header() {
-    return document.querySelector(this.headerButtons);
-  },
-
   // YouTube changes videos without loading the page. A new video loading is a
   // second sign, in case YouTube's own event goes away. Media events do not
   // bubble, so capture them.
   onChange(callback) {
-    // YouTube makes the header after this script starts.
-    window.addEventListener("load", callback);
     document.addEventListener("yt-navigate-finish", callback);
     for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
       document.addEventListener(type, callback, true);

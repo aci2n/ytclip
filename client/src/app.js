@@ -11,7 +11,8 @@
   const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
-    title: "Clip (x)",
+    // This is also in the list, which is the tooltip instead of a title.
+    ariaLabel: "Clip (x)",
     // A double click only opens the trimmer.
     onclick: ({ detail }) => detail < 2 && clip(),
   });
@@ -27,36 +28,13 @@
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
   // Above the bar, so that nothing else moves when it appears.
   trimmer.node.prepend(refusal);
-  const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
-  // The clips being made, then their links or errors.
-  const chips = element("div", { id: "ytclip-chips", role: "status" });
-  const recent = createRecent(hasKey);
-  const header = element(
+  const clips = createClips(button, trimmer);
+  const bubble = element(
     "div",
-    { id: "ytclip-header" },
-    chips,
-    recent.button,
-    recent.list,
+    { id: "ytclip-bubble" },
+    trimmer.node,
+    clips.list,
   );
-
-  function addChip(...children) {
-    const chip = element("div", { className: "ytclip-chip" }, ...children);
-    chips.append(chip);
-    return chip;
-  }
-
-  // Remove a result once it has been in view for some seconds.
-  function expire(chip, seconds = 8) {
-    if (seconds === 0) return chip.remove();
-    const seen = !document.hidden && chip.checkVisibility();
-    setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
-  }
-
-  function refuse({ message }) {
-    if (trimmer.selection) refusal.textContent = message;
-    // The user has left the video in the meantime.
-    else expire(addChip(message));
-  }
 
   // Moving a node that is already in place would interrupt clicks on it.
   function place(node, parent, method) {
@@ -73,10 +51,8 @@
     const { fullscreenElement } = document;
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
-    // Nothing there covers the video. Fullscreen has no such place.
-    place(header, YouTube.header() ?? document.body, "prepend");
-    header.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
+    if (button.hidden) clips.hide();
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
@@ -98,8 +74,7 @@
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
-    // The list could be on top of the trimmer.
-    recent.list.hidePopover();
+    clips.hide();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);
@@ -109,42 +84,29 @@
   async function finish() {
     if (!hasKey()) return;
     const { start, end } = trimmer.selection;
+    const clip = {
+      url: location.href,
+      title: YouTube.title(),
+      mode: "video",
+      start_ms: Math.round(start * 1000),
+      end_ms: Math.round(end * 1000),
+    };
     asking = true;
     update();
     try {
-      const id = await ClipServer.create({
-        url: location.href,
-        title: YouTube.title(),
-        mode: "video",
-        start_ms: Math.round(start * 1000),
-        end_ms: Math.round(end * 1000),
-      });
-      follow(id);
+      clips.follow(await ClipServer.create(clip), clip);
       trimmer.leave();
     } catch (error) {
-      refuse(error);
+      if (trimmer.selection) refuse(error);
+      // The user has left the video in the meantime.
+      else clips.fail(clip, error.message);
     }
     asking = false;
     update();
   }
 
-  // Show how a clip is made and copy its link.
-  async function follow(id) {
-    const chip = addChip("Clipping…");
-    try {
-      const url = await ClipServer.finish(id, (progress) =>
-        chip.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
-      );
-      chip.replaceChildren("Link copied", link("Open", url));
-      // Another clip may have finished before its link was pasted. In
-      // fullscreen, that can be long ago.
-      const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
-      GM_setClipboard(header.hidden ? url : links.join("\n"));
-      recent.refresh();
-    } catch (error) {
-      chip.replaceChildren(error.message);
-    }
-    expire(chip);
+  function refuse({ message }) {
+    refusal.textContent = message;
   }
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -182,10 +144,8 @@
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
-    // The browser closes the list, which comes first.
-    const listed = recent.list.matches(":popover-open");
     if (key === "x") clip();
-    if (key === "escape" && !listed) trimmer.leave();
+    if (key === "escape") trimmer.leave();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }

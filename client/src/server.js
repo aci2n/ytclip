@@ -18,6 +18,11 @@ const ClipServer = {
     GM_setValue("server", url.origin);
   },
 
+  // The share page of a finished clip.
+  link({ share_url }) {
+    return this.origin() + share_url;
+  },
+
   request(method, path, data) {
     return new Promise((resolve, reject) => {
       const key = this.key();
@@ -65,7 +70,7 @@ const ClipServer = {
     return id;
   },
 
-  // Wait for a clip and return its link once it can be opened.
+  // Wait for a clip and return it once its link works.
   async finish(id, onProgress) {
     const key = this.key();
     let delay = 1000;
@@ -87,7 +92,7 @@ const ClipServer = {
       const job = list.jobs.find((job) => job.id === id);
       if (!job) throw Error("The clip was deleted");
       if (job.state === "failed") throw Error(job.error ?? "The clip failed");
-      if (job.state === "completed") return this.origin() + job.share_url;
+      if (job.state === "completed") return job;
       if (job.progress != null) onProgress(job.progress);
     }
   },

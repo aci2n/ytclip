@@ -33,9 +33,9 @@ async function clip(...lists) {
   const progress = [];
   respond = (request) => reply(request, 202, { id: "a" });
   const id = await ClipServer.create({ mode: "video" });
-  const link = ClipServer.finish(id, (n) => progress.push(n));
-  const settled = link.then(
-    (value) => ({ value }),
+  const finished = ClipServer.finish(id, (n) => progress.push(n));
+  const settled = finished.then(
+    (job) => ({ link: ClipServer.link(job) }),
     ({ message }) => ({ message }),
   );
   await flush();
@@ -130,7 +130,7 @@ test("a clip is followed until its link works", async () => {
     [{ id: "a", state: "running", progress: 42 }],
     [{ id: "a", state: "completed", progress: 100, share_url: "/c/a" }],
   );
-  assert.equal(result.value, "https://ytclip.i2n.duckdns.org/c/a");
+  assert.equal(result.link, "https://ytclip.i2n.duckdns.org/c/a");
   assert.deepEqual(result.progress, [42]);
   assert.deepEqual(result.delays, [1, 1, 1]);
   assert.deepEqual(JSON.parse(requests[0].data), { mode: "video" });
@@ -151,7 +151,7 @@ test("temporary failures are retried less and less often", async () => {
   const done = [{ id: "a", state: "completed", share_url: "/c/a" }];
   const recovered = await clip(offline, down, busy, running, done);
   assert.deepEqual(recovered.delays, [1, 2, 4, 8, 1]);
-  assert.match(recovered.value, /\/c\/a$/);
+  assert.match(recovered.link, /\/c\/a$/);
 
   const lost = await clip(down, down, down, down, down, down);
   assert.deepEqual(lost.delays, [1, 2, 4, 8, 16, 32]);
