@@ -38,11 +38,10 @@ function setupApp() {
     ],
     press,
   );
-  const overlay = element("div", { id: "ytclip-overlay" }, trimmer.node);
 
   // Moving a node that is already in place would interrupt clicks on it.
-  function place(node, parent, method) {
-    if (node.parentElement !== parent) parent[method](node);
+  function place(node, parent) {
+    if (node.parentElement !== parent) parent.prepend(node);
   }
 
   // Follow the page and the video.
@@ -50,9 +49,14 @@ function setupApp() {
     const video = currentPage() && findVideo();
     // Neither ads nor livestreams can be clipped.
     const playable = Number.isFinite(video?.duration) && !adPlaying();
+    const controls = findControls();
+    button.classList.toggle("ytclip-alone", !controls);
     // Only this element and its children are visible in fullscreen.
-    place(overlay, document.fullscreenElement ?? document.body, "append");
-    place(button, findControls() ?? overlay, "prepend");
+    const page = document.fullscreenElement ?? document.body;
+    place(button, controls ?? page);
+    place(trimmer.node, page);
+    // Moving it has hidden it.
+    if (trimmer.selection) show();
     button.hidden = !video;
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
@@ -102,6 +106,7 @@ function setupApp() {
     const { currentTime, duration } = findVideo();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
+    show();
     label();
     clips.load();
     cancelAnimationFrame(frame);
@@ -109,9 +114,15 @@ function setupApp() {
     prepareClip(location.href).catch(refuse);
   }
 
+  // The source makes the trimmer follow the button in the order of the Tab key.
+  function show() {
+    trimmer.node.showPopover({ source: button });
+  }
+
   function close() {
     if (!trimmer.selection) return;
     trimmer.close();
+    trimmer.node.hidePopover();
     label();
     clips.forget();
   }
@@ -120,7 +131,8 @@ function setupApp() {
   function pressOutside(event) {
     if (event.button !== 0) return;
     const path = event.composedPath();
-    if (!path.includes(overlay) && !path.includes(findPlayer())) close();
+    const inside = [trimmer.node, button, findPlayer()];
+    if (!inside.some((node) => path.includes(node))) close();
   }
 
   // Ask the server for the clip. The trimmer stays open until it accepts.
@@ -203,7 +215,7 @@ function setupApp() {
   new IntersectionObserver(
     (changes) => {
       const { isIntersecting } = changes.at(-1);
-      overlay.classList.toggle("ytclip-corner", !isIntersecting);
+      trimmer.node.classList.toggle("ytclip-corner", !isIntersecting);
     },
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);

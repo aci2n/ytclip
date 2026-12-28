@@ -662,6 +662,33 @@ test("the trimmer is above the button while that is in view", async () => {
   await near("corner", 16, 20);
   await firefox.run(() => scrollTo(0, 0));
   await near("button", 0, 20);
+  // It is narrower where there is less space.
+  const sides = () =>
+    firefox.run(() => {
+      const trimmer = document.querySelector("#ytclip-trimmer");
+      const { left, width } = trimmer.getBoundingClientRect();
+      return [Math.round(left), Math.round(width)];
+    });
+  await becomes(sides, [120, 480]);
+  await firefox.run(() => (movie_player.style.width = "400px"));
+  await becomes(sides, [16, 344]);
+  await near("button", 0, 20);
+});
+
+test("the Tab key goes from the button to the trimmer", async () => {
+  await clickButton();
+  for (const fullscreen of [false, true]) {
+    if (fullscreen) {
+      await firefox.click(await find("#fullscreen"));
+      await firefox.wait(() =>
+        document.fullscreenElement?.querySelector("#ytclip-trimmer"),
+      );
+    }
+    await firefox.run(() => document.querySelector("#ytclip-button").focus());
+    await firefox.press("Tab");
+    const inside = () => document.activeElement.closest("#ytclip-trimmer");
+    assert.ok(await firefox.run(inside));
+  }
 });
 
 test("clips being made are counted, and listed above the trimmer", async () => {

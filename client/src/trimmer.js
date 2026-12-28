@@ -36,7 +36,7 @@ function createTrimmer(above, buttons, press) {
   );
   const node = element(
     "div",
-    { id: "ytclip-trimmer", hidden: true },
+    { id: "ytclip-trimmer", popover: "manual" },
     ...above,
     element("div", { id: "ytclip-bar" }, track, handle("start"), handle("end")),
     element(
@@ -193,7 +193,6 @@ function createTrimmer(above, buttons, press) {
     const page = currentPage();
     selection = { ...suggestRange(now, duration), page, duration };
     preview = createPreview(selection);
-    node.hidden = false;
     render();
   }
 
@@ -209,7 +208,6 @@ function createTrimmer(above, buttons, press) {
     preview = null;
     // Firefox would keep the focus in a hidden field and type the next key there.
     if (node.contains(document.activeElement)) document.activeElement.blur();
-    node.hidden = true;
   }
 
   return {

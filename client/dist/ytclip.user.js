@@ -384,8 +384,7 @@ const STYLES = `
   #ytclip-problem:empty,
   #ytclip-problem:not(:empty) ~ #ytclip-empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-refusal:empty,
-  #ytclip-trimmer[hidden] {
+  #ytclip-refusal:empty {
     display: none;
   }
 
@@ -406,53 +405,46 @@ const STYLES = `
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
-  #ytclip-overlay {
-    position: fixed;
-    left: 16px;
-    right: 16px;
-    bottom: 80px;
+  #ytclip-trimmer {
+    inset: auto 16px 80px max(16px, 100% - 496px);
     /* Only the default anchor is followed while the page scrolls. */
     position-anchor: --ytclip;
     position-visibility: always;
+    left: max(16px, anchor(right, calc(100% - 16px)) - 480px);
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    align-items: flex-end;
+    box-sizing: border-box;
+    width: auto;
+    margin: 0;
+    padding: 0 16px 16px;
+    overflow: clip;
+    border: 0;
+    border-radius: 20px;
+    background: rgb(28 28 28 / 90%);
     color: #f1f1f1;
     color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
-    pointer-events: none;
   }
 
-  #ytclip-overlay.ytclip-corner {
+  #ytclip-trimmer.ytclip-corner {
+    left: max(16px, 100% - 496px);
     right: 16px;
     bottom: 20px;
   }
 
-  #ytclip-overlay > #ytclip-button {
-    order: 1;
+  /* Without YouTube's controls, in the corner. */
+  #ytclip-button.ytclip-alone {
+    position: fixed;
+    right: 16px;
+    bottom: 20px;
+    z-index: 9999;
     width: 48px;
     height: 48px;
     border: 0;
     border-radius: 50%;
     background: #212121;
-    color: inherit;
+    color: #f1f1f1;
     cursor: pointer;
-    pointer-events: auto;
-  }
-
-  #ytclip-trimmer {
-    box-sizing: border-box;
-    width: 480px;
-    max-width: 100%;
-    padding: 0 16px 16px;
-    overflow: clip;
-    border-radius: 20px;
-    background: rgb(28 28 28 / 90%);
-    pointer-events: auto;
   }
 
   #ytclip-refusal {
@@ -891,7 +883,7 @@ function createTrimmer(above, buttons, press) {
   );
   const node = element(
     "div",
-    { id: "ytclip-trimmer", hidden: true },
+    { id: "ytclip-trimmer", popover: "manual" },
     ...above,
     element("div", { id: "ytclip-bar" }, track, handle("start"), handle("end")),
     element(
@@ -1048,7 +1040,6 @@ function createTrimmer(above, buttons, press) {
     const page = currentPage();
     selection = { ...suggestRange(now, duration), page, duration };
     preview = createPreview(selection);
-    node.hidden = false;
     render();
   }
 
@@ -1064,7 +1055,6 @@ function createTrimmer(above, buttons, press) {
     preview = null;
     // Firefox would keep the focus in a hidden field and type the next key there.
     if (node.contains(document.activeElement)) document.activeElement.blur();
-    node.hidden = true;
   }
 
   return {
@@ -1372,11 +1362,10 @@ function setupApp() {
     ],
     press,
   );
-  const overlay = element("div", { id: "ytclip-overlay" }, trimmer.node);
 
   // Moving a node that is already in place would interrupt clicks on it.
-  function place(node, parent, method) {
-    if (node.parentElement !== parent) parent[method](node);
+  function place(node, parent) {
+    if (node.parentElement !== parent) parent.prepend(node);
   }
 
   // Follow the page and the video.
@@ -1384,9 +1373,14 @@ function setupApp() {
     const video = currentPage() && findVideo();
     // Neither ads nor livestreams can be clipped.
     const playable = Number.isFinite(video?.duration) && !adPlaying();
+    const controls = findControls();
+    button.classList.toggle("ytclip-alone", !controls);
     // Only this element and its children are visible in fullscreen.
-    place(overlay, document.fullscreenElement ?? document.body, "append");
-    place(button, findControls() ?? overlay, "prepend");
+    const page = document.fullscreenElement ?? document.body;
+    place(button, controls ?? page);
+    place(trimmer.node, page);
+    // Moving it has hidden it.
+    if (trimmer.selection) show();
     button.hidden = !video;
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
@@ -1436,6 +1430,7 @@ function setupApp() {
     const { currentTime, duration } = findVideo();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
+    show();
     label();
     clips.load();
     cancelAnimationFrame(frame);
@@ -1443,9 +1438,15 @@ function setupApp() {
     prepareClip(location.href).catch(refuse);
   }
 
+  // The source makes the trimmer follow the button in the order of the Tab key.
+  function show() {
+    trimmer.node.showPopover({ source: button });
+  }
+
   function close() {
     if (!trimmer.selection) return;
     trimmer.close();
+    trimmer.node.hidePopover();
     label();
     clips.forget();
   }
@@ -1454,7 +1455,8 @@ function setupApp() {
   function pressOutside(event) {
     if (event.button !== 0) return;
     const path = event.composedPath();
-    if (!path.includes(overlay) && !path.includes(findPlayer())) close();
+    const inside = [trimmer.node, button, findPlayer()];
+    if (!inside.some((node) => path.includes(node))) close();
   }
 
   // Ask the server for the clip. The trimmer stays open until it accepts.
@@ -1537,7 +1539,7 @@ function setupApp() {
   new IntersectionObserver(
     (changes) => {
       const { isIntersecting } = changes.at(-1);
-      overlay.classList.toggle("ytclip-corner", !isIntersecting);
+      trimmer.node.classList.toggle("ytclip-corner", !isIntersecting);
     },
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);

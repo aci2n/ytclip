@@ -15,6 +15,7 @@ const KEYS = {
   Enter: "\uE007",
   Escape: "\uE00C",
   Shift: "\uE008",
+  Tab: "\uE004",
 };
 
 export async function launch() {

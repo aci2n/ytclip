@@ -30,8 +30,7 @@ const STYLES = `
   #ytclip-problem:empty,
   #ytclip-problem:not(:empty) ~ #ytclip-empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-refusal:empty,
-  #ytclip-trimmer[hidden] {
+  #ytclip-refusal:empty {
     display: none;
   }
 
@@ -52,53 +51,46 @@ const STYLES = `
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
-  #ytclip-overlay {
-    position: fixed;
-    left: 16px;
-    right: 16px;
-    bottom: 80px;
+  #ytclip-trimmer {
+    inset: auto 16px 80px max(16px, 100% - 496px);
     /* Only the default anchor is followed while the page scrolls. */
     position-anchor: --ytclip;
     position-visibility: always;
+    left: max(16px, anchor(right, calc(100% - 16px)) - 480px);
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    align-items: flex-end;
+    box-sizing: border-box;
+    width: auto;
+    margin: 0;
+    padding: 0 16px 16px;
+    overflow: clip;
+    border: 0;
+    border-radius: 20px;
+    background: rgb(28 28 28 / 90%);
     color: #f1f1f1;
     color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
-    pointer-events: none;
   }
 
-  #ytclip-overlay.ytclip-corner {
+  #ytclip-trimmer.ytclip-corner {
+    left: max(16px, 100% - 496px);
     right: 16px;
     bottom: 20px;
   }
 
-  #ytclip-overlay > #ytclip-button {
-    order: 1;
+  /* Without YouTube's controls, in the corner. */
+  #ytclip-button.ytclip-alone {
+    position: fixed;
+    right: 16px;
+    bottom: 20px;
+    z-index: 9999;
     width: 48px;
     height: 48px;
     border: 0;
     border-radius: 50%;
     background: #212121;
-    color: inherit;
+    color: #f1f1f1;
     cursor: pointer;
-    pointer-events: auto;
-  }
-
-  #ytclip-trimmer {
-    box-sizing: border-box;
-    width: 480px;
-    max-width: 100%;
-    padding: 0 16px 16px;
-    overflow: clip;
-    border-radius: 20px;
-    background: rgb(28 28 28 / 90%);
-    pointer-events: auto;
   }
 
   #ytclip-refusal {
