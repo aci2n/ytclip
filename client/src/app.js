@@ -16,9 +16,6 @@ function setupApp() {
     {
       id: "ytclip-button",
       className: BUTTON_CLASS,
-      title: "Clip (x)",
-      // Without this, the number on it would be its name.
-      ariaLabel: "Clip (x)",
       onclick: toggle,
     },
     icon(SCISSORS),
@@ -29,8 +26,15 @@ function setupApp() {
   const trimmer = createTrimmer(
     [clips.node, refusal],
     [
-      action({ id: "ytclip-clip-button", onclick: clip }, "Clip"),
-      action({ title: "Cancel (Esc)", onclick: close }, "Cancel"),
+      action(
+        {
+          id: "ytclip-clip-button",
+          title: "Make the clip and copy its link",
+          onclick: clip,
+        },
+        "Clip",
+      ),
+      action({ title: "Cancel (Esc or X)", onclick: close }, "Cancel"),
     ],
     press,
   );
@@ -54,6 +58,17 @@ function setupApp() {
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
     follow(event);
+    label();
+  }
+
+  // Say what the button does, or why it does nothing.
+  function label() {
+    const live = findVideo()?.duration === Infinity;
+    button.title = trimmer.selection ? "Close (X)" : "Clip (X)";
+    if (live) button.title = "Livestreams cannot be clipped";
+    if (adPlaying()) button.title = "Wait for the ad to end";
+    // Without this, the number on it would be its name.
+    button.ariaLabel = button.title;
   }
 
   // The trimmer belongs to one video, and closes when the user leaves that.
@@ -87,6 +102,7 @@ function setupApp() {
     const { currentTime, duration } = findVideo();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
+    label();
     clips.load();
     cancelAnimationFrame(frame);
     everyFrame();
@@ -96,6 +112,7 @@ function setupApp() {
   function close() {
     if (!trimmer.selection) return;
     trimmer.close();
+    label();
     clips.forget();
   }
 

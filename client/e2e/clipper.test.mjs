@@ -269,6 +269,17 @@ const type = async (index, text) => {
   await firefox.type(text);
 };
 
+/** Wait until this is the tooltip of the button, and its name. */
+const explains = (expected) =>
+  becomes(
+    () =>
+      firefox.run(() => {
+        const { title, ariaLabel } = document.querySelector("#ytclip-button");
+        return [title, ariaLabel];
+      }),
+    [expected, expected],
+  );
+
 const isAt = (seconds) =>
   becomes(() => firefox.run(() => video.currentTime), seconds);
 
@@ -280,7 +291,9 @@ const ranges = () =>
 
 test("the trimmer clips the current moment and copies the link", async () => {
   await seek(55.4);
+  await explains("Clip (X)");
   await clickButton();
+  await explains("Close (X)");
   await selects("0:35", "1:05", "30 s");
   await lists("No clips yet");
   // The video goes on from there.
@@ -289,6 +302,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
   // Another click only closes it.
   await clickButton();
   await selects();
+  await explains("Clip (X)");
   await clickButton();
   await click("Clip");
   await marks("1");
@@ -869,6 +883,7 @@ test("ads and livestreams cannot be clipped", async () => {
   await seek(30);
   const disabled = () => document.querySelector("#ytclip-button").disabled;
   assert.equal(await firefox.run(disabled), true);
+  await explains("Wait for the ad to end");
   for (const key of ["s", "e"]) await firefox.press(key);
   await click("Clip");
   await drag("end", -5);
@@ -887,6 +902,7 @@ test("ads and livestreams cannot be clipped", async () => {
   );
   await seek(51);
   assert.equal(await firefox.run(disabled), true);
+  await explains("Livestreams cannot be clipped");
   assert.deepEqual(ranges(), []);
 });
 
