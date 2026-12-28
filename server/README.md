@@ -21,7 +21,7 @@ make clean
 
 `make clean` deletes `server/target/`, preserving the committed userscript and downloaded dependency caches.
 
-`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. `make test-browser` tests the userscript in headless Firefox against a mock page and server; see [client development](../client/README.md#build-and-test). `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
+`make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests, each against its own new database, cleaning up after success or failure. `make test-browser` tests the userscript in headless Firefox against a mock page and server; see [client development](../client/README.md#build-and-test). `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 
 Create a development database, export `DATABASE_URL` and `PUBLIC_URL=http://127.0.0.1:8080`, then run:
 
