@@ -344,6 +344,15 @@ test("the handles move the ends and show their frames", async () => {
   await drag("start", -20);
   await selects("0:51", "1:41", "50 s");
   await isAt(51);
+  // They are easier to hit than they look.
+  const reach = await firefox.run(() => {
+    const { left, y, height } = document
+      .querySelector(".ytclip-start")
+      .getBoundingClientRect();
+    const hit = (x) => document.elementFromPoint(x, y + height / 2).className;
+    return [hit(left - 15), hit(left - 17)];
+  });
+  assert.deepEqual(reach, ["ytclip-handle ytclip-start", ""]);
   // The bar starts at 0:11.
   await draws(40, 90, 40);
   await seek(61);

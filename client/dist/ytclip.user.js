@@ -617,11 +617,11 @@ const STYLES = `
   }
 
   .ytclip-start::before {
-    left: -8px;
+    left: -16px;
   }
 
   .ytclip-end::before {
-    right: -8px;
+    right: -16px;
   }
 
   #ytclip-times {
