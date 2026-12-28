@@ -16,7 +16,7 @@ function createClips(button) {
     { id: "ytclip-list", ontoggle: () => list.open || forget() },
     element(
       "summary",
-      { title: "Recent clips", onmousedown: keepFocus, onclick: measure },
+      { title: "Recent clips", onmousedown: keepFocus },
       icon("M6 15 12 9 18 15"),
     ),
     unfinished,
@@ -28,8 +28,9 @@ function createClips(button) {
     badge.textContent = making.size || "";
   }
 
-  // The stylesheet cannot know how much space there is to expand.
-  function measure() {
+  // Keep the list in the window. The stylesheet cannot know how much space there
+  // is above the trimmer, which moves along when the page scrolls.
+  function fit() {
     const { bottom } = list.getBoundingClientRect();
     list.style.setProperty("--space", `${bottom}px`);
   }
@@ -129,5 +130,5 @@ function createClips(button) {
     count();
   }
 
-  return { list, load, follow, fail };
+  return { list, load, fit, follow, fail };
 }

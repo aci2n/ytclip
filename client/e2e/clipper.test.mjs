@@ -604,6 +604,13 @@ test("the list has the latest clips and what to do with them", async () => {
   await lists(...rows);
   // It expands upwards, so the pointer is still there to collapse it.
   assert.equal(await firefox.run(arrow), before);
+  // It stays in the window while the page scrolls.
+  const top = () =>
+    document.querySelector("#ytclip-trimmer").getBoundingClientRect().top;
+  const free = await firefox.run(top);
+  await firefox.run((free) => scrollTo(0, free + 40), free);
+  await becomes(async () => (await firefox.run(top)) >= 0, true);
+  await firefox.run(() => scrollTo(0, 0));
   const link = await firefox.run(() => {
     const { href, title } = document.querySelector("#ytclip-list a");
     return { href, title };
@@ -666,7 +673,8 @@ test("a video is never clipped with the times of the one before", async () => {
   await selects("1:11", "1:41", "30 s");
   // The address changes first. The times of the new video are not known yet.
   await firefox.run(() => history.pushState(null, "", "/watch?v=lmnopqrstuv"));
-  await click("Clip");
+  await selects();
+  await clickButton();
   await selects("1:11", "1:41", "30 s");
   await firefox.run(
     () =>

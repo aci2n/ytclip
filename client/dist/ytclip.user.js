@@ -661,7 +661,6 @@ function createTrimmer(clips, ...buttons) {
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
-  let frame;
 
   const track = element(
     "div",
@@ -882,15 +881,6 @@ function createTrimmer(clips, ...buttons) {
     return destination ?? YouTube.video().currentTime;
   }
 
-  // The video's events come only about four times a second, so look at every
-  // frame. Tabs in the background have none, where those events have to do.
-  function draw() {
-    update();
-    if (!selection) return;
-    if (matches()) place("--now", playhead());
-    frame = requestAnimationFrame(draw);
-  }
-
   function open(now, videoDuration) {
     // The clip must not end after the video, not even by a fraction.
     const duration = Math.floor(videoDuration * 1000) / 1000;
@@ -907,14 +897,19 @@ function createTrimmer(clips, ...buttons) {
     };
     node.hidden = false;
     render();
-    draw();
   }
 
-  // Follow the video, and pause it at the end of the clip.
+  // Follow the page and the video.
   function update(event) {
     if (!selection) return;
     if (YouTube.page() !== selection.page) return close();
     if (!matches()) return;
+    follow(event);
+    place("--now", playhead());
+  }
+
+  // Notice what the user does, and pause at the end of the clip.
+  function follow(event) {
     const { currentTime, seeking, paused } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { end, duration, held, position, resume } = selection;
@@ -945,7 +940,6 @@ function createTrimmer(clips, ...buttons) {
   }
 
   function close() {
-    cancelAnimationFrame(frame);
     selection = null;
     destination = null;
     node.hidden = true;
@@ -956,7 +950,7 @@ function createTrimmer(clips, ...buttons) {
   function leave() {
     if (!selection) return;
     if (matches()) {
-      update();
+      follow();
       const { position, resume, playing } = selection;
       if (Math.abs(position - resume) > GAP) jump(resume);
       if (playing) play();
@@ -996,7 +990,7 @@ function createClips(button) {
     { id: "ytclip-list", ontoggle: () => list.open || forget() },
     element(
       "summary",
-      { title: "Recent clips", onmousedown: keepFocus, onclick: measure },
+      { title: "Recent clips", onmousedown: keepFocus },
       icon("M6 15 12 9 18 15"),
     ),
     unfinished,
@@ -1008,8 +1002,9 @@ function createClips(button) {
     badge.textContent = making.size || "";
   }
 
-  // The stylesheet cannot know how much space there is to expand.
-  function measure() {
+  // Keep the list in the window. The stylesheet cannot know how much space there
+  // is above the trimmer, which moves along when the page scrolls.
+  function fit() {
     const { bottom } = list.getBoundingClientRect();
     list.style.setProperty("--space", `${bottom}px`);
   }
@@ -1109,7 +1104,7 @@ function createClips(button) {
     count();
   }
 
-  return { list, load, follow, fail };
+  return { list, load, fit, follow, fail };
 }
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
@@ -1117,6 +1112,7 @@ function createClips(button) {
 (() => {
   // Whether the server is being asked for a clip.
   let asking = false;
+  let frame;
 
   const scissors =
     "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
@@ -1182,7 +1178,17 @@ function createClips(button) {
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     clips.load();
+    cancelAnimationFrame(frame);
+    follow();
     ClipServer.prepare(location.href).catch(refuse);
+  }
+
+  // The video's events come only about four times a second, so look at every
+  // frame. Tabs in the background have none, where those events have to do.
+  function follow() {
+    trimmer.update();
+    clips.fit();
+    if (trimmer.selection) frame = requestAnimationFrame(follow);
   }
 
   // Ask the server for the clip. The trimmer stays open until it accepts.

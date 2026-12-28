@@ -16,7 +16,6 @@ function createTrimmer(clips, ...buttons) {
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
-  let frame;
 
   const track = element(
     "div",
@@ -237,15 +236,6 @@ function createTrimmer(clips, ...buttons) {
     return destination ?? YouTube.video().currentTime;
   }
 
-  // The video's events come only about four times a second, so look at every
-  // frame. Tabs in the background have none, where those events have to do.
-  function draw() {
-    update();
-    if (!selection) return;
-    if (matches()) place("--now", playhead());
-    frame = requestAnimationFrame(draw);
-  }
-
   function open(now, videoDuration) {
     // The clip must not end after the video, not even by a fraction.
     const duration = Math.floor(videoDuration * 1000) / 1000;
@@ -262,14 +252,19 @@ function createTrimmer(clips, ...buttons) {
     };
     node.hidden = false;
     render();
-    draw();
   }
 
-  // Follow the video, and pause it at the end of the clip.
+  // Follow the page and the video.
   function update(event) {
     if (!selection) return;
     if (YouTube.page() !== selection.page) return close();
     if (!matches()) return;
+    follow(event);
+    place("--now", playhead());
+  }
+
+  // Notice what the user does, and pause at the end of the clip.
+  function follow(event) {
     const { currentTime, seeking, paused } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { end, duration, held, position, resume } = selection;
@@ -300,7 +295,6 @@ function createTrimmer(clips, ...buttons) {
   }
 
   function close() {
-    cancelAnimationFrame(frame);
     selection = null;
     destination = null;
     node.hidden = true;
@@ -311,7 +305,7 @@ function createTrimmer(clips, ...buttons) {
   function leave() {
     if (!selection) return;
     if (matches()) {
-      update();
+      follow();
       const { position, resume, playing } = selection;
       if (Math.abs(position - resume) > GAP) jump(resume);
       if (playing) play();

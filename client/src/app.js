@@ -4,6 +4,7 @@
 (() => {
   // Whether the server is being asked for a clip.
   let asking = false;
+  let frame;
 
   const scissors =
     "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
@@ -69,7 +70,17 @@
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     clips.load();
+    cancelAnimationFrame(frame);
+    follow();
     ClipServer.prepare(location.href).catch(refuse);
+  }
+
+  // The video's events come only about four times a second, so look at every
+  // frame. Tabs in the background have none, where those events have to do.
+  function follow() {
+    trimmer.update();
+    clips.fit();
+    if (trimmer.selection) frame = requestAnimationFrame(follow);
   }
 
   // Ask the server for the clip. The trimmer stays open until it accepts.
