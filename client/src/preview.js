@@ -13,15 +13,13 @@ const GAP = 0.5;
 // change.
 function createPreview(selection) {
   const video = findVideo();
-  // Where the video is and whether it is paused, as far as this knows. After
-  // the end of the selection, this position pauses the video at once.
+  // Where the video is, as far as this knows. After the end of the selection,
+  // this position pauses the video at once.
   let position = -Infinity;
-  let { paused } = video;
-  // Whether changing an edge should play the video again.
-  let playing = !paused;
   // Where to go once the video has finished seeking.
   let destination = null;
-  let held = false;
+  // Whether to play the video after something was dragged.
+  let resume = false;
 
   // Whether the player still shows this video. The address changes before the
   // video, and ads play in the same element.
@@ -45,7 +43,6 @@ function createPreview(selection) {
     video.play().catch(() => {});
   }
 
-  // This is what the user wants, like with YouTube's own button.
   function toggle() {
     if (video.paused) play();
     else video.pause();
@@ -67,27 +64,23 @@ function createPreview(selection) {
 
   // Play the selection from its start.
   function start() {
-    paused = false;
     seek(selection.start);
     play();
   }
 
   // Pause for as long as something is dragged, to show the frame at each time.
   function hold() {
-    update();
-    held = true;
+    resume = !video.paused;
     video.pause();
   }
 
   function release() {
-    held = false;
-    if (!paused) play();
+    if (resume) play();
   }
 
-  // Go to the end that has changed or, to hear it, play what leads to it.
+  // Go to the end that has changed. If the video is playing, let the user hear
+  // what leads to it.
   function show(edge) {
-    // The video can have paused at the end of the selection.
-    if (playing && !held) play();
     const lead = edge === "end" && !video.paused ? LEAD : 0;
     seek(Math.max(selection.start, selection[edge] - lead));
   }
@@ -97,26 +90,16 @@ function createPreview(selection) {
     if (!matches()) return;
     const { currentTime, seeking } = video;
     if (destination !== null && !seeking) return jump(destination);
-    // The preview sets this before it plays or pauses. This was the user.
-    if (video.paused !== paused && !held) {
-      paused = video.paused;
-      playing = !paused;
-    }
     const before = position;
     position = currentTime;
     if (seeking || event?.type === "seeking") {
-      // Likewise, it sets the position before it jumps.
-      if (Math.abs(currentTime - before) > GAP) {
-        destination = null;
-      }
+      // The preview sets the position before it jumps. This was the user.
+      if (Math.abs(currentTime - before) > GAP) destination = null;
       return;
     }
     // The user can still play on from there, to look for another end.
     const last = Math.min(selection.end, selection.duration - MARGIN);
-    if (!video.paused && before <= last && currentTime > last) {
-      paused = true;
-      video.pause();
-    }
+    if (before <= last && currentTime > last) video.pause();
   }
 
   return {

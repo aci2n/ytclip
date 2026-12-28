@@ -40,7 +40,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 - While the clipper is open, the video pauses when it reaches the end of the clip, or just before its own end, where YouTube would play the next one. The user can play on from there or seek anywhere.
 - ▶ plays the clip from its start.
 - Dragging pauses the video and shows the frame at each time.
-- After a change, the video goes to the new start or end. If it was playing, or had paused at the end of the clip, it goes on from the start, or from 3 seconds before the new end.
+- After a change, the video goes to the new start or end. If it is playing, it goes on from the start, or from 3 seconds before the new end. If it is paused, it stays paused.
 
 ## Making a clip
 

@@ -400,11 +400,12 @@ test("handles pause a playing video, which then plays the change", async () => {
   await drag("start", 5);
   await selects("0:36", "0:51", "15 s");
   await firefox.wait(() => video.currentTime > 36 && video.currentTime < 38);
-  // So does one that has paused at the end of the clip.
+  // One that has paused at the end of the clip stays paused.
   await seek(50.7);
   await firefox.wait(() => video.paused);
   await drag("end", 5);
-  await firefox.wait(() => video.currentTime > 53 && video.currentTime < 55);
+  await isAt(56);
+  assert.equal(await firefox.run(() => video.paused), true);
 });
 
 test("times can be typed", async () => {
