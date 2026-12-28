@@ -99,7 +99,7 @@ function createPreview(selection) {
     }
     // The user can still play on from there, to look for another end.
     const last = Math.min(selection.end, selection.duration - MARGIN);
-    if (before <= last && currentTime > last) video.pause();
+    if (before < last && currentTime >= last) video.pause();
   }
 
   return {

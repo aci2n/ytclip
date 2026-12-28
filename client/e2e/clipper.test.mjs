@@ -406,6 +406,9 @@ test("handles pause a playing video, which then plays the change", async () => {
   await drag("end", 5);
   await isAt(56);
   assert.equal(await firefox.run(() => video.paused), true);
+  // The user can play on from there.
+  await firefox.run(() => video.play());
+  await firefox.wait(() => video.currentTime > 56.3);
 });
 
 test("times can be typed", async () => {
