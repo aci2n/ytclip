@@ -39,7 +39,7 @@ You only need to configure the key once. Keep it private.
 1. When something worth sharing has just happened, click the scissors or press **X**. This selects the last 30 seconds, and the video repeats them.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag, and plays the clip when you let go.
 3. Click **Clip**. If the 30 seconds were right from the beginning, clicking the scissors again is enough.
-4. The bottom-left corner of the window shows the progress. When the clip is done, its link is copied for you: just paste it. Click **Open** to see the clip's page, where anyone can play and download it and find the original video.
+4. The top of the page shows the progress, beside YouTube's own buttons. When the clip is done, its link is copied for you: just paste it. Click **Open** to see the clip's page, where anyone can play and download it and find the original video.
 
 YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or go to another part of the video. There are also shortcuts to choose the times:
 

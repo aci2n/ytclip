@@ -1,12 +1,21 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Example video - YouTube</title>
+<ytd-masthead>
+  <input id="search">
+  <div id="end" class="ytd-masthead"><button>Create</button></div>
+</ytd-masthead>
 <button id="fullscreen">Fullscreen</button>
-<input id="search">
 <div id="comment" contenteditable></div>
 <style>
   body {
     height: 3000px;
+  }
+
+  ytd-masthead,
+  #end {
+    display: flex;
+    justify-content: space-between;
   }
 
   #movie_player {

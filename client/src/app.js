@@ -41,25 +41,25 @@
   trimmer.node.prepend(recent.list, refusal);
   const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
   // The clips being made, then their links or errors.
-  const rows = element("div", { id: "ytclip-rows", role: "status" });
+  const chips = element("div", { id: "ytclip-chips", role: "status" });
 
-  function addRow(...children) {
-    const row = element("div", { className: "ytclip-row" }, ...children);
-    rows.append(row);
-    return row;
+  function addChip(...children) {
+    const chip = element("div", { className: "ytclip-chip" }, ...children);
+    chips.append(chip);
+    return chip;
   }
 
   // Remove a result once it has been in view for some seconds.
-  function expire(row, seconds = 8) {
-    if (seconds === 0) return row.remove();
-    const seen = !document.hidden && !rows.hidden;
-    setTimeout(() => expire(row, seen ? seconds - 1 : seconds), 1000);
+  function expire(chip, seconds = 8) {
+    if (seconds === 0) return chip.remove();
+    const seen = !document.hidden && !chips.hidden;
+    setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
   function refuse({ message }) {
     if (trimmer.selection) refusal.textContent = message;
     // The user has left the video in the meantime.
-    else expire(addRow(message));
+    else expire(addChip(message));
   }
 
   // Moving a node that is already in place would interrupt clicks on it.
@@ -77,8 +77,9 @@
     const { fullscreenElement } = document;
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
-    // Results must not cover the video, so they wait for the end of fullscreen.
-    rows.hidden = Boolean(fullscreenElement);
+    // The chips must not cover the video, so they wait for the end of fullscreen.
+    place(chips, YouTube.header() ?? document.body, "prepend");
+    chips.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
     trimmer.node.inert = button.disabled;
@@ -129,20 +130,20 @@
 
   // Show how a clip is made and copy its link.
   async function follow(id) {
-    const row = addRow("Clipping…");
+    const chip = addChip("Clipping…");
     try {
       const url = await ClipServer.finish(id, (progress) =>
-        row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
+        chip.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
-      row.replaceChildren("Link copied", link("Open", url));
+      chip.replaceChildren("Link copied", link("Open", url));
       // Another clip may have finished before its link was pasted.
-      const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
+      const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));
       recent.refresh();
     } catch (error) {
-      row.replaceChildren(error.message);
+      chip.replaceChildren(error.message);
     }
-    expire(row);
+    expire(chip);
   }
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -190,7 +191,6 @@
   GM_registerMenuCommand("Set API key", setKey);
   GM_registerMenuCommand("Set clip server", setServer);
   document.head.append(element("style", { textContent: ClipStyles }));
-  document.body.append(rows);
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);

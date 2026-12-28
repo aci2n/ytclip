@@ -32,7 +32,7 @@ The preview is YouTube's own player, so its controls play and pause it. Playing 
 
 CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there.
 
-The clips being made must not cover the video, so they are in the bottom-left corner of the window, where YouTube shows its own messages. YouTube leaves space for two rows below the video. In fullscreen there is none, so they stay hidden until it ends.
+The clips being made must not cover the video, which can fill the window in theater mode, so they are beside the buttons in YouTube's header. Where `src/youtube.js` cannot find that, they are in the bottom-left corner of the window. In fullscreen there is no place for them, so they stay hidden until it ends.
 
 When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a rejected key, which it forgets and asks for again. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the key's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
 

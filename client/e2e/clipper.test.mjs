@@ -130,9 +130,9 @@ const shows = (...expected) =>
   becomes(
     () =>
       firefox.run(() =>
-        [...document.querySelectorAll(".ytclip-row")]
-          .filter((row) => row.checkVisibility())
-          .map((row) => row.textContent),
+        [...document.querySelectorAll(".ytclip-chip")]
+          .filter((chip) => chip.checkVisibility())
+          .map((chip) => chip.textContent),
       ),
     expected,
   );
@@ -219,7 +219,7 @@ test("two clicks clip what was just played and copy the link", async () => {
   await shows("Link copiedOpen");
   const link = `${origin}/c/clip1`;
   assert.deepEqual(await firefox.run(() => copied), [link]);
-  const opens = () => document.querySelector(".ytclip-row a").href;
+  const opens = () => document.querySelector(".ytclip-chip a").href;
   assert.equal(await firefox.run(opens), link);
   await shows();
   assert.deepEqual(firefox.errors, []);
@@ -404,25 +404,22 @@ test("the trimmer is above the button while that is in view", async () => {
   await near("button", 0, 20);
 });
 
-test("clips are in the corner, where they do not cover the video", async () => {
-  for (const count of [1, 2, 3]) {
-    await firefox.press("x");
-    await firefox.press("x");
-    await shows(...Array(count).fill("Clipping 42%"));
-  }
-  const places = await firefox.run(() => {
+test("clips are in YouTube's header, where they do not cover the video", async () => {
+  await firefox.press("x");
+  await firefox.press("x");
+  await shows("Clipping 42%");
+  const place = () => {
+    const chips = document.querySelector("#ytclip-chips");
+    const { left, bottom } = chips.getBoundingClientRect();
     const { clientHeight } = document.documentElement;
-    return [...document.querySelectorAll(".ytclip-row")].map((row) => {
-      const { left, bottom } = row.getBoundingClientRect();
-      return [left > 16, clientHeight - bottom];
-    });
-  });
-  // The third one is beside the others, because a third row could reach it.
-  assert.deepEqual(places, [
-    [false, 64],
-    [false, 16],
-    [true, 64],
-  ]);
+    return [chips.parentElement.id, left, clientHeight - bottom];
+  };
+  const [parent] = await firefox.run(place);
+  assert.equal(parent, "end");
+  await firefox.run(() => document.querySelector("ytd-masthead").remove());
+  await seek(5);
+  await shows("Clipping 42%");
+  assert.deepEqual(await firefox.run(place), ["", 16, 16]);
 });
 
 test("links that finish together are copied together", async () => {

@@ -8,6 +8,8 @@ const YouTube = {
   buttonClass: "ytp-button",
   // Groups of buttons in the watch player's control bar, best first.
   buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
+  // The buttons at the top of every page.
+  headerButtons: "#end.ytd-masthead",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -50,13 +52,22 @@ const YouTube = {
       .replace(/ - YouTube$/, "");
   },
 
-  // The place for a button in the watch player's control bar, if it is visible.
+  // The first of these that is visible on the page.
+  visible(...selectors) {
+    const nodes = selectors.map((selector) => document.querySelector(selector));
+    return nodes.find((node) => node?.getClientRects().length > 0) ?? null;
+  },
+
+  // The place for a button in the watch player's control bar.
   controls() {
     if (!this.page().startsWith("watch:")) return null;
-    const groups = this.buttonGroups.map((group) =>
-      document.querySelector(`${this.player.watch} ${group}`),
-    );
-    return groups.find((group) => group?.getClientRects().length > 0) ?? null;
+    const { watch } = this.player;
+    return this.visible(...this.buttonGroups.map((group) => `${watch} ${group}`));
+  },
+
+  // The place for messages, which cannot cover the video there.
+  header() {
+    return this.visible(this.headerButtons);
   },
 
   // YouTube changes videos without loading the page. A new video loading is a

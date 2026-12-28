@@ -29,6 +29,8 @@ const YouTube = {
   buttonClass: "ytp-button",
   // Groups of buttons in the watch player's control bar, best first.
   buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
+  // The buttons at the top of every page.
+  headerButtons: "#end.ytd-masthead",
 
   // Identifies the video of a watch or Shorts page. Empty elsewhere.
   page() {
@@ -71,13 +73,22 @@ const YouTube = {
       .replace(/ - YouTube$/, "");
   },
 
-  // The place for a button in the watch player's control bar, if it is visible.
+  // The first of these that is visible on the page.
+  visible(...selectors) {
+    const nodes = selectors.map((selector) => document.querySelector(selector));
+    return nodes.find((node) => node?.getClientRects().length > 0) ?? null;
+  },
+
+  // The place for a button in the watch player's control bar.
   controls() {
     if (!this.page().startsWith("watch:")) return null;
-    const groups = this.buttonGroups.map((group) =>
-      document.querySelector(`${this.player.watch} ${group}`),
-    );
-    return groups.find((group) => group?.getClientRects().length > 0) ?? null;
+    const { watch } = this.player;
+    return this.visible(...this.buttonGroups.map((group) => `${watch} ${group}`));
+  },
+
+  // The place for messages, which cannot cover the video there.
+  header() {
+    return this.visible(this.headerButtons);
   },
 
   // YouTube changes videos without loading the page. A new video loading is a
@@ -287,18 +298,15 @@ const ClipStyles = `
   #ytclip-button[hidden],
   #ytclip-recent[hidden],
   #ytclip-refusal:empty,
-  #ytclip-rows[hidden],
+  #ytclip-chips[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
   #ytclip-bubble,
-  #ytclip-rows {
-    position: fixed;
+  #ytclip-chips {
     z-index: 9999;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
     color: #f1f1f1;
     color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
@@ -306,6 +314,7 @@ const ClipStyles = `
 
   /* Above the button. Without it, or in old browsers, near the corner. */
   #ytclip-bubble {
+    position: fixed;
     left: 16px;
     right: 16px;
     bottom: 80px;
@@ -314,6 +323,8 @@ const ClipStyles = `
     position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
+    flex-direction: column;
+    gap: 8px;
     align-items: flex-end;
     pointer-events: none;
   }
@@ -350,27 +361,30 @@ const ClipStyles = `
     color: #ff8a80;
   }
 
-  /* Below the video, where YouTube says that a link was copied. Theater mode
-     has space for two rows, so the next ones go beside them. */
-  #ytclip-rows {
-    left: 16px;
-    bottom: 16px;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    max-height: 90px;
+  /* Beside the buttons in YouTube's header, whose search box can shrink. */
+  #ytclip-chips,
+  .ytclip-chip {
+    flex: none;
   }
 
-  .ytclip-row {
+  /* Without that header. */
+  body > #ytclip-chips {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+  }
+
+  .ytclip-chip {
     display: flex;
     align-items: center;
     gap: 4px;
     box-sizing: border-box;
-    min-height: 40px;
-    max-width: 400px;
-    padding: 6px 16px;
-    border-radius: 20px;
+    min-height: 36px;
+    max-width: min(400px, 40vw);
+    margin-right: 8px;
+    padding: 4px 16px;
+    border-radius: 18px;
     background: #282828;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 40%);
   }
 
   /* About four clips. */
@@ -509,7 +523,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button,
-  .ytclip-row a {
+  .ytclip-chip a {
     flex: none;
     padding: 6px 10px;
     border: 0;
@@ -521,14 +535,14 @@ const ClipStyles = `
     cursor: pointer;
   }
 
-  .ytclip-row a {
+  .ytclip-chip a {
     margin-right: -10px;
     color: #3ea6ff;
   }
 
   #ytclip-trimmer button:hover,
   #ytclip-recent-button[aria-expanded="true"],
-  .ytclip-row a:hover {
+  .ytclip-chip a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
@@ -931,25 +945,25 @@ function createRecent() {
   trimmer.node.prepend(recent.list, refusal);
   const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
   // The clips being made, then their links or errors.
-  const rows = element("div", { id: "ytclip-rows", role: "status" });
+  const chips = element("div", { id: "ytclip-chips", role: "status" });
 
-  function addRow(...children) {
-    const row = element("div", { className: "ytclip-row" }, ...children);
-    rows.append(row);
-    return row;
+  function addChip(...children) {
+    const chip = element("div", { className: "ytclip-chip" }, ...children);
+    chips.append(chip);
+    return chip;
   }
 
   // Remove a result once it has been in view for some seconds.
-  function expire(row, seconds = 8) {
-    if (seconds === 0) return row.remove();
-    const seen = !document.hidden && !rows.hidden;
-    setTimeout(() => expire(row, seen ? seconds - 1 : seconds), 1000);
+  function expire(chip, seconds = 8) {
+    if (seconds === 0) return chip.remove();
+    const seen = !document.hidden && !chips.hidden;
+    setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
   function refuse({ message }) {
     if (trimmer.selection) refusal.textContent = message;
     // The user has left the video in the meantime.
-    else expire(addRow(message));
+    else expire(addChip(message));
   }
 
   // Moving a node that is already in place would interrupt clicks on it.
@@ -967,8 +981,9 @@ function createRecent() {
     const { fullscreenElement } = document;
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
-    // Results must not cover the video, so they wait for the end of fullscreen.
-    rows.hidden = Boolean(fullscreenElement);
+    // The chips must not cover the video, so they wait for the end of fullscreen.
+    place(chips, YouTube.header() ?? document.body, "prepend");
+    chips.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
     trimmer.node.inert = button.disabled;
@@ -1019,20 +1034,20 @@ function createRecent() {
 
   // Show how a clip is made and copy its link.
   async function follow(id) {
-    const row = addRow("Clipping…");
+    const chip = addChip("Clipping…");
     try {
       const url = await ClipServer.finish(id, (progress) =>
-        row.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
+        chip.replaceChildren(`Clipping ${progress.toFixed(0)}%`),
       );
-      row.replaceChildren("Link copied", link("Open", url));
+      chip.replaceChildren("Link copied", link("Open", url));
       // Another clip may have finished before its link was pasted.
-      const links = [...rows.querySelectorAll("a")].map(({ href }) => href);
+      const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
       GM_setClipboard(links.join("\n"));
       recent.refresh();
     } catch (error) {
-      row.replaceChildren(error.message);
+      chip.replaceChildren(error.message);
     }
-    expire(row);
+    expire(chip);
   }
 
   // Credentials use native dialogs, which YouTube's page cannot read.
@@ -1080,7 +1095,6 @@ function createRecent() {
   GM_registerMenuCommand("Set API key", setKey);
   GM_registerMenuCommand("Set clip server", setServer);
   document.head.append(element("style", { textContent: ClipStyles }));
-  document.body.append(rows);
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);

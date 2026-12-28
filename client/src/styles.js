@@ -25,18 +25,15 @@ const ClipStyles = `
   #ytclip-button[hidden],
   #ytclip-recent[hidden],
   #ytclip-refusal:empty,
-  #ytclip-rows[hidden],
+  #ytclip-chips[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
   #ytclip-bubble,
-  #ytclip-rows {
-    position: fixed;
+  #ytclip-chips {
     z-index: 9999;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
     color: #f1f1f1;
     color-scheme: dark;
     font: 14px Roboto, Arial, sans-serif;
@@ -44,6 +41,7 @@ const ClipStyles = `
 
   /* Above the button. Without it, or in old browsers, near the corner. */
   #ytclip-bubble {
+    position: fixed;
     left: 16px;
     right: 16px;
     bottom: 80px;
@@ -52,6 +50,8 @@ const ClipStyles = `
     position-visibility: always;
     right: anchor(right, 16px);
     bottom: calc(anchor(top, 0px) + 20px);
+    flex-direction: column;
+    gap: 8px;
     align-items: flex-end;
     pointer-events: none;
   }
@@ -88,27 +88,30 @@ const ClipStyles = `
     color: #ff8a80;
   }
 
-  /* Below the video, where YouTube says that a link was copied. Theater mode
-     has space for two rows, so the next ones go beside them. */
-  #ytclip-rows {
-    left: 16px;
-    bottom: 16px;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    max-height: 90px;
+  /* Beside the buttons in YouTube's header, whose search box can shrink. */
+  #ytclip-chips,
+  .ytclip-chip {
+    flex: none;
   }
 
-  .ytclip-row {
+  /* Without that header. */
+  body > #ytclip-chips {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+  }
+
+  .ytclip-chip {
     display: flex;
     align-items: center;
     gap: 4px;
     box-sizing: border-box;
-    min-height: 40px;
-    max-width: 400px;
-    padding: 6px 16px;
-    border-radius: 20px;
+    min-height: 36px;
+    max-width: min(400px, 40vw);
+    margin-right: 8px;
+    padding: 4px 16px;
+    border-radius: 18px;
     background: #282828;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 40%);
   }
 
   /* About four clips. */
@@ -247,7 +250,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button,
-  .ytclip-row a {
+  .ytclip-chip a {
     flex: none;
     padding: 6px 10px;
     border: 0;
@@ -259,14 +262,14 @@ const ClipStyles = `
     cursor: pointer;
   }
 
-  .ytclip-row a {
+  .ytclip-chip a {
     margin-right: -10px;
     color: #3ea6ff;
   }
 
   #ytclip-trimmer button:hover,
   #ytclip-recent-button[aria-expanded="true"],
-  .ytclip-row a:hover {
+  .ytclip-chip a:hover {
     background: rgb(255 255 255 / 15%);
   }
 
