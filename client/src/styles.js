@@ -216,8 +216,6 @@ const ClipStyles = `
     left: var(--now);
     width: 2px;
     background: #fff;
-    /* The position changes in steps. */
-    transition: left 0.2s ease-out;
   }
 
   .ytclip-handle {

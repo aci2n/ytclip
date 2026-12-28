@@ -486,8 +486,6 @@ const ClipStyles = `
     left: var(--now);
     width: 2px;
     background: #fff;
-    /* The position changes in steps. */
-    transition: left 0.2s ease-out;
   }
 
   .ytclip-handle {
@@ -643,6 +641,7 @@ function createTrimmer(...buttons) {
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
+  let frame;
 
   const track = element(
     "div",
@@ -816,12 +815,21 @@ function createTrimmer(...buttons) {
     if (!held) selection.view = ClipRange.view(selection, duration, view);
     place("--start", start);
     place("--end", end);
-    place("--now", YouTube.video().currentTime);
     fields.start.value = ClipRange.format(start);
     fields.end.value = ClipRange.format(end);
     const seconds = ClipRange.round(end - start);
     const full = seconds === ClipRange.longest ? " max" : "";
     length.textContent = `${seconds} s${full}`;
+  }
+
+  // Show where the video is, or is about to go. Its events come only about four
+  // times a second, so look at every frame.
+  function draw() {
+    const video = YouTube.video();
+    if (video && !YouTube.adPlaying()) {
+      place("--now", destination ?? video.currentTime);
+    }
+    frame = requestAnimationFrame(draw);
   }
 
   function open(now, videoDuration) {
@@ -837,6 +845,7 @@ function createTrimmer(...buttons) {
     };
     node.hidden = false;
     render();
+    draw();
   }
 
   // Follow the playback position, and start over at the end of the clip.
@@ -846,7 +855,6 @@ function createTrimmer(...buttons) {
     if (destination !== null && !seeking) return jump(destination);
     const { start, end, duration, position, resume } = selection;
     selection.position = currentTime;
-    place("--now", currentTime);
     if (seeking || event?.type === "seeking") {
       // The preview sets the position before it jumps. This was the user.
       const jumped = Math.abs(currentTime - position) > GAP;
@@ -867,6 +875,7 @@ function createTrimmer(...buttons) {
   }
 
   function close() {
+    cancelAnimationFrame(frame);
     selection = null;
     destination = null;
     node.hidden = true;
