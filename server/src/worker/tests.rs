@@ -24,7 +24,7 @@ fn arguments_keep_safety_filters() {
     assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
-pub(crate) async fn test_queue(pool: PgPool, key: Uuid, other: Uuid) {
+pub(crate) async fn test_queue(pool: PgPool, account: Uuid, other: Uuid) {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     tokio::fs::create_dir(&root).await.unwrap();
@@ -130,12 +130,12 @@ esac
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,account_id)
         VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running', $2)
         "#,
     )
     .bind(stale)
-    .bind(key)
+    .bind(account)
     .execute(&pool)
     .await
     .unwrap();
@@ -144,17 +144,17 @@ esac
         .execute(&pool)
         .await
         .unwrap();
-    // Keys take turns, however many jobs one of them queues first.
-    let queued = [key, key, key, other, other].map(|key| (Uuid::new_v4(), key));
-    for (minute, (id, key)) in queued.iter().enumerate() {
+    // Accounts take turns, however many jobs one of them queues first.
+    let queued = [account, account, account, other, other].map(|account| (Uuid::new_v4(), account));
+    for (minute, (id, account)) in queued.iter().enumerate() {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,created_at)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,created_at)
             VALUES ($1, '', 0, 1000, 'video', $2, now() + make_interval(mins => $3))
             "#,
         )
         .bind(id)
-        .bind(key)
+        .bind(account)
         .bind(minute as i32)
         .execute(&pool)
         .await
@@ -173,49 +173,49 @@ esac
     for mode in ["video", "audio"] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
             VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2, $3)
             "#,
         )
         .bind(Uuid::new_v4())
         .bind(mode)
-        .bind(key)
+        .bind(account)
         .execute(&pool)
         .await
         .unwrap();
     }
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
         VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video', $2)
         "#,
     )
     .bind(Uuid::new_v4())
-    .bind(key)
+    .bind(account)
     .execute(&pool)
     .await
     .unwrap();
     let rejected = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
         VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video', $2)
         "#,
     )
     .bind(rejected)
-    .bind(key)
+    .bind(account)
     .execute(&pool)
     .await
     .unwrap();
     let cancelled = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at,key_id)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at,account_id)
         VALUES ($1,'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour', $2)
         "#,
     )
     .bind(cancelled)
-    .bind(key)
+    .bind(account)
     .execute(&pool)
     .await
     .unwrap();
@@ -227,17 +227,17 @@ esac
         "https://youtu.be/refuserefus",
         "https://youtu.be/streamended",
     ] {
-        assert!(lookups.prepare(key, url));
+        assert!(lookups.prepare(account, url));
         lookups.saved(url).await.unwrap();
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
             VALUES ($1, $2, 0, 1000, 'video', $3)
             "#,
         )
         .bind(Uuid::new_v4())
         .bind(url)
-        .bind(key)
+        .bind(account)
         .execute(&pool)
         .await
         .unwrap();
@@ -309,10 +309,10 @@ esac
         // An idle worker starts a new job at once when told about it.
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'failfailfai',0,1,'video',$2)",
+            "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'failfailfai',0,1,'video',$2)",
         )
         .bind(id)
-        .bind(key)
+        .bind(account)
         .execute(&pool)
         .await
         .unwrap();

@@ -1,3 +1,4 @@
+mod accounts;
 mod api;
 mod auth;
 mod config;
@@ -37,6 +38,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!().run(&pool).await?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "account") {
+        return accounts::admin(&pool, &args[1..]).await;
+    }
     if args.first().is_some_and(|a| a == "key") {
         return auth::admin(&pool, &args[1..]).await;
     }

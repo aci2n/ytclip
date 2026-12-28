@@ -21,7 +21,7 @@ function setupInvite() {
     if (valid()) {
       status.textContent = "Click Activate invite to configure ytclip automatically.";
     } else if (code()) {
-      status.textContent = "This invitation link is invalid. Request a new link from your administrator.";
+      status.textContent = "This invitation link is invalid. Get a new one from your administrator or another device.";
     } else if (configured) {
       status.textContent = "ytclip is configured for this server.";
       button.hidden = true;
@@ -36,7 +36,7 @@ function setupInvite() {
     if (
       getKey() &&
       !confirm(
-        `Activate the invite from ${origin}? This replaces your existing ytclip API key and server settings. Save your old key from the userscript menu on YouTube first if you still need to manage its clips.`,
+        `Activate the invite from ${origin}? If this browser uses another ytclip account, you can then only manage the clips of that account on its other devices.`,
       )
     ) return;
     const invite = code();
@@ -47,7 +47,7 @@ function setupInvite() {
       await redeemInvite(origin, invite);
     } catch (error) {
       const advice = error.status === 404 || error.status === 410
-        ? "Request a new invitation from your administrator."
+        ? "Get a new link from your administrator or another device."
         : "Try again.";
       status.textContent = `${error.message}. ${advice}`;
       busy = false;

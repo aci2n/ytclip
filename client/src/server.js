@@ -1,18 +1,12 @@
-// The clip server and the API key for it, both kept by the userscript manager.
-const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
-
-// Store the server and its key together so simultaneous settings changes in
-// different tabs cannot associate one server's key with another origin.
+// The clip server and this device's API key for it, which come from an invite.
+// Both are kept by the userscript manager, and stored together so that changes
+// in different tabs cannot associate one server's key with another origin.
 function getCredentials() {
-  return GM_getValue("credentials", { origin: DEFAULT_SERVER, key: "" });
+  return GM_getValue("credentials", { origin: "", key: "" });
 }
 
 function getKey() {
   return getCredentials().key;
-}
-
-function setKey(key) {
-  GM_setValue("credentials", { origin: getServer(), key: key.trim() });
 }
 
 function getServer() {
@@ -27,12 +21,6 @@ function validateOrigin(value) {
     throw Error("Use an HTTPS origin, or HTTP on loopback");
   }
   return origin;
-}
-
-function setServer(value) {
-  const origin = validateOrigin(value);
-  if (origin === getServer()) return;
-  GM_setValue("credentials", { origin, key: "" });
 }
 
 // The key for an invite, saved before the server knows it. If its answer gets
@@ -82,9 +70,14 @@ async function redeemInvite(origin, code) {
   GM_setValue("invite", null);
 }
 
+const NO_KEY = "Open an invite link to set up ytclip";
+
 function request(method, path, data) {
   return new Promise((resolve, reject) => {
     const { origin, key } = getCredentials();
+    const refuse = (message, status) =>
+      reject(Object.assign(Error(message), { status }));
+    if (!key) return refuse(NO_KEY, 401);
     GM_xmlhttpRequest({
       method,
       url: origin + path,
@@ -108,9 +101,9 @@ function request(method, path, data) {
           if (key === current.key && origin === current.origin) {
             GM_setValue("credentials", { origin, key: "" });
           }
+          return refuse(NO_KEY, status);
         }
-        const message = body?.error ?? `Server error (HTTP ${status})`;
-        reject(Object.assign(Error(message), { status }));
+        refuse(body?.error ?? `Server error (HTTP ${status})`, status);
       },
       onerror: () => reject(Error("Network error")),
       ontimeout: () => reject(Error("Request timed out")),
@@ -118,10 +111,16 @@ function request(method, path, data) {
   });
 }
 
-// The latest clips of the key, including those that are not finished.
+// The latest clips of the account, including those that are not finished.
 async function listClips() {
   const { jobs } = await request("GET", "/api/jobs?limit=100");
   return jobs;
+}
+
+// A link that lets another device use this account.
+async function createDeviceLink() {
+  const { url } = await request("POST", "/api/invites");
+  return url;
 }
 
 function deleteClip(id) {

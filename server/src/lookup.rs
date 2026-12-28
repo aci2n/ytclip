@@ -41,7 +41,7 @@ struct Entry {
 struct State {
     /// By video URL.
     entries: HashMap<String, Entry>,
-    /// The advance lookups of each key in the last hour.
+    /// The advance lookups of each account in the last hour.
     recent: Vec<(Uuid, Instant)>,
 }
 
@@ -71,24 +71,28 @@ impl Lookups {
         }))
     }
 
-    /// Start looking up a video that `key` may clip soon. Returns false if there
+    /// Start looking up a video that `account` may clip soon. Returns false if there
     /// are too many lookups.
-    pub fn prepare(&self, key: Uuid, url: &str) -> bool {
+    pub fn prepare(&self, account: Uuid, url: &str) -> bool {
         let mut state = self.0.state.lock().unwrap();
         state.remove_outdated();
         if state.entries.contains_key(url) {
             return true;
         }
-        let used = state.recent.iter().filter(|(user, _)| *user == key).count();
+        let used = state
+            .recent
+            .iter()
+            .filter(|(user, _)| *user == account)
+            .count();
         let unfinished = state
             .entries
             .values()
             .filter(|entry| entry.outcome.borrow().is_none())
             .count();
-        if used >= self.0.config.key_lookups_per_hour || unfinished >= MAX_UNFINISHED {
+        if used >= self.0.config.account_lookups_per_hour || unfinished >= MAX_UNFINISHED {
             return false;
         }
-        state.recent.push((key, Instant::now()));
+        state.recent.push((account, Instant::now()));
         self.start(&mut state, url);
         true
     }

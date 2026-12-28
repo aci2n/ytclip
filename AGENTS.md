@@ -9,8 +9,8 @@ Run make test and make check for relevant changes, and make test-browser for use
 Keep browser tests few and fast: make test-browser runs the userscript in headless Firefox against a mock page and server, without dependencies. Never contact YouTube in automated tests.
 Commit cohesive, verified changes atomically. Obtain independent subagent reviews after every three implementation steps and address findings.
 Never log database passwords or introduce authentication without a requirement.
-Creation now requires issued API keys with per-key quotas (user-approved clarification).
-Everything under /c is public and shareable through UUID v4 URLs; all endpoints under /api require an API key except /api/invites, whose endpoints require an invite code. The /invite guide is public. Share pages show the source video; never expose key details under /c.
+Accounts own clips and quotas; each device has its own API key, added through an invite. Never copy keys between devices.
+Everything under /c is public and shareable through UUID v4 URLs; all endpoints under /api require an API key except /api/invites/redeem, which requires an invite code. The /invite guide is public. Share pages show the source video; never expose account or key details under /c.
 HTTP byte-range support must retain bounded chunk reads and hold concurrency permits until response-body drop.
 
 Construct the userscript UI with DOM APIs (`createElement`, `append`, `textContent`). YouTube enforces Trusted Types and rejects HTML injection sinks such as `innerHTML`.

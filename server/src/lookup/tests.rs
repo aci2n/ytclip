@@ -25,10 +25,10 @@ fn runs(root: &Path) -> usize {
 #[tokio::test]
 async fn results_are_shared_and_replaceable() {
     let (lookups, root) = setup("sleep 0.2; echo info", Config::default());
-    let key = Uuid::new_v4();
+    let account = Uuid::new_v4();
     assert!(lookups.saved(URL).await.is_none());
-    assert!(lookups.prepare(key, URL));
-    assert!(lookups.prepare(key, URL));
+    assert!(lookups.prepare(account, URL));
+    assert!(lookups.prepare(account, URL));
     // This waits for the unfinished lookup.
     let info = lookups.saved(URL).await.unwrap();
     assert_eq!(info.json, "info\n");
@@ -55,7 +55,7 @@ async fn failures_are_not_kept() {
 #[tokio::test]
 async fn advance_lookups_are_limited() {
     let config = Config {
-        key_lookups_per_hour: 2,
+        account_lookups_per_hour: 2,
         ..Config::default()
     };
     let (lookups, root) = setup("sleep 0.1", config);

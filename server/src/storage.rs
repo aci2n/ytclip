@@ -21,9 +21,9 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
     let published = sqlx::query(
         r#"
         WITH job AS (DELETE FROM jobs WHERE id = $1 RETURNING *)
-        INSERT INTO clips(id, key_id, url, start_ms, end_ms, mode, title, created_at,
+        INSERT INTO clips(id, account_id, url, start_ms, end_ms, mode, title, created_at,
                           bytes, thumbnail)
-        SELECT id, key_id, url, start_ms, end_ms, mode, title, created_at, $2, $3
+        SELECT id, account_id, url, start_ms, end_ms, mode, title, created_at, $2, $3
         FROM job
         "#,
     )
@@ -52,7 +52,7 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
             .await?;
     }
     let deleted = make_room(&mut tx, limit).await?;
-    // Only possible when the clip exceeds its key's equal share.
+    // Only possible when the clip exceeds its account's equal share.
     let kept: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM clips WHERE id = $1)")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -76,9 +76,10 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
 
 /// Delete clips until the rest fit in `limit` bytes.
 ///
-/// Keys whose clips were all created and last viewed over 90 days ago go first, then those of the keys that store
-/// the most. Each key keeps its most recently viewed clips. A key in use never
-/// loses clips that fit in an equal share of the storage.
+/// Accounts whose clips were all created and last viewed over 90 days ago go
+/// first, then those that store the most. Each account keeps its most recently
+/// viewed clips. An account in use never loses clips that fit in an equal share
+/// of the storage.
 pub async fn make_room(tx: &mut PgConnection, limit: i64) -> Result<u64, sqlx::Error> {
     // Clips published at the same time must see each other.
     sqlx::query("SELECT pg_advisory_xact_lock(789633)")
@@ -86,18 +87,18 @@ pub async fn make_room(tx: &mut PgConnection, limit: i64) -> Result<u64, sqlx::E
         .await?;
     let deleted = sqlx::query(
         r#"
-        WITH per_key AS (
+        WITH per_account AS (
             SELECT id, bytes,
-                   max(last_viewed_at) OVER (PARTITION BY key_id)
+                   max(last_viewed_at) OVER (PARTITION BY account_id)
                        < now() - INTERVAL '90 days' AS inactive,
-                   -- What the key needs to keep this clip and those viewed later.
+                   -- What the account needs to keep this clip and those viewed later.
                    sum(bytes) OVER (
-                       PARTITION BY key_id ORDER BY last_viewed_at DESC, id
-                   ) AS key_total
+                       PARTITION BY account_id ORDER BY last_viewed_at DESC, id
+                   ) AS account_total
             FROM clips
         ), ranked AS (
-            SELECT id, sum(bytes) OVER (ORDER BY inactive, key_total, id) AS total
-            FROM per_key
+            SELECT id, sum(bytes) OVER (ORDER BY inactive, account_total, id) AS total
+            FROM per_account
         )
         DELETE FROM clips
         USING ranked

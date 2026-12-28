@@ -1,9 +1,13 @@
-use crate::api::{error, internal, too_many, ApiError, ApiResult, App};
+use crate::{
+    accounts,
+    api::{error, internal, too_many, ApiError, ApiResult, App},
+};
 use axum::{
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
     response::IntoResponse,
 };
+use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use std::time::Duration;
@@ -20,16 +24,16 @@ pub fn valid_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Store a key, of which the database only keeps the digest.
+/// Add a key to an account. The database only keeps its digest.
 pub async fn issue(
     connection: &mut PgConnection,
-    name: &str,
+    account: Uuid,
     token: &str,
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO api_keys(id,account_id,digest) VALUES ($1,$2,$3)")
         .bind(id)
-        .bind(name)
+        .bind(account)
         .bind(digest(token))
         .execute(connection)
         .await?;
@@ -37,82 +41,91 @@ pub async fn issue(
 }
 
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let usage = "usage: ytclip key issue (NAME | --account UUID) | key list | key revoke UUID";
     match args.first().map(String::as_str) {
         Some("issue") => {
-            let name = args.get(1).ok_or("key issue requires a name")?;
-            let token = generate_token();
-            let id = issue(&mut *pool.acquire().await?, name, &token).await?;
-            println!("ID: {id}\nAPI key (save now): {token}");
-        }
-        Some("revoke") => {
-            let id: Uuid = args.get(1).ok_or("key revoke requires UUID")?.parse()?;
-            let result = sqlx::query("UPDATE api_keys SET revoked=true WHERE id=$1")
-                .bind(id)
-                .execute(pool)
-                .await?;
-            if result.rows_affected() == 0 {
-                return Err("key not found".into());
+            let mut tx = pool.begin().await?;
+            let (account, name, rest) = accounts::from_args(&mut tx, &args[1..]).await?;
+            if !rest.is_empty() {
+                return Err(usage.into());
             }
-            println!("Revoked {id}");
+            let token = generate_token();
+            let id = issue(&mut tx, account, &token).await?;
+            tx.commit().await?;
+            println!("Account: {account} ({name})\nID: {id}\nAPI key (save now): {token}");
         }
-        Some("list") => {
+        Some("revoke") if args.len() == 2 => {
+            let id: Uuid = args[1].parse()?;
+            let account = sqlx::query_scalar("SELECT account_id FROM api_keys WHERE id = $1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+                .ok_or("key not found")?;
+            accounts::revoke(pool, account, Some(id)).await?;
+            println!("Revoked key {id} and unused invites of its account");
+        }
+        Some("list") if args.len() == 1 => {
             let keys = sqlx::query(
                 r#"
-                SELECT id, name, revoked,
-                       COALESCE(submitted, 0) AS submitted,
-                       COALESCE(seconds, 0) AS seconds,
-                       COALESCE(stored, 0) AS stored,
-                       COALESCE(megabytes, 0) AS megabytes
+                SELECT api_keys.id, account_id, api_keys.created_at, revoked, name
                 FROM api_keys
-                LEFT JOIN (
-                    SELECT key_id, count(*) AS submitted,
-                           sum(duration_ms)::bigint / 1000 AS seconds
-                    FROM submissions
-                    WHERE created_at > now() - INTERVAL '24 hours'
-                    GROUP BY key_id
-                ) recent ON recent.key_id = id
-                LEFT JOIN (
-                    SELECT key_id, count(*) AS stored,
-                           (sum(bytes) / 1000000)::float8 AS megabytes
-                    FROM clips
-                    GROUP BY key_id
-                ) storage ON storage.key_id = id
-                ORDER BY name, id
+                JOIN accounts ON accounts.id = account_id
+                ORDER BY name, account_id, api_keys.created_at
                 "#,
             )
             .fetch_all(pool)
             .await?;
             println!(
-                "{:36}  STATUS   CLIPS/24H  SECONDS/24H  STORED  STORED MB  NAME",
-                "ID"
+                "{:36}  STATUS   {:20}  {:36}  NAME",
+                "ID", "CREATED (UTC)", "ACCOUNT ID"
             );
             for key in keys {
                 println!(
-                    "{}  {:7}  {:9}  {:11}  {:6}  {:9.1}  {}",
+                    "{}  {:7}  {}  {}  {}",
                     key.get::<Uuid, _>("id"),
                     if key.get("revoked") {
                         "revoked"
                     } else {
                         "active"
                     },
-                    key.get::<i64, _>("submitted"),
-                    key.get::<i64, _>("seconds"),
-                    key.get::<i64, _>("stored"),
-                    key.get::<f64, _>("megabytes"),
+                    key.get::<DateTime<Utc>, _>("created_at")
+                        .format("%Y-%m-%d %H:%M:%SZ"),
+                    key.get::<Uuid, _>("account_id"),
                     key.get::<String, _>("name"),
                 );
             }
         }
-        _ => return Err("usage: ytclip key issue NAME | key list | key revoke UUID".into()),
+        _ => return Err(usage.into()),
     }
     Ok(())
 }
 
-/// The ID of the active API key that authorizes a request. As an extractor, it
-/// rejects a request before its body is read.
-pub struct ApiKey(pub Uuid);
+/// Who sent a request, according to its API key. As an extractor, it rejects a
+/// request without an active key before its body is read.
+pub struct Caller {
+    pub account: Uuid,
+    key: Uuid,
+}
 
-impl FromRequestParts<App> for ApiKey {
+impl Caller {
+    /// Check the key again and keep it from being revoked until the transaction
+    /// ends.
+    pub async fn recheck(&self, connection: &mut PgConnection) -> Result<(), ApiError> {
+        sqlx::query("SELECT id FROM api_keys WHERE id = $1 AND NOT revoked FOR SHARE")
+            .bind(self.key)
+            .fetch_optional(connection)
+            .await
+            .map_err(internal)?
+            .map(|_| ())
+            .ok_or_else(invalid_key)
+    }
+}
+
+fn invalid_key() -> ApiError {
+    error(StatusCode::UNAUTHORIZED, "invalid API key")
+}
+
+impl FromRequestParts<App> for Caller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ApiError> {
@@ -123,17 +136,21 @@ impl FromRequestParts<App> for ApiKey {
             .and_then(|v| v.strip_prefix("Bearer "))
             .filter(|v| valid_token(v))
             .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
-        sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1 AND NOT revoked")
-            .bind(digest(token))
-            .fetch_optional(&app.pool)
-            .await
-            .map_err(internal)?
-            .map(Self)
-            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))
+        let key =
+            sqlx::query("SELECT id, account_id FROM api_keys WHERE digest = $1 AND NOT revoked")
+                .bind(digest(token))
+                .fetch_optional(&app.pool)
+                .await
+                .map_err(internal)?
+                .ok_or_else(invalid_key)?;
+        Ok(Self {
+            account: key.get("account_id"),
+            key: key.get("id"),
+        })
     }
 }
 
-pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> ApiResult {
+pub async fn submit(app: &App, caller: &Caller, request: &crate::model::Request) -> ApiResult {
     // Limit admissions before they can occupy database connections.
     let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
     let Ok(_permit) = wait.await else {
@@ -141,21 +158,13 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     };
 
     let mut tx = app.pool.begin().await.map_err(internal)?;
-    // Serialize admissions globally: queue limits must hold across keys.
+    // Serialize admissions globally: queue limits must hold across accounts.
     sqlx::query("SELECT pg_advisory_xact_lock(789632)")
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    // Recheck under a row lock so revocation cannot race with submission. The
-    // weaker lock does not wait for clips being stored, which reference the key.
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM api_keys WHERE id = $1 AND NOT revoked FOR NO KEY UPDATE",
-    )
-    .bind(key)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(internal)?
-    .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "invalid API key"))?;
+    // The key can have been revoked while this waited.
+    caller.recheck(&mut tx).await?;
     for outdated in [
         "DELETE FROM submissions WHERE created_at < now() - INTERVAL '24 hours'",
         "DELETE FROM jobs WHERE failed_at < now() - INTERVAL '7 days'",
@@ -172,37 +181,37 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
         ) AS recent,
         COALESCE(SUM(duration_ms), 0)::bigint AS duration
         FROM submissions
-        WHERE key_id = $1
+        WHERE account_id = $1
         "#,
     )
-    .bind(key)
+    .bind(caller.account)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
     let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM jobs WHERE key_id=$1 AND state IN ('queued','running')",
+        "SELECT count(*) FROM jobs WHERE account_id=$1 AND state IN ('queued','running')",
     )
-    .bind(key)
+    .bind(caller.account)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
     let duration = request.end_ms - request.start_ms;
-    if usage.get::<i64, _>("recent") >= app.config.key_jobs_per_minute {
-        let limit = app.config.key_jobs_per_minute;
+    if usage.get::<i64, _>("recent") >= app.config.account_jobs_per_minute {
+        let limit = app.config.account_jobs_per_minute;
         return Ok(too_many(
             60,
             &format!("Limit of {limit} clips per minute reached. Wait a minute"),
         ));
     }
-    if pending >= app.config.key_pending_jobs {
-        let limit = app.config.key_pending_jobs;
+    if pending >= app.config.account_pending_jobs {
+        let limit = app.config.account_pending_jobs;
         return Ok(too_many(
             60,
             &format!("Limit of {limit} unfinished clips reached. Wait for one to finish"),
         ));
     }
-    if usage.get::<i64, _>("duration") + duration > app.config.key_daily_ms {
-        let minutes = app.config.key_daily_ms / 60_000;
+    if usage.get::<i64, _>("duration") + duration > app.config.account_daily_ms {
+        let minutes = app.config.account_daily_ms / 60_000;
         return Ok(too_many(
             3600,
             &format!("Limit of {minutes} clip minutes in 24 hours reached. Try again later"),
@@ -219,7 +228,7 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     let id = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id,title)
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,title)
         VALUES ($1,$2,$3,$4,$5,$6,$7)
         "#,
     )
@@ -228,14 +237,14 @@ pub async fn submit(app: &App, key: Uuid, request: &crate::model::Request) -> Ap
     .bind(request.start_ms)
     .bind(request.end_ms)
     .bind(&request.mode)
-    .bind(key)
+    .bind(caller.account)
     .bind(&request.title)
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
-    sqlx::query("INSERT INTO submissions(id,key_id,duration_ms) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO submissions(id,account_id,duration_ms) VALUES ($1,$2,$3)")
         .bind(id)
-        .bind(key)
+        .bind(caller.account)
         .bind(duration)
         .execute(&mut *tx)
         .await

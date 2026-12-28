@@ -1,4 +1,5 @@
 use crate::{
+    accounts,
     api::{router, App},
     auth,
     config::Config,
@@ -41,17 +42,19 @@ async fn database_api() {
     result.unwrap();
 }
 
+/// Create an account with one key.
+async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid {
+    let mut connection = pool.acquire().await.unwrap();
+    let account = accounts::create(&mut connection, name).await.unwrap();
+    auth::issue(&mut connection, account, token).await.unwrap();
+    account
+}
+
 async fn check_api(pool: PgPool) {
     let token = "a".repeat(64);
-    let key = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'test',$2)")
-        .bind(key)
-        .bind(auth::digest(&token))
-        .execute(&pool)
-        .await
-        .unwrap();
+    let account = add_account(&pool, "test", &token).await;
     let config = Arc::new(Config {
-        key_lookups_per_hour: 1,
+        account_lookups_per_hour: 1,
         ..Config::default()
     });
     let lookups_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
@@ -160,11 +163,11 @@ async fn check_api(pool: PgPool) {
     // Submitting also removes outdated rows.
     for outdated in [
         "INSERT INTO submissions VALUES (gen_random_uuid(), $1, 9999999, now() - INTERVAL '25 hours')",
-        "INSERT INTO jobs(id,key_id,url,start_ms,end_ms,mode,state,failed_at)
+        "INSERT INTO jobs(id,account_id,url,start_ms,end_ms,mode,state,failed_at)
          VALUES (gen_random_uuid(), $1, '', 0, 1, 'video', 'failed', now() - INTERVAL '8 days')",
     ] {
         sqlx::query(outdated)
-            .bind(key)
+            .bind(account)
             .execute(&pool)
             .await
             .unwrap();
@@ -181,20 +184,14 @@ async fn check_api(pool: PgPool) {
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(id.get_version_num(), 4);
-    // Keys list only their own jobs, newest first.
+    // Accounts list only their own jobs, newest first.
     let other = "c".repeat(64);
-    let other_key = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'other',$2)")
-        .bind(other_key)
-        .bind(auth::digest(&other))
-        .execute(&pool)
-        .await
-        .unwrap();
+    let other_account = add_account(&pool, "other", &other).await;
     let [newer, foreign] = [(); 2].map(|_| Uuid::new_v4());
-    for (job, owner) in [(newer, key), (foreign, other_key)] {
+    for (job, owner) in [(newer, account), (foreign, other_account)] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,key_id,created_at)
+            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,account_id,created_at)
             VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'failed', $2,
                     now() + INTERVAL '1 minute')
             "#,
@@ -230,13 +227,13 @@ async fn check_api(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    // Only the key that created a job can delete it.
+    // Only the account that created a job can delete it.
     let doomed = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'',0,1,'video',$2)",
+        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'',0,1,'video',$2)",
     )
     .bind(doomed)
-    .bind(key)
+    .bind(account)
     .execute(&pool)
     .await
     .unwrap();
@@ -258,6 +255,9 @@ async fn check_api(pool: PgPool) {
         (["list"].as_slice(), true),
         (&["issue"], false),
         (&["issue", "example"], true),
+        (&["issue", "example", "extra"], false),
+        (&["issue", "--account", &account.to_string()], true),
+        (&["issue", "--account", &Uuid::nil().to_string()], false),
     ] {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
         assert_eq!(auth::admin(&pool, &args).await.is_ok(), valid);
@@ -460,11 +460,7 @@ async fn check_api(pool: PgPool) {
     let body = to_bytes(limited.into_body(), 4096).await.unwrap();
     let message = String::from_utf8(body.to_vec()).unwrap();
     assert!(message.contains("5 clips per minute"), "{message}");
-    sqlx::query("UPDATE api_keys SET revoked=true WHERE id=$1")
-        .bind(key)
-        .execute(&pool)
-        .await
-        .unwrap();
+    assert!(accounts::revoke(&pool, account, None).await.unwrap());
     for request in [submit(true), list(&token, 5)] {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -490,19 +486,14 @@ async fn check_api(pool: PgPool) {
             .unwrap(),
         0
     );
-    check_storage(&pool, key, other_key).await;
-    worker::tests::test_queue(pool.clone(), key, other_key).await;
+    check_storage(&pool, account, other_account).await;
+    worker::tests::test_queue(pool.clone(), account, other_account).await;
     check_invites(&pool, router).await;
 }
 
-/// Storage is shared fairly by the keys in use.
+/// Storage is shared fairly by the accounts in use.
 async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
-    let unused = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,'unused','')")
-        .bind(unused)
-        .execute(pool)
-        .await
-        .unwrap();
+    let unused = add_account(pool, "unused", "").await;
     // The last value is how many days ago the clip was viewed.
     let clips = [
         (a, 30, 0),
@@ -513,15 +504,15 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
         (unused, 15, 200),
     ];
     let ids = clips.map(|_| Uuid::new_v4());
-    for (id, (key, bytes, days)) in ids.iter().zip(clips) {
+    for (id, (account, bytes, days)) in ids.iter().zip(clips) {
         sqlx::query(
             r#"
-            INSERT INTO clips(id,key_id,url,start_ms,end_ms,mode,bytes,created_at,last_viewed_at)
+            INSERT INTO clips(id,account_id,url,start_ms,end_ms,mode,bytes,created_at,last_viewed_at)
             VALUES ($1, $2, '', 0, 1, 'audio', $3, now(), now() - make_interval(days => $4))
             "#,
         )
         .bind(id)
-        .bind(key)
+        .bind(account)
         .bind(bytes)
         .bind(days)
         .execute(pool)
@@ -530,9 +521,9 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
     }
     for (limit, kept) in [
         (140, vec![0, 1, 2, 3, 4, 5]),
-        // The unused key goes first, even though it stores the least.
+        // The unused account goes first, even though it stores the least.
         (139, vec![0, 1, 2, 3, 4]),
-        // Then the key that stores the most, starting with its oldest view.
+        // Then the account that stores the most, starting with its oldest view.
         (100, vec![0, 1, 3, 4]),
         (60, vec![0, 3]),
     ] {
@@ -551,7 +542,7 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
     // Publishing makes room by itself.
     let id = Uuid::new_v4();
     let insert =
-        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,key_id) VALUES ($1,'',0,1,'audio',$2)";
+        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'',0,1,'audio',$2)";
     sqlx::query(insert)
         .bind(id)
         .bind(b)
@@ -599,12 +590,23 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
 }
 
 async fn check_invites(pool: &PgPool, router: axum::Router) {
-    let (id, code) = invites::issue(pool, "invited user", 7).await.unwrap();
-    let (revoked_id, revoked) = invites::issue(pool, "revoked invite", 7).await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let account = accounts::create(&mut connection, "invited user")
+        .await
+        .unwrap();
+    let mut codes = Vec::new();
+    for hours in [24, 24, -1] {
+        let (id, link) = invites::issue(&mut connection, account, hours, "https://clips.example")
+            .await
+            .unwrap();
+        let code = link.strip_prefix("https://clips.example/invite#").unwrap();
+        codes.push((id, code.to_string()));
+    }
+    drop(connection);
+    let [(id, code), (revoked_id, revoked), (_, expired)] = codes.try_into().unwrap();
     invites::admin(pool, &["revoke".into(), revoked_id.to_string()])
         .await
         .unwrap();
-    let (_, expired) = invites::issue(pool, "expired invite", -1).await.unwrap();
     let page = router
         .clone()
         .oneshot(Request::get("/invite").body(Body::empty()).unwrap())
@@ -679,27 +681,15 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     }
     let redeem_with_key = router.clone().oneshot(redeem(token, token)).await.unwrap();
     assert_eq!(redeem_with_key.status(), StatusCode::NOT_FOUND);
-    let stored: (String, String, String) = sqlx::query_as(
-        "SELECT invites.digest, api_keys.digest, api_keys.name FROM invites
-         JOIN api_keys ON key_id=api_keys.id WHERE invites.id=$1 AND redeemed_at IS NOT NULL",
+    let stored: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT api_keys.digest, api_keys.account_id FROM invites
+         JOIN api_keys ON key_id = api_keys.id WHERE invites.id = $1",
     )
     .bind(id)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await
     .unwrap();
-    assert_eq!(
-        stored,
-        (
-            auth::digest(&code),
-            auth::digest(token),
-            "invited user".into()
-        )
-    );
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE name='invited user'")
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(stored, [(auth::digest(token), account)]);
     let list = Request::get("/api/jobs")
         .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
@@ -712,12 +702,111 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
         .await
         .is_err());
     invites::admin(pool, &["list".into()]).await.unwrap();
+    check_devices(pool, &router, account, token).await;
     // A revoked key cannot be activated again.
-    sqlx::query("UPDATE api_keys SET revoked=true WHERE digest=$1")
-        .bind(auth::digest(token))
+    let repeated = router.oneshot(redeem(&code, token)).await.unwrap();
+    assert_eq!(repeated.status(), StatusCode::GONE);
+}
+
+/// Devices share an account, and each can be revoked. Leaves none of them.
+async fn check_devices(pool: &PgPool, router: &axum::Router, account: Uuid, first: &str) {
+    let send = |path: &str, token: &str, body: serde_json::Value| {
+        let method = if path == "/api/jobs" { "GET" } else { "POST" };
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 8192).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, body)
+        }
+    };
+    let nothing = serde_json::Value::Null;
+    let unknown = auth::generate_token();
+    let (status, _) = send("/api/invites", &unknown, nothing.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A device adds two others.
+    let mut devices = vec![first.to_string()];
+    for _ in 0..2 {
+        let (status, body) = send("/api/invites", first, nothing.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let link = body["url"].as_str().unwrap();
+        let code = link.strip_prefix("https://clips.example/invite#").unwrap();
+        let key = auth::generate_token();
+        let body = serde_json::json!({ "code": code, "key": key });
+        let (status, _) = send("/api/invites/redeem", "", body).await;
+        assert_eq!(status, StatusCode::CREATED);
+        devices.push(key);
+    }
+    let short: bool = sqlx::query_scalar(
+        "SELECT expires_at <= now() + INTERVAL '1 hour' FROM invites
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(short);
+    // All of them see the clips of the account.
+    let clip = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO clips(id,account_id,url,start_ms,end_ms,mode,bytes,created_at)
+         VALUES ($1,$2,'',0,1,'video',1,now())",
+    )
+    .bind(clip)
+    .bind(account)
+    .execute(pool)
+    .await
+    .unwrap();
+    for device in &devices {
+        let (status, body) = send("/api/jobs", device, nothing.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["jobs"][0]["id"], clip.to_string());
+    }
+    // This hour, the account already had three invites from the admin.
+    let (status, _) = send("/api/invites", first, nothing.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    sqlx::query("UPDATE invites SET created_at = created_at - INTERVAL '1 hour'")
         .execute(pool)
         .await
         .unwrap();
-    let repeated = router.oneshot(redeem(&code, token)).await.unwrap();
-    assert_eq!(repeated.status(), StatusCode::GONE);
+    // Revoking a lost device leaves the others, but not the links it may have made.
+    let lost = &devices[1];
+    let (_, body) = send("/api/invites", lost, nothing.clone()).await;
+    let link = body["url"].as_str().unwrap().to_string();
+    let lost_id: Uuid = sqlx::query_scalar("SELECT id FROM api_keys WHERE digest = $1")
+        .bind(auth::digest(lost))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    auth::admin(pool, &["revoke".into(), lost_id.to_string()])
+        .await
+        .unwrap();
+    let code = link.split('#').nth(1).unwrap();
+    let body = serde_json::json!({ "code": code, "key": auth::generate_token() });
+    let (status, _) = send("/api/invites/redeem", "", body).await;
+    assert_eq!(status, StatusCode::GONE);
+    for (device, expected) in [
+        (&devices[0], StatusCode::OK),
+        (lost, StatusCode::UNAUTHORIZED),
+        (&devices[2], StatusCode::OK),
+    ] {
+        let (status, _) = send("/api/jobs", device, nothing.clone()).await;
+        assert_eq!(status, expected);
+    }
+    // Revoking the account leaves none.
+    accounts::admin(pool, &["list".into()]).await.unwrap();
+    let revoke = |id: Uuid| ["revoke".to_string(), id.to_string()];
+    assert!(accounts::admin(pool, &revoke(Uuid::nil())).await.is_err());
+    accounts::admin(pool, &revoke(account)).await.unwrap();
+    for device in &devices {
+        let (status, _) = send("/api/jobs", device, nothing.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
 }

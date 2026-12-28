@@ -11,6 +11,12 @@ Create short clips of YouTube videos and share a link that plays directly in the
 
 Invitations are single-use and expire. Keep your invitation link private and ask for a new one if it expires or has already been used.
 
+## Use more devices
+
+On a device where ytclip already works, open the userscript manager's menu on YouTube and choose **Add a device**. This copies a link that works once, within an hour. Open it on the other device and follow the same steps as for an invitation. All your devices then share your clips and limits.
+
+Anyone with that link gets full access to your clips, so do not share it. A second device is also your backup: if you lose the only one, ask your administrator for an invitation to your existing account. If a device is lost or stolen, ask them to revoke it.
+
 ## Create and share clips
 
 1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on until the end of the clip.
@@ -33,9 +39,9 @@ To see your clips, click the scissors. The list is open by default and can be co
 
 While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be in the list once it is finished. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 
-Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an API key. The page's link preview shows the video's title and an image from the clip.
+Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an account. The page's link preview shows the video's title and an image from the clip.
 
-Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without their page being opened, starting with the API keys that store the most. Clips of keys unused for 90 days go first.
+Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without their page being opened, starting with the accounts that store the most. Clips of accounts unused for 90 days go first.
 
 ## For developers and administrators
 

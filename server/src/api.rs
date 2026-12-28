@@ -1,5 +1,5 @@
 use crate::{
-    auth::{self, ApiKey},
+    auth::{self, Caller},
     config::Config,
     downloads::Downloads,
     invites,
@@ -68,14 +68,14 @@ pub async fn read_body<T: serde::de::DeserializeOwned>(
 
 async fn create(
     State(app): State<App>,
-    ApiKey(key): ApiKey,
+    caller: Caller,
     request: axum::extract::Request,
 ) -> ApiResult {
     let mut request: model::Request = read_body(request).await?;
     request
         .validate(app.config.max_clip_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
-    auth::submit(&app, key, &request).await
+    auth::submit(&app, &caller, &request).await
 }
 
 #[derive(serde::Deserialize)]
@@ -86,12 +86,12 @@ struct LookupRequest {
 /// Look up a video that the caller may clip soon, so that the clip starts faster.
 async fn prepare(
     State(app): State<App>,
-    ApiKey(key): ApiKey,
+    caller: Caller,
     request: axum::extract::Request,
 ) -> ApiResult {
     let request: LookupRequest = read_body(request).await?;
     let url = model::video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
-    if !app.lookups.prepare(key, &url) {
+    if !app.lookups.prepare(caller.account, &url) {
         return Ok(too_many(60, "too many lookups"));
     }
     Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
@@ -119,10 +119,10 @@ struct ListOptions {
     limit: Option<i64>,
 }
 
-/// List the jobs and clips created with the caller's API key, newest first.
+/// List the jobs and clips of the caller's account, newest first.
 async fn list(
     State(app): State<App>,
-    ApiKey(key): ApiKey,
+    caller: Caller,
     Query(options): Query<ListOptions>,
 ) -> ApiResult {
     let rows = sqlx::query(
@@ -130,17 +130,17 @@ async fn list(
         SELECT id, state, phase, progress, error, NULL::bigint AS views,
                mode, title, url, start_ms, end_ms, created_at
         FROM jobs
-        WHERE key_id = $1
+        WHERE account_id = $1
         UNION ALL
         SELECT id, 'completed'::text, 'completed'::text, 100::double precision, NULL::text, views,
                mode, title, url, start_ms, end_ms, created_at
         FROM clips
-        WHERE key_id = $1
+        WHERE account_id = $1
         ORDER BY created_at DESC, id
         LIMIT $2
         "#,
     )
-    .bind(key)
+    .bind(caller.account)
     .bind(options.limit.unwrap_or(20).clamp(1, 100))
     .fetch_all(&app.pool)
     .await
@@ -161,16 +161,16 @@ async fn list(
 
 /// Delete a clip, or cancel it: the worker stops when a running job disappears.
 /// Quotas still count it.
-async fn delete(State(app): State<App>, ApiKey(key): ApiKey, Path(id): Path<Uuid>) -> ApiResult {
+async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> ApiResult {
     let mut deleted = 0;
     // In this order, because finishing a job replaces it with a clip.
     for query in [
-        "DELETE FROM jobs WHERE id = $1 AND key_id = $2",
-        "DELETE FROM clips WHERE id = $1 AND key_id = $2",
+        "DELETE FROM jobs WHERE id = $1 AND account_id = $2",
+        "DELETE FROM clips WHERE id = $1 AND account_id = $2",
     ] {
         deleted += sqlx::query(query)
             .bind(id)
-            .bind(key)
+            .bind(caller.account)
             .execute(&app.pool)
             .await
             .map_err(internal)?
@@ -209,12 +209,13 @@ pub fn router(app: App) -> Router {
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
             }),
         )
-        // Share pages and the invite guide are public. Invite enrollment uses
-        // an invite code; the clip API uses an API key.
+        // Share pages and the invite guide are public. Redeeming an invite needs
+        // its code, and everything else under /api an API key.
         .route("/c/{id}", get(share::page))
         .route("/c/{id}/image.jpg", get(share::image))
         .route("/c/{id}/{file}", get(share::clip))
         .route("/invite", get(invites::page))
+        .route("/api/invites", post(invites::add_device))
         .route("/api/invites/redeem", post(invites::redeem))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", axum::routing::delete(delete))

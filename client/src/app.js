@@ -74,9 +74,7 @@ function setupApp() {
   }
 
   function open() {
-    // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = findVideo();
-    if (!ensureKey()) return;
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     clips.load();
@@ -93,7 +91,6 @@ function setupApp() {
 
   // Ask the server for the clip. The trimmer stays open until it accepts.
   async function make() {
-    if (!ensureKey()) return;
     const { start, end } = trimmer.selection;
     const clip = {
       url: location.href,
@@ -120,6 +117,18 @@ function setupApp() {
     refusal.textContent = message;
   }
 
+  async function addDevice() {
+    try {
+      GM_setClipboard(await createDeviceLink());
+      GM_notification({
+        title: "Device link copied",
+        text: "Open it on your other device within an hour. It gives full access to your clips, so keep it to yourself.",
+      });
+    } catch ({ message }) {
+      alert(message);
+    }
+  }
+
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
@@ -134,8 +143,7 @@ function setupApp() {
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }
 
-  GM_registerMenuCommand("Set API key", askForKey);
-  GM_registerMenuCommand("Set clip server", askForServer);
+  GM_registerMenuCommand("Add a device", addDevice);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);

@@ -79,6 +79,10 @@ storage.credentials.key = "${savedKey}";`);
     jobs.unshift({ id, state: "running", progress: 42, ...JSON.parse(body) });
     return response.writeHead(202).end(JSON.stringify({ id }));
   }
+  if (method === "POST" && url === "/api/invites") {
+    const link = `${origin}/invite#${inviteCode}`;
+    return response.writeHead(201).end(JSON.stringify({ url: link }));
+  }
   if (method === "DELETE") {
     const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
     if (index < 0) {
@@ -843,28 +847,42 @@ test("without a control bar, the button is in the corner", async () => {
   await marks("1");
 });
 
-test("the key is requested when it is missing or wrong", async () => {
-  await firefox.run(() => {
-    storage.credentials = { origin: location.origin, key: "" };
-  });
+test("without a working key, the trimmer says how to get one", async () => {
+  const reason = "Open an invite link to set up ytclip";
+  const dialogs = firefox.dialogs.length;
+  const use = (key) =>
+    firefox.run((key) => {
+      storage.credentials = { origin: location.origin, key };
+    }, key);
+  await use("");
+  requests = [];
   await firefox.press("x");
-  await selects();
-  firefox.answer("wrong");
+  await refuses(reason);
+  await lists();
+  await click("Clip");
+  await refuses(reason);
+  assert.equal(requests.length, 0);
+  await firefox.press("Escape");
+  await use("wrong");
   await firefox.press("x");
-  await refuses("invalid API key");
-  await selects("0:00", "0:30", "30 s");
-  firefox.answer("secret");
-  await firefox.press("x");
+  await refuses(reason);
+  await lists();
+  assert.equal(await firefox.run(() => storage.credentials.key), "");
+  // Activating an invite in another tab is enough.
+  await use("secret");
+  await click("Clip");
   await marks("1");
   assert.equal(posted("/api/jobs")[0].key, "Bearer secret");
-  complete("clip1");
-  await marks("");
-  await firefox.run(() => {
-    storage.credentials = { origin: location.origin, key: "wrong" };
-  });
-  await firefox.press("x");
-  await refuses("invalid API key");
-  await lists("invalid API key", "Example video0:00–0:30CopyDelete");
+  assert.equal(firefox.dialogs.length, dialogs);
+});
+
+test("the menu copies a link for another device", async () => {
+  await firefox.run(() => menu["Add a device"]());
+  const link = `${origin}/invite#${inviteCode}`;
+  assert.deepEqual(await firefox.run(() => copied), [link]);
+  const [[title]] = await firefox.run(() => notified);
+  assert.equal(title, "Device link copied");
+  assert.equal(posted("/api/invites")[0].key, "Bearer secret");
 });
 
 test("a refused clip stays selected with the reason", async () => {

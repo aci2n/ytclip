@@ -1,16 +1,38 @@
-CREATE TABLE api_keys (
+-- Owns clips and quotas. Its devices each have their own key.
+CREATE TABLE accounts (
     id UUID PRIMARY KEY,
     name TEXT NOT NULL,
-    digest TEXT UNIQUE NOT NULL,
-    revoked BOOLEAN NOT NULL DEFAULT false,
-    -- When the worker last started one of its jobs. Keys take turns.
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- When the worker last started one of its jobs. Accounts take turns.
     last_served_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
 );
+
+CREATE TABLE api_keys (
+    id UUID PRIMARY KEY,
+    account_id UUID NOT NULL REFERENCES accounts(id),
+    digest TEXT UNIQUE NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revoked BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX api_keys_account ON api_keys(account_id);
+
+-- Each adds one key to its account.
+CREATE TABLE invites (
+    id UUID PRIMARY KEY,
+    account_id UUID NOT NULL REFERENCES accounts(id),
+    digest TEXT UNIQUE NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT false,
+    -- The key it was redeemed for.
+    key_id UUID UNIQUE REFERENCES api_keys(id)
+);
+CREATE INDEX invites_account_time ON invites(account_id, created_at);
 
 -- Work in progress. A finished job is replaced by a clip with the same ID.
 CREATE TABLE jobs (
     id UUID PRIMARY KEY,
-    key_id UUID NOT NULL REFERENCES api_keys(id),
+    account_id UUID NOT NULL REFERENCES accounts(id),
     url TEXT NOT NULL,
     start_ms BIGINT NOT NULL,
     end_ms BIGINT NOT NULL,
@@ -24,11 +46,11 @@ CREATE TABLE jobs (
     failed_at TIMESTAMPTZ
 );
 CREATE INDEX jobs_queue ON jobs(created_at) WHERE state = 'queued';
-CREATE INDEX jobs_key ON jobs(key_id);
+CREATE INDEX jobs_account ON jobs(account_id);
 
 CREATE TABLE clips (
     id UUID PRIMARY KEY,
-    key_id UUID NOT NULL REFERENCES api_keys(id),
+    account_id UUID NOT NULL REFERENCES accounts(id),
     url TEXT NOT NULL,
     start_ms BIGINT NOT NULL,
     end_ms BIGINT NOT NULL,
@@ -42,7 +64,7 @@ CREATE TABLE clips (
     -- Not indexed: that would make every view update all indexes.
     last_viewed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX clips_key ON clips(key_id);
+CREATE INDEX clips_account ON clips(account_id);
 
 -- Clips are stored in 1 MiB chunks, so neither side holds a whole clip in memory.
 CREATE TABLE clip_chunks (
@@ -57,8 +79,8 @@ ALTER TABLE clip_chunks ALTER COLUMN content SET STORAGE EXTERNAL;
 -- Kept apart from jobs, so deleting a clip does not refund its quota.
 CREATE TABLE submissions (
     id UUID PRIMARY KEY,
-    key_id UUID NOT NULL REFERENCES api_keys(id),
+    account_id UUID NOT NULL REFERENCES accounts(id),
     duration_ms BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX submissions_key_time ON submissions(key_id, created_at);
+CREATE INDEX submissions_account_time ON submissions(account_id, created_at);

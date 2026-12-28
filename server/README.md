@@ -29,12 +29,19 @@ make run RUN_ARGS='key issue personal'
 make run
 ```
 
-Startup, key and invite commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Keys are random 244-bit values; UUID job identifiers have 122 random bits. List keys with their usage in the last 24 hours, and revoke one by its ID:
+An account owns clips, jobs and quotas. Each of its devices has its own API key, so one can be revoked without the others. `key issue` is for using the API directly; it creates an account with one key, or adds a key to an existing account with `--account`.
+
+Startup and all of these commands apply SQLx migrations. Save the displayed key: only its SHA-256 digest is stored. Issued keys are random 244-bit values; UUID job identifiers have 122 random bits. List accounts with their usage in the last 24 hours, and their keys with the time they were added:
 
 ```
+make run RUN_ARGS='account list'
+make run RUN_ARGS='account revoke ACCOUNT_UUID'
 make run RUN_ARGS='key list'
+make run RUN_ARGS='key issue --account ACCOUNT_UUID'
 make run RUN_ARGS='key revoke KEY_UUID'
 ```
+
+Revoking a key also revokes the unused invites of its account, because a lost device could have made them. Revoking an account revokes all of its keys and unused invites. Neither deletes clips, and a new invite gives access to them again.
 
 ## Issue invitations
 
@@ -43,34 +50,36 @@ Invite links are the preferred way to set up userscript clients. They point to t
 ```sh
 make run RUN_ARGS='invite issue alice'
 make run RUN_ARGS='invite issue alice --expires-in 14'
+make run RUN_ARGS='invite issue --account ACCOUNT_UUID'
 make run RUN_ARGS='invite list'
 make run RUN_ARGS='invite revoke INVITE_UUID'
 ```
 
-The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
+With a name, this creates an account. With `--account`, it adds a device to an existing one, which also restores access after all devices were lost. The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` or `make invite-issue ACCOUNT=ACCOUNT_UUID` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
 
 The guide at `/invite` detects ytclip and explains installation. On activation, the userscript generates an API key, saves it in its private storage and sends it with the code from the URL fragment to `/api/invites/redeem`. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
 
-Redemption creates a named API key and marks the invite redeemed in one transaction. `invite list` reports the invite status and the resulting key ID. Use `key revoke` for a redeemed invitation's API key. If the recipient loses the response, activating the invite again in the same browser succeeds with the same key.
+Redemption adds an API key to the account of the invite and marks the invite redeemed in one transaction. `invite list` reports the status and the account. If the recipient loses the response, activating the invite again in the same browser succeeds with the same key.
 
 The invite guide is embedded from `templates/invite.html`; no template engine is needed. The userscript automatically matches the default public origin and the HTTP loopback hosts `localhost` and `127.0.0.1`. For other origins the guide explains how to add a user match in the userscript manager.
 
 ## HTTP API
 
-Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites`, whose endpoints require an invite code.
+Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites/redeem`, which requires an invite code.
 
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
-- `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after `KEY_LOOKUPS_PER_HOUR` or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
-- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with that key's jobs and clips, newest first (at most 100). Each has its state, phase, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
-- `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job created with that key, including its clip and links. A queued job is dropped and a running one stops within about a second, although a lookup in progress finishes and is kept.
+- `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after `ACCOUNT_LOOKUPS_PER_HOUR` or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
+- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, phase, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
+- `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job of the same account, including its clip and links. A queued job is dropped and a running one stops within about a second, although a lookup in progress finishes and is kept.
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /invite`: public installation guide for invite recipients. It does not consume an invitation.
+- `POST /api/invites`: `Authorization: Bearer KEY`. Returns `201` with `{ "url": "..." }`, an invite link that adds a device to the same account within an hour, or `429` if the account got five invites in the last hour.
 - `POST /api/invites/redeem`: JSON `{ "code": "INVITE_CODE", "key": "API_KEY" }`, with 64 random hexadecimal digits as the new key. Returns `201`, also when repeated with the same key; `400` for malformed keys, `404` for invalid or unknown codes, `410` for revoked or expired invites and those redeemed with another key. The code authorizes this operation, independent of API keys.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
-Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another key's job; `413` for large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
+Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another account's job; `413` for large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
 
 Jobs progress through queued/running/completed/failed; phases distinguish extraction, downloading, verification and storage. Extraction looks up the video's formats and signed addresses with yt-dlp, one video at a time. The result stays in memory for an hour (at most 20 videos), so extraction is skipped if the client asked for the lookup in advance or the video was clipped recently. A second yt-dlp run downloads from that result, with a duration/live-source filter. If an earlier result is rejected or no longer works, the job looks the video up again once. A video made private can still be clipped from an earlier result for up to an hour. FFmpeg section downloads report progress from processed media time. Extraction and other operations may report an unknown percentage. Queue entries survive restart; interrupted running jobs fail and can be resubmitted. A worker/database failure terminates the server so the service manager can restart it. Only one server instance is supported; a PostgreSQL advisory lock prevents duplicate workers.
 
@@ -87,10 +96,10 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `MAX_CLIP_BYTES` | 100000000 |
 | `JOB_TIMEOUT_SECONDS` | 900 |
 | `MAX_DOWNLOADS` | 16, at most half for one clip |
-| `KEY_JOBS_PER_MINUTE` | 5 |
-| `KEY_LOOKUPS_PER_HOUR` | 60 |
-| `KEY_PENDING_JOBS` | 20 |
-| `KEY_DAILY_SECONDS` | 1800 |
+| `ACCOUNT_JOBS_PER_MINUTE` | 5 |
+| `ACCOUNT_LOOKUPS_PER_HOUR` | 60 |
+| `ACCOUNT_PENDING_JOBS` | 20 |
+| `ACCOUNT_DAILY_SECONDS` | 1800 |
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
 | `PUBLIC_URL` | required; HTTPS origin, such as `https://clips.example`, or loopback HTTP origin for development. Used in invitations and link previews |
@@ -103,18 +112,18 @@ Keys are checked before the request body is read. At most four submissions enter
 
 A running job is a row in `jobs`. When it finishes, one transaction replaces it with a row in `clips` with the same ID, stores the media in `clip_chunks`, and deletes other clips if the total exceeds `MAX_STORAGE_BYTES`:
 
-1. Clips of unused keys go first: those whose stored clips were all created and last viewed over 90 days ago.
-2. Then the keys that store the most lose their least recently viewed clips.
+1. Clips of unused accounts go first: those whose stored clips were all created and last viewed over 90 days ago.
+2. Then the accounts that store the most lose their least recently viewed clips.
 
-A key in use therefore never loses clips that fit in an equal share of the storage, and can use more while there is room. Views decide which of a key's own clips stay, and can never push another key in use below its equal share. There is no background cleanup, and new clips are refused only when one is larger than its key's equal share and the other keys need the rest.
+An account in use therefore never loses clips that fit in an equal share of the storage, and can use more while there is room. Views decide which of an account's own clips stay, and can never push another account in use below its equal share. There is no background cleanup, and new clips are refused only when one is larger than its account's equal share and the other accounts need the rest.
 
 Opening a share page counts as a view, except for the link previews of chat apps, which are recognized by user agent. Reloads count again; opening the media file directly does not count.
 
-Browsers may cache clips and images for a day, so a deleted clip can remain in the browsers that played it. Pages are never cached. `ytclip key list` shows how much each key stores.
+Browsers may cache clips and images for a day, so a deleted clip can remain in the browsers that played it. Pages are never cached. `ytclip account list` shows how much each account stores.
 
 PostgreSQL reuses the space of deleted clips only after vacuuming, so the server vacuums `clip_chunks` whenever it deletes clips to make room. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
 
-Keys also take turns in the job queue, so one key with many queued jobs does not hold up the others.
+Accounts also take turns in the job queue, so one with many queued jobs does not hold up the others.
 
 ## Image build and push
 
@@ -131,13 +140,13 @@ is performed by this repository's build/push targets.
 
 ### Wiping the deployed database
 
-The migrations were combined into one again when clips got their own table, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history and API keys, and starts it with empty tables:
+The migrations were combined into one again when accounts were added, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history, accounts and API keys, and starts it with empty tables:
 
 ```
 ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
 ```
 
-Issue new invitations afterwards with `make invite-issue NAME=personal`, or use `make key-issue NAME=personal` for manual setup. The invite code or key is shown only once.
+Issue new invitations afterwards with `make invite-issue NAME=personal`, or use `make key-issue NAME=personal` for the API. The invite code or key is shown only once.
 
 ## Debugging deployed jobs
 

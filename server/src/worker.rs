@@ -221,23 +221,23 @@ async fn create(
     Ok(Clip { path, thumbnail })
 }
 
-/// Start the next job. Keys take turns, and each key's jobs run in order.
+/// Start the next job. Accounts take turns, and each one's jobs run in order.
 async fn next_job(pool: &PgPool) -> Result<Option<Job>, sqlx::Error> {
     let row = sqlx::query(
         r#"
         WITH next AS (
-            SELECT jobs.id, key_id
+            SELECT jobs.id, account_id
             FROM jobs
-            JOIN api_keys ON api_keys.id = key_id
+            JOIN accounts ON accounts.id = account_id
             WHERE state = 'queued'
-            ORDER BY last_served_at, created_at
+            ORDER BY last_served_at, jobs.created_at
             LIMIT 1
             FOR UPDATE OF jobs SKIP LOCKED
         ), served AS (
-            UPDATE api_keys
+            UPDATE accounts
             SET last_served_at = now()
             FROM next
-            WHERE api_keys.id = next.key_id
+            WHERE accounts.id = next.account_id
         )
         UPDATE jobs
         SET state = 'running', phase = 'extracting'

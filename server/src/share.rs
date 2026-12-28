@@ -1,4 +1,4 @@
-//! Everything a share link makes public. Never show key details here.
+//! Everything a share link makes public. Never show account or key details here.
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,

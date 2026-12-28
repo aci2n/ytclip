@@ -6,7 +6,7 @@ LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
 # Sources are ordinary JavaScript in dependency order.
-CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js main.js)
+CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js invite.js app.js main.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 
 .PHONY: build bundle run test test-client test-browser check container test-db clean
@@ -70,7 +70,7 @@ key-issue:
 	@ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip ytclip key issue $(NAME)'
 
 .PHONY: invite-issue
-invite-issue: export INVITE_NAME := $(NAME)
+invite-issue: export INVITE_TARGET := $(or $(NAME),$(ACCOUNT))
 invite-issue:
-	@case "$$INVITE_NAME" in ''|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores' >&2; exit 1;; esac
-	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $$INVITE_NAME"
+	@case "$$INVITE_TARGET" in ''|-*|*[!A-Za-z0-9._-]*) echo 'Set NAME to letters, digits, dots, dashes or underscores, or ACCOUNT to an account ID' >&2; exit 1;; esac
+	@ssh $(SSH_OPTS) $(HOST) "podman exec ytclip ytclip invite issue $(if $(NAME),,--account )$$INVITE_TARGET"

@@ -1,6 +1,8 @@
 use crate::{
-    api::{error, internal, read_body, ApiResult, App},
-    auth, config,
+    accounts,
+    api::{error, internal, read_body, too_many, ApiResult, App},
+    auth::{self, Caller},
+    config,
 };
 use axum::{
     extract::{Request, State},
@@ -11,89 +13,131 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-pub async fn issue(pool: &PgPool, name: &str, days: i32) -> Result<(Uuid, String), sqlx::Error> {
+const DEVICE_LINKS_PER_HOUR: i64 = 5;
+
+/// Let one more device use an account. Returns the invite's ID and its link.
+pub async fn issue(
+    connection: &mut PgConnection,
+    account: Uuid,
+    hours: i32,
+    origin: &str,
+) -> Result<(Uuid, String), sqlx::Error> {
     let id = Uuid::new_v4();
     let code = auth::generate_token();
     sqlx::query(
-        "INSERT INTO invites(id,name,digest,expires_at)
-         VALUES ($1,$2,$3,now() + make_interval(days => $4))",
+        "INSERT INTO invites(id,account_id,digest,expires_at)
+         VALUES ($1,$2,$3,now() + make_interval(hours => $4))",
     )
     .bind(id)
-    .bind(name)
+    .bind(account)
     .bind(auth::digest(&code))
-    .bind(days)
-    .execute(pool)
+    .bind(hours)
+    .execute(connection)
     .await?;
-    Ok((id, code))
+    Ok((id, format!("{origin}/invite#{code}")))
 }
 
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let usage = "usage: ytclip invite issue (NAME | --account UUID) [--expires-in DAYS] | invite list | invite revoke UUID";
     match args.first().map(String::as_str) {
         Some("issue") => {
-            let name = args
-                .get(1)
-                .filter(|name| !name.trim().is_empty())
-                .ok_or("invite issue requires a name")?;
-            let days: i32 = match &args[2..] {
+            let origin = config::public_url(std::env::var("PUBLIC_URL").ok())?;
+            let mut tx = pool.begin().await?;
+            let (account, name, rest) = accounts::from_args(&mut tx, &args[1..]).await?;
+            let days: i32 = match rest {
                 [] => 7,
                 [flag, days] if flag == "--expires-in" => days.parse()?,
-                _ => return Err("usage: ytclip invite issue NAME [--expires-in DAYS]".into()),
+                _ => return Err(usage.into()),
             };
             if !(1..=365).contains(&days) {
                 return Err("invite validity must be between 1 and 365 days".into());
             }
-            let origin = config::public_url(std::env::var("PUBLIC_URL").ok())?;
-            let (id, code) = issue(pool, name, days).await?;
-            println!("ID: {id}\nInvite for {name} (expires in {days} days):\n{origin}/invite#{code}");
+            let (id, link) = issue(&mut tx, account, days * 24, &origin).await?;
+            tx.commit().await?;
+            println!(
+                "Account: {account}\nID: {id}\nInvite for {name} (expires in {days} days):\n{link}"
+            );
         }
         Some("list") if args.len() == 1 => {
             let rows = sqlx::query(
                 r#"
-                SELECT id, name, expires_at, key_id,
-                       CASE WHEN redeemed_at IS NOT NULL THEN 'redeemed'
+                SELECT invites.id, account_id, name, expires_at,
+                       CASE WHEN key_id IS NOT NULL THEN 'redeemed'
                             WHEN revoked THEN 'revoked'
                             WHEN expires_at <= now() THEN 'expired'
                             ELSE 'pending' END AS status
-                FROM invites ORDER BY created_at DESC, id
+                FROM invites
+                JOIN accounts ON accounts.id = account_id
+                ORDER BY invites.created_at DESC, invites.id
                 "#,
             )
             .fetch_all(pool)
             .await?;
             println!(
                 "{:36}  {:8}  {:20}  {:36}  NAME",
-                "ID", "STATUS", "EXPIRES (UTC)", "KEY ID"
+                "ID", "STATUS", "EXPIRES (UTC)", "ACCOUNT ID"
             );
             for row in rows {
-                let key = row.get::<Option<Uuid>, _>("key_id")
-                    .map(|id| id.to_string())
-                    .unwrap_or_else(|| "-".into());
                 println!(
-                    "{}  {:8}  {}  {:36}  {}",
+                    "{}  {:8}  {}  {}  {}",
                     row.get::<Uuid, _>("id"),
                     row.get::<String, _>("status"),
-                    row.get::<DateTime<Utc>, _>("expires_at").format("%Y-%m-%d %H:%M:%SZ"),
-                    key,
+                    row.get::<DateTime<Utc>, _>("expires_at")
+                        .format("%Y-%m-%d %H:%M:%SZ"),
+                    row.get::<Uuid, _>("account_id"),
                     row.get::<String, _>("name"),
                 );
             }
         }
         Some("revoke") if args.len() == 2 => {
             let id: Uuid = args[1].parse()?;
-            let result = sqlx::query("UPDATE invites SET revoked=true WHERE id=$1 AND redeemed_at IS NULL")
-                .bind(id)
-                .execute(pool)
-                .await?;
+            let result =
+                sqlx::query("UPDATE invites SET revoked = true WHERE id = $1 AND key_id IS NULL")
+                    .bind(id)
+                    .execute(pool)
+                    .await?;
             if result.rows_affected() == 0 {
-                return Err("invite not found or already redeemed; use key revoke for issued keys".into());
+                return Err(
+                    "invite not found or already redeemed; use key revoke for issued keys".into(),
+                );
             }
             println!("Revoked invite {id}");
         }
-        _ => return Err("usage: ytclip invite issue NAME [--expires-in DAYS] | invite list | invite revoke UUID".into()),
+        _ => return Err(usage.into()),
     }
     Ok(())
+}
+
+/// Give the caller a link that adds another of their devices to the account.
+pub async fn add_device(State(app): State<App>, caller: Caller) -> ApiResult {
+    let mut tx = app.pool.begin().await.map_err(internal)?;
+    accounts::lock(&mut tx, caller.account)
+        .await
+        .map_err(internal)?;
+    // A revoked device must not leave an invite behind.
+    caller.recheck(&mut tx).await?;
+    let recent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM invites
+         WHERE account_id = $1 AND created_at > now() - INTERVAL '1 hour'",
+    )
+    .bind(caller.account)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if recent >= DEVICE_LINKS_PER_HOUR {
+        return Ok(too_many(
+            3600,
+            "Too many device links. Try again in an hour",
+        ));
+    }
+    let (_, url) = issue(&mut tx, caller.account, 1, &app.config.public_url)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok((StatusCode::CREATED, Json(json!({ "url": url }))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -116,7 +160,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
     let created = || (StatusCode::CREATED, Json(json!({}))).into_response();
     let mut tx = app.pool.begin().await.map_err(internal)?;
     let invite = sqlx::query(
-        "SELECT id, name, revoked, key_id, expires_at FROM invites WHERE digest=$1 FOR UPDATE",
+        "SELECT id, account_id, revoked, key_id, expires_at FROM invites WHERE digest=$1 FOR UPDATE",
     )
     .bind(auth::digest(&code))
     .fetch_optional(&mut *tx)
@@ -143,9 +187,10 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
     if invite.get::<DateTime<Utc>, _>("expires_at") <= Utc::now() {
         return Err(error(StatusCode::GONE, "This invite has expired"));
     }
-    let name: String = invite.get("name");
-    let key_id = auth::issue(&mut tx, &name, &key).await.map_err(internal)?;
-    sqlx::query("UPDATE invites SET redeemed_at=now(), key_id=$1 WHERE id=$2")
+    let key_id = auth::issue(&mut tx, invite.get("account_id"), &key)
+        .await
+        .map_err(internal)?;
+    sqlx::query("UPDATE invites SET key_id=$1 WHERE id=$2")
         .bind(key_id)
         .bind(invite.get::<Uuid, _>("id"))
         .execute(&mut *tx)

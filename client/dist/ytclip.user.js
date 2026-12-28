@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.6.5
+// @version      0.7.0
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -91,21 +91,15 @@ function onVideoChange(callback) {
     document.addEventListener(type, callback, true);
   }
 }
-// The clip server and the API key for it, both kept by the userscript manager.
-const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
-
-// Store the server and its key together so simultaneous settings changes in
-// different tabs cannot associate one server's key with another origin.
+// The clip server and this device's API key for it, which come from an invite.
+// Both are kept by the userscript manager, and stored together so that changes
+// in different tabs cannot associate one server's key with another origin.
 function getCredentials() {
-  return GM_getValue("credentials", { origin: DEFAULT_SERVER, key: "" });
+  return GM_getValue("credentials", { origin: "", key: "" });
 }
 
 function getKey() {
   return getCredentials().key;
-}
-
-function setKey(key) {
-  GM_setValue("credentials", { origin: getServer(), key: key.trim() });
 }
 
 function getServer() {
@@ -120,12 +114,6 @@ function validateOrigin(value) {
     throw Error("Use an HTTPS origin, or HTTP on loopback");
   }
   return origin;
-}
-
-function setServer(value) {
-  const origin = validateOrigin(value);
-  if (origin === getServer()) return;
-  GM_setValue("credentials", { origin, key: "" });
 }
 
 // The key for an invite, saved before the server knows it. If its answer gets
@@ -175,9 +163,14 @@ async function redeemInvite(origin, code) {
   GM_setValue("invite", null);
 }
 
+const NO_KEY = "Open an invite link to set up ytclip";
+
 function request(method, path, data) {
   return new Promise((resolve, reject) => {
     const { origin, key } = getCredentials();
+    const refuse = (message, status) =>
+      reject(Object.assign(Error(message), { status }));
+    if (!key) return refuse(NO_KEY, 401);
     GM_xmlhttpRequest({
       method,
       url: origin + path,
@@ -201,9 +194,9 @@ function request(method, path, data) {
           if (key === current.key && origin === current.origin) {
             GM_setValue("credentials", { origin, key: "" });
           }
+          return refuse(NO_KEY, status);
         }
-        const message = body?.error ?? `Server error (HTTP ${status})`;
-        reject(Object.assign(Error(message), { status }));
+        refuse(body?.error ?? `Server error (HTTP ${status})`, status);
       },
       onerror: () => reject(Error("Network error")),
       ontimeout: () => reject(Error("Request timed out")),
@@ -211,10 +204,16 @@ function request(method, path, data) {
   });
 }
 
-// The latest clips of the key, including those that are not finished.
+// The latest clips of the account, including those that are not finished.
 async function listClips() {
   const { jobs } = await request("GET", "/api/jobs?limit=100");
   return jobs;
+}
+
+// A link that lets another device use this account.
+async function createDeviceLink() {
+  const { url } = await request("POST", "/api/invites");
+  return url;
 }
 
 function deleteClip(id) {
@@ -1133,8 +1132,9 @@ function createClips() {
         .filter(({ id }) => !making.has(id));
       finished.replaceChildren(...clips.map(withLink));
       empty.hidden = false;
-    } catch ({ message }) {
-      if (current === loads) problem.textContent = message;
+    } catch ({ message, status }) {
+      // The trimmer already says that the key is missing or was rejected.
+      if (current === loads && status !== 401) problem.textContent = message;
     }
   }
 
@@ -1224,43 +1224,6 @@ function createClips() {
 
   return { node, badge, load, fit, forget, follow, fail };
 }
-// Asks for the API key and the server in the browser's own dialogs, which
-// YouTube's page cannot read.
-
-function askForKey() {
-  const origin = getServer();
-  const key = prompt(
-    `API key for ${origin} (stored privately by your userscript manager)`,
-    getKey(),
-  );
-  if (key === null) return;
-  if (origin !== getServer()) {
-    alert(
-      "The clip server changed while this dialog was open. Set the API key again.",
-    );
-    return;
-  }
-  setKey(key);
-}
-
-function askForServer() {
-  const server = prompt(
-    "Clip server URL (HTTPS, or loopback HTTP)",
-    getServer(),
-  );
-  if (server === null) return;
-  try {
-    setServer(server);
-  } catch (error) {
-    alert(error.message);
-  }
-}
-
-// Whether there is a key, which is asked for if it is missing.
-function ensureKey() {
-  if (!getKey()) askForKey();
-  return Boolean(getKey());
-}
 // The invite page and userscript communicate through the guide's DOM. Only
 // this privileged script sees the API key, which it generates.
 
@@ -1284,7 +1247,7 @@ function setupInvite() {
     if (valid()) {
       status.textContent = "Click Activate invite to configure ytclip automatically.";
     } else if (code()) {
-      status.textContent = "This invitation link is invalid. Request a new link from your administrator.";
+      status.textContent = "This invitation link is invalid. Get a new one from your administrator or another device.";
     } else if (configured) {
       status.textContent = "ytclip is configured for this server.";
       button.hidden = true;
@@ -1299,7 +1262,7 @@ function setupInvite() {
     if (
       getKey() &&
       !confirm(
-        `Activate the invite from ${origin}? This replaces your existing ytclip API key and server settings. Save your old key from the userscript menu on YouTube first if you still need to manage its clips.`,
+        `Activate the invite from ${origin}? If this browser uses another ytclip account, you can then only manage the clips of that account on its other devices.`,
       )
     ) return;
     const invite = code();
@@ -1310,7 +1273,7 @@ function setupInvite() {
       await redeemInvite(origin, invite);
     } catch (error) {
       const advice = error.status === 404 || error.status === 410
-        ? "Request a new invitation from your administrator."
+        ? "Get a new link from your administrator or another device."
         : "Try again.";
       status.textContent = `${error.message}. ${advice}`;
       busy = false;
@@ -1415,9 +1378,7 @@ function setupApp() {
   }
 
   function open() {
-    // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = findVideo();
-    if (!ensureKey()) return;
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     clips.load();
@@ -1434,7 +1395,6 @@ function setupApp() {
 
   // Ask the server for the clip. The trimmer stays open until it accepts.
   async function make() {
-    if (!ensureKey()) return;
     const { start, end } = trimmer.selection;
     const clip = {
       url: location.href,
@@ -1461,6 +1421,18 @@ function setupApp() {
     refusal.textContent = message;
   }
 
+  async function addDevice() {
+    try {
+      GM_setClipboard(await createDeviceLink());
+      GM_notification({
+        title: "Device link copied",
+        text: "Open it on your other device within an hour. It gives full access to your clips, so keep it to yourself.",
+      });
+    } catch ({ message }) {
+      alert(message);
+    }
+  }
+
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
@@ -1475,8 +1447,7 @@ function setupApp() {
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }
 
-  GM_registerMenuCommand("Set API key", askForKey);
-  GM_registerMenuCommand("Set clip server", askForServer);
+  GM_registerMenuCommand("Add a device", addDevice);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);

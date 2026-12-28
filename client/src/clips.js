@@ -64,8 +64,9 @@ function createClips() {
         .filter(({ id }) => !making.has(id));
       finished.replaceChildren(...clips.map(withLink));
       empty.hidden = false;
-    } catch ({ message }) {
-      if (current === loads) problem.textContent = message;
+    } catch ({ message, status }) {
+      // The trimmer already says that the key is missing or was rejected.
+      if (current === loads && status !== 401) problem.textContent = message;
     }
   }
 

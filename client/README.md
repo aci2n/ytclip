@@ -25,7 +25,6 @@ The sources in `src/` are plain JavaScript functions and constants. `make bundle
 | `trimmer.js` | The bar and the fields that choose the times |
 | `preview.js` | Plays the chosen part in YouTube's player |
 | `clips.js` | The list of clips above the bar, and the number on the button |
-| `settings.js` | Dialogs for the key and the server |
 | `invite.js` | Guided setup and private invite activation |
 | `app.js` | The button and the shortcuts, which put all this together on YouTube |
 | `main.js` | Starts `app.js` or, on an invite page, `invite.js` |
@@ -36,7 +35,9 @@ Unit tests use Node's built-in test runner and load the functions in the first t
 
 ## Configuration and behavior
 
-The default origin is `https://ytclip.i2n.duckdns.org`; local development can configure `http://127.0.0.1:8080` using **Set clip server** in the userscript manager's menu, which discards the key so it never reaches another server. Remote origins require HTTPS. The userscript stores its server origin and API key together in private GM storage, so simultaneous changes cannot mix credentials across servers. Manual credentials are configured in native dialogs, outside the page DOM.
+The server and API key come from an invite. The userscript stores both together in private GM storage, so simultaneous changes cannot mix credentials across servers. Without a key, or after the server rejects it, the trimmer opens as usual but asks for an invite link instead of making clips. For local development, run the server with `PUBLIC_URL=http://127.0.0.1:8080` and activate an invite it issues. Remote origins require HTTPS.
+
+**Add a device** in the userscript manager's menu copies a link, made by the server, that adds a key for another device to the same account. No key ever leaves its device except in requests to its server.
 
 On an invite page, the script signals its presence through a DOM attribute and enables activation. It reads the invite code from the URL fragment only on explicit activation and registers a new key through `/api/invites/redeem` without sending the existing one. It generates that key and saves it in GM storage before the request, so activating again after a lost response sends the same key. It confirms replacement of existing credentials, replaces them once the server accepts the new key, and removes the used fragment from the current history entry. Only the status is shown in the guide. The default server and HTTP loopback hosts `localhost` and `127.0.0.1` are included in the metadata. For a custom origin, add its `/invite` URL to ytclip's user matches in your manager and refresh.
 
@@ -52,6 +53,6 @@ Nothing covers the video unless the user asks for it. A number on the button cou
 
 The list of clips is a native `details` element at the top of the trimmer. It expands upwards, so its arrow stays under the pointer. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls. It is expanded by default and keeps its open or closed state, even if the trimmer closes in the meantime. The finished clips are loaded with the page if there is a key, so they are already there when the trimmer opens, which refreshes them.
 
-When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a rejected key, which it forgets and asks for again. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the key's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
+When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a missing or rejected key, which it forgets. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the account's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
 
 To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).
