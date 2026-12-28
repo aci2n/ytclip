@@ -19,7 +19,7 @@ function setupApp() {
       title: "Clip (x)",
       // Without this, the number on it would be its name.
       ariaLabel: "Clip (x)",
-      onclick: () => (trimmer.selection ? close() : clip()),
+      onclick: toggle,
     },
     icon(SCISSORS),
     clips.badge,
@@ -29,10 +29,7 @@ function setupApp() {
   const trimmer = createTrimmer(
     [clips.node, refusal],
     [
-      action(
-        { id: "ytclip-clip-button", title: "Clip (x)", onclick: clip },
-        "Clip",
-      ),
+      action({ id: "ytclip-clip-button", onclick: clip }, "Clip"),
       action({ title: "Cancel (Esc)", onclick: close }, "Cancel"),
     ],
   );
@@ -71,6 +68,11 @@ function setupApp() {
     follow();
     clips.fit();
     if (trimmer.selection) frame = requestAnimationFrame(everyFrame);
+  }
+
+  function toggle() {
+    if (trimmer.selection) close();
+    else clip();
   }
 
   function clip() {
@@ -151,7 +153,7 @@ function setupApp() {
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
-    if (key === "x") clip();
+    if (key === "x") toggle();
     if (key === "escape") close();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");

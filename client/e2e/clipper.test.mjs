@@ -240,14 +240,13 @@ const draws = (...expected) =>
     expected,
   );
 
-/** Press keys one after the other, before the server can answer the first. */
-const pressAtOnce = (...keys) =>
-  firefox.run((...keys) => {
-    for (const key of keys) {
-      const press = new KeyboardEvent("keydown", { key, bubbles: true });
-      document.body.dispatchEvent(press);
-    }
-  }, ...keys);
+/** Ask for a clip and close the trimmer before the server can answer. */
+const clipAndClose = () =>
+  firefox.run(() => {
+    document.querySelector("#ytclip-clip-button").click();
+    const press = new KeyboardEvent("keydown", { key: "x", bubbles: true });
+    document.body.dispatchEvent(press);
+  });
 
 /** Drag a handle. The bar shows 150 seconds. */
 async function drag(edge, seconds) {
@@ -418,7 +417,7 @@ test("times can be typed", async () => {
   assert.equal(await firefox.run(() => document.body.dataset.key), undefined);
 });
 
-test("X, S, E and Escape do everything from the keyboard", async () => {
+test("X, S, E and Escape work from the keyboard", async () => {
   await seek(60.6);
   await firefox.press("s");
   await selects();
@@ -429,9 +428,10 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await seek(70.2);
   await firefox.press("e");
   await selects("1:00", "1:11", "11 s");
+  // Another X only closes the trimmer.
   await firefox.press("x");
-  await marks("1");
-  assert.deepEqual(ranges(), [[60000, 71000]]);
+  await selects();
+  assert.deepEqual(ranges(), []);
   await isAt(71);
   assert.equal(await firefox.run(() => video.paused), true);
   await firefox.press("x");
@@ -612,7 +612,7 @@ test("clips being made are counted, and listed above the trimmer", async () => {
     await seek(time);
     await firefox.press("x");
     await selects(start, end, "30 s");
-    await firefox.press("x");
+    await click("Clip");
     await marks(count);
   }
   // The list can learn this before the number does. It has each clip once.
@@ -743,13 +743,13 @@ test("the list is loaded before the trimmer opens, which refreshes it", async (t
 test("another video closes the trimmer but keeps the clips", async () => {
   await seek(26);
   await firefox.press("x");
-  await firefox.press("x");
+  await click("Clip");
   await marks("1");
   // Another clip fails, which the user sees.
   const reason = "Too many clips";
   refusal = JSON.stringify({ error: reason });
   await firefox.press("x");
-  await pressAtOnce("x", "Escape");
+  await clipAndClose();
   await firefox.wait(() => notified.length);
   await firefox.press("x");
   await selects("0:11", "0:41", "30 s");
@@ -828,7 +828,7 @@ test("ads and livestreams cannot be clipped", async () => {
   await seek(30);
   const disabled = () => document.querySelector("#ytclip-button").disabled;
   assert.equal(await firefox.run(disabled), true);
-  for (const key of ["s", "e", "x"]) await firefox.press(key);
+  for (const key of ["s", "e"]) await firefox.press(key);
   await click("Clip");
   await drag("end", -5);
   await selects("0:21", "0:51", "30 s");
@@ -925,15 +925,19 @@ test("a refused clip stays selected with the reason", async () => {
   await click("Clip");
   await refuses(reason);
   refusal = "";
-  // Pressing X twice asks for one clip.
-  await pressAtOnce("x", "x");
+  // Clicking twice asks for one clip.
+  await firefox.run(() => {
+    const button = document.querySelector("#ytclip-clip-button");
+    button.click();
+    button.click();
+  });
   await marks("1");
   await selects();
   await refuses("");
   // Without the trimmer, the reason is where the clip would have been.
   refusal = JSON.stringify({ error: reason });
   await firefox.press("x");
-  await pressAtOnce("x", "Escape");
+  await clipAndClose();
   await firefox.wait(() => notified.length);
   await selects();
   assert.equal(ranges().length, 4);

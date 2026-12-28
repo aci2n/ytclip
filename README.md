@@ -30,7 +30,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 |---|---|
 | **S** or **E** | Start or end the clip at the current moment |
 | **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
-| **X** | Make the clip |
+| **X** | Open or close the clipper |
 | **Esc** | Cancel, or leave fullscreen |
 
 You can also type a time, such as 1:23 or 1:23.5. **Space** still plays and pauses the video then.
