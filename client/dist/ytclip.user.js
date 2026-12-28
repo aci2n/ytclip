@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.6.3
+// @version      0.6.4
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -1069,6 +1069,8 @@ function createTrimmer(above, buttons) {
 function createClips() {
   // The IDs of the clips being made.
   const making = new Set();
+  // How often the finished clips were requested.
+  let loads = 0;
 
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
@@ -1114,16 +1116,20 @@ function createClips() {
   }
 
   async function load() {
+    const current = ++loads;
+    problem.textContent = "";
     try {
-      const clips = (await listClips())
+      const jobs = await listClips();
+      // A later request has newer clips, even if it was answered first.
+      if (current !== loads) return;
+      const clips = jobs
         .filter(({ share_url }) => share_url)
         // The server can finish a clip before this page notices.
         .filter(({ id }) => !making.has(id));
       finished.replaceChildren(...clips.map(withLink));
-      problem.textContent = "";
       empty.hidden = false;
     } catch ({ message }) {
-      problem.textContent = message;
+      if (current === loads) problem.textContent = message;
     }
   }
 
@@ -1480,6 +1486,8 @@ function setupApp() {
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
+  // Have the list ready before the trimmer opens, which only refreshes it.
+  if (getKey()) clips.load();
 }
 // The userscript runs on YouTube and on the clip server's invite page.
 if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {

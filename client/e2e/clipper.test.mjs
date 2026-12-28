@@ -14,6 +14,8 @@ const manager = read("manager.js");
 const inviteCode = "a".repeat(64);
 const inviteKey = "b".repeat(64);
 let scriptInstalled = false;
+// The key that is stored before the script starts.
+let savedKey = "";
 let inviteRefusal;
 
 let firefox;
@@ -57,7 +59,8 @@ const server = createServer(async (request, response) => {
   }
   if (url === "/manager.js") {
     response.setHeader("content-type", "text/javascript");
-    return response.end(manager);
+    return response.end(`${manager}
+storage.key = "${savedKey}";`);
   }
   if (url === "/ytclip.user.js") {
     response.setHeader("content-type", "text/javascript");
@@ -694,6 +697,29 @@ test("the list has the latest clips and what to do with them", async () => {
   await click("Delete");
   await lists("No clips yet");
   assert.equal(firefox.dialogs.at(-1), "job not found");
+});
+
+test("the list is loaded before the trimmer opens, which refreshes it", async (t) => {
+  const listed = () =>
+    requests.filter(({ url }) => url.startsWith("/api/jobs")).length;
+  assert.equal(listed(), 0);
+  const clip = { state: "completed", title: "Boats", views: 1 };
+  const times = { start_ms: 0, end_ms: 9000 };
+  jobs = [{ ...clip, ...times, id: "a", share_url: "/c/a" }];
+  savedKey = "secret";
+  t.after(() => (savedKey = ""));
+  await open("/watch?v=abcdefghijk");
+  const rows = () =>
+    [...document.querySelectorAll(".ytclip-clip")].map(
+      (row) => row.textContent,
+    );
+  await becomes(() => firefox.run(rows), ["Boats0:00–0:09CopyDelete"]);
+  assert.equal(listed(), 1);
+  await selects();
+  jobs.unshift({ ...clip, ...times, id: "b", title: "Cars", share_url: "/c/b" });
+  await clickButton();
+  await lists("Cars0:00–0:09CopyDelete", "Boats0:00–0:09CopyDelete");
+  assert.equal(listed(), 2);
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {

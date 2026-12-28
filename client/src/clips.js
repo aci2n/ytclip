@@ -5,6 +5,8 @@
 function createClips() {
   // The IDs of the clips being made.
   const making = new Set();
+  // How often the finished clips were requested.
+  let loads = 0;
 
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
@@ -50,16 +52,20 @@ function createClips() {
   }
 
   async function load() {
+    const current = ++loads;
+    problem.textContent = "";
     try {
-      const clips = (await listClips())
+      const jobs = await listClips();
+      // A later request has newer clips, even if it was answered first.
+      if (current !== loads) return;
+      const clips = jobs
         .filter(({ share_url }) => share_url)
         // The server can finish a clip before this page notices.
         .filter(({ id }) => !making.has(id));
       finished.replaceChildren(...clips.map(withLink));
-      problem.textContent = "";
       empty.hidden = false;
     } catch ({ message }) {
-      problem.textContent = message;
+      if (current === loads) problem.textContent = message;
     }
   }
 
