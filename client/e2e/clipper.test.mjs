@@ -479,6 +479,15 @@ test("shortcuts work while typing times", async () => {
   await isAt(95);
   for (let i = 0; i < 2; i++) await firefox.press("Shift", "ArrowLeft");
   await isAt(85);
+  // With Ctrl, the browser selects text.
+  await firefox.press("Control", "Shift", "ArrowLeft");
+  const selected = () => {
+    const { selectionStart, selectionEnd } = document.activeElement;
+    return selectionEnd - selectionStart;
+  };
+  assert.ok(await firefox.run(selected));
+  await firefox.press("Control", "ArrowDown");
+  await isAt(85);
   await selects("1:2", "1:35", "12 s");
   await firefox.press("Escape");
   // P plays what was typed as either end.

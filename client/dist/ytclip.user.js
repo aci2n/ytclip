@@ -920,6 +920,7 @@ function createTrimmer(above, buttons, press) {
       title:
         `Clip ${edge}, such as 1:23 or 1:23.5. ` +
         "Up and Down move it by 1 second, with Shift by 0.1. " +
+        "Shift with Left and Right moves the video by 5. " +
         `${key} moves it to the playback position, with Shift exactly`,
       onchange() {
         // A video that was left behind can still have a time half typed.
@@ -931,6 +932,8 @@ function createTrimmer(above, buttons, press) {
       onkeydown(event) {
         // In fullscreen, YouTube's player around this has its own shortcuts.
         event.stopPropagation();
+        // The browser has its own, for example to select text.
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
         const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
         if (direction) {
           event.preventDefault();
