@@ -337,6 +337,13 @@ test("times can be typed", async () => {
   await firefox.press("Enter");
   await selects("1:03.5", "1:41", "37.5 s");
   await type(1, "2:00");
+  // Space plays and pauses instead of being typed.
+  for (const paused of [false, true]) {
+    await firefox.press(" ");
+    assert.equal(await firefox.run(() => video.paused), paused);
+  }
+  const typed = await firefox.run(() => document.activeElement.value);
+  assert.equal(typed, "2:00");
   await firefox.press("Escape");
   await selects("1:03.5", "1:41", "37.5 s");
   // The other end follows if it is too far away.

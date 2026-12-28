@@ -722,6 +722,11 @@ function createTrimmer(clips, ...buttons) {
           const step = event.shiftKey ? 0.1 : 1;
           slide(edge, selection[edge] + direction * step);
         }
+        if (event.key === " ") {
+          // Times have no spaces, so this does the same as everywhere else.
+          event.preventDefault();
+          if (!event.repeat) playOrPause();
+        }
         if (event.key === "Escape") render();
         if (["Enter", "Escape"].includes(event.key)) node.blur();
       },
@@ -750,13 +755,23 @@ function createTrimmer(clips, ...buttons) {
       };
       node.onlostpointercapture = () => {
         node.onpointermove = null;
-        // This fails if the video is paused again before it could start.
-        if (!paused) video.play().catch(() => {});
+        if (!paused) play();
         if (!selection) return;
         selection.held = false;
         drop?.();
       };
     };
+  }
+
+  function play() {
+    // This fails if the video is paused again before it could start.
+    YouTube.video().play().catch(() => {});
+  }
+
+  function playOrPause() {
+    const video = YouTube.video();
+    if (video.paused) play();
+    else video.pause();
   }
 
   function jump(time) {
