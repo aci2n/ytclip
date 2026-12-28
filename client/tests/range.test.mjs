@@ -18,14 +18,14 @@ const {
   "viewAround",
 ]);
 
-test("the current moment is suggested with 15 seconds on each side", () => {
-  assert.deepEqual(suggestRange(100, 600), { start: 85, end: 115 });
-  assert.deepEqual(suggestRange(100.4, 600), { start: 85, end: 115 });
-  assert.deepEqual(suggestRange(100.6, 600), { start: 86, end: 116 });
+test("more is suggested before the current moment than after it", () => {
+  assert.deepEqual(suggestRange(100, 600), { start: 80, end: 110 });
+  assert.deepEqual(suggestRange(100.4, 600), { start: 80, end: 110 });
+  assert.deepEqual(suggestRange(100.6, 600), { start: 81, end: 111 });
   // Near the ends of the video, there is more on the other side.
   assert.deepEqual(suggestRange(5, 600), { start: 0, end: 30 });
-  assert.deepEqual(suggestRange(15, 200.5), { start: 0, end: 30 });
-  assert.deepEqual(suggestRange(185, 200.5), { start: 170, end: 200 });
+  assert.deepEqual(suggestRange(20, 200.5), { start: 0, end: 30 });
+  assert.deepEqual(suggestRange(190, 200.5), { start: 170, end: 200 });
   assert.deepEqual(suggestRange(200.5, 200.5), { start: 170, end: 200 });
   assert.deepEqual(suggestRange(3, 12.3), { start: 0, end: 12 });
   assert.deepEqual(suggestRange(30.6, 30.6), { start: 0, end: 30 });

@@ -3,8 +3,10 @@
 
 // The longest clip that the server accepts.
 const LONGEST = 120;
-// The length of the clip to suggest.
+// The length of the clip to suggest, and how much of it is before the current
+// moment. People react after they have seen something.
 const SUGGESTED = 30;
+const BEFORE = 20;
 // How much of the video to show around a selection. On the whole timeline of a
 // long video, a clip would only be a few pixels wide.
 const VISIBLE = 150;
@@ -17,11 +19,10 @@ function roundTime(time) {
   return Math.round(time * 1000) / 1000;
 }
 
-// Whole seconds, with the current one in the middle.
+// Whole seconds around the current one.
 function suggestRange(now, duration) {
   const last = Math.floor(duration);
-  const centered = Math.round(now - SUGGESTED / 2);
-  const start = clamp(centered, 0, last - SUGGESTED);
+  const start = clamp(Math.round(now - BEFORE), 0, last - SUGGESTED);
   return { start, end: Math.min(start + SUGGESTED, last) };
 }
 

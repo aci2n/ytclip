@@ -279,12 +279,12 @@ const ranges = () =>
   posted("/api/jobs").map(({ body }) => [body.start_ms, body.end_ms]);
 
 test("the trimmer clips the current moment and copies the link", async () => {
-  await seek(50.4);
+  await seek(55.4);
   await clickButton();
   await selects("0:35", "1:05", "30 s");
   await lists("No clips yet");
   // The video goes on from there.
-  await isAt(50.4);
+  await isAt(55.4);
   assert.equal(posted("/api/lookups").length, 1);
   // Another click only closes it.
   await clickButton();
@@ -293,7 +293,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
   await click("Clip");
   await marks("1");
   await selects();
-  await isAt(50.4);
+  await isAt(55.4);
   assert.deepEqual(posted("/api/jobs"), [
     {
       method: "POST",
@@ -320,7 +320,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
 });
 
 test("the handles move the ends and show their frames", async () => {
-  await seek(86);
+  await seek(91);
   // YouTube's shortcuts would not work on another control that takes the focus.
   await firefox.run(() => movie_player.focus());
   const focused = () => firefox.run(() => document.activeElement.id);
@@ -350,7 +350,7 @@ test("the handles move the ends and show their frames", async () => {
 });
 
 test("handles pause a playing video, which then plays the change", async () => {
-  await seek(46);
+  await seek(51);
   await clickButton();
   await firefox.run(async () => {
     await video.play();
@@ -375,7 +375,7 @@ test("handles pause a playing video, which then plays the change", async () => {
 });
 
 test("times can be typed", async () => {
-  await seek(86);
+  await seek(91);
   await clickButton();
   // In fullscreen, the trimmer is in the player, which has its own shortcuts.
   await firefox.run(() => {
@@ -420,7 +420,7 @@ test("times can be typed", async () => {
 });
 
 test("shortcuts work while typing times", async () => {
-  await seek(86);
+  await seek(91);
   await clickButton();
   await selects("1:11", "1:41", "30 s");
   // The start that was typed counts, and so does where the video was.
@@ -447,7 +447,7 @@ test("shortcuts work while typing times", async () => {
   await firefox.press("x");
   await selects();
   // The field no longer has the focus.
-  await seek(100);
+  await seek(105);
   await firefox.press("x");
   await selects("1:25", "1:55", "30 s");
 });
@@ -457,12 +457,12 @@ test("X, S, E and Escape work from the keyboard", async () => {
   await firefox.press("s");
   await selects();
   await firefox.press("x");
-  await selects("0:46", "1:16", "30 s");
+  await selects("0:41", "1:11", "30 s");
   await firefox.press("s");
-  await selects("1:00", "1:16", "16 s");
-  await seek(70.2);
-  await firefox.press("e");
   await selects("1:00", "1:11", "11 s");
+  await seek(71.2);
+  await firefox.press("e");
+  await selects("1:00", "1:12", "12 s");
   await seek(68.25);
   await firefox.press("Shift", "E");
   await selects("1:00", "1:08.25", "8.25 s");
@@ -476,13 +476,13 @@ test("X, S, E and Escape work from the keyboard", async () => {
   await isAt(61.5);
   assert.equal(await firefox.run(() => video.paused), true);
   await firefox.press("x");
-  await selects("0:47", "1:17", "30 s");
+  await selects("0:42", "1:12", "30 s");
   await firefox.press("Escape");
   await selects();
 });
 
 test("closing the trimmer leaves the video where it is", async () => {
-  await seek(60.5);
+  await seek(65.5);
   await clickButton();
   await drag("end", 5);
   await selects("0:46", "1:21", "35 s");
@@ -503,7 +503,7 @@ test("closing the trimmer leaves the video where it is", async () => {
     await isAt(place);
   }
   // A playing preview keeps playing from its current position.
-  await seek(60);
+  await seek(65);
   await clickButton();
   await click("30 s");
   await firefox.wait(() => video.currentTime > 45 && video.currentTime < 47);
@@ -515,7 +515,7 @@ test("closing the trimmer leaves the video where it is", async () => {
   assert.equal(await firefox.run(() => video.paused), false);
   // A preview that reached the end stays paused there.
   await firefox.run(() => video.pause());
-  await seek(60);
+  await seek(65);
   await clickButton();
   await click("30 s");
   await seek(74.8);
@@ -528,7 +528,7 @@ test("closing the trimmer leaves the video where it is", async () => {
 });
 
 test("a click outside the video closes the trimmer", async () => {
-  await seek(60);
+  await seek(65);
   await clickButton();
   await selects("0:45", "1:15", "30 s");
   // The player and the trimmer itself do not count as outside.
@@ -646,9 +646,9 @@ test("clips being made are counted, and listed above the trimmer", async () => {
   await firefox.click(await find("#fullscreen"));
   await firefox.wait(() => document.fullscreenElement);
   for (const [time, start, end, count] of [
-    [26, "0:11", "0:41", "1"],
-    [36, "0:21", "0:51", "2"],
-    [46, "0:31", "1:01", "3"],
+    [31, "0:11", "0:41", "1"],
+    [41, "0:21", "0:51", "2"],
+    [51, "0:31", "1:01", "3"],
   ]) {
     await seek(time);
     await firefox.press("x");
@@ -782,7 +782,7 @@ test("the list is loaded before the trimmer opens, which refreshes it", async (t
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
-  await seek(26);
+  await seek(31);
   await firefox.press("x");
   await click("Clip");
   await marks("1");
@@ -819,7 +819,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
 });
 
 test("a video is never clipped with the times of the one before", async () => {
-  await seek(86);
+  await seek(91);
   await clickButton();
   await selects("1:11", "1:41", "30 s");
   // The address changes first. The times of the new video are not known yet.
@@ -840,7 +840,7 @@ test("a video is never clipped with the times of the one before", async () => {
 });
 
 test("the preview leaves the next video alone", async () => {
-  await seek(40);
+  await seek(45);
   await clickButton();
   await selects("0:25", "0:55", "30 s");
   // It can start anywhere, which is not the end of the clip before.
@@ -859,7 +859,7 @@ test("the preview leaves the next video alone", async () => {
 });
 
 test("ads and livestreams cannot be clipped", async () => {
-  await seek(36);
+  await seek(41);
   await clickButton();
   // An ad plays in the same element, with its own times.
   await firefox.run(() => {
@@ -954,7 +954,7 @@ test("the menu copies a link for another device", async () => {
 test("a refused clip stays selected with the reason", async () => {
   const reason = "API key quota reached: 5 clips per minute";
   refusal = JSON.stringify({ error: reason });
-  await seek(36);
+  await seek(41);
   await firefox.press("x");
   await click("Clip");
   await refuses(reason);

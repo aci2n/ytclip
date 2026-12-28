@@ -21,7 +21,7 @@ Components:
 # client
 - userscript for violentmonkey on firefox mainly (tampermonkey and chrome optional)
 - modern javascript only
-- one button in YouTube's player: it selects the current moment with 15 seconds on each side, lets the user trim that and makes the clip
+- one button in YouTube's player: it selects the current moment with 20 seconds before and 10 after it, lets the user trim that and makes the clip
 - clips have video and audio; audio-only exports are for other users of the API
 - client/ folder
 
@@ -95,7 +95,7 @@ Requirements:
 
 ## Client and validation
 - the client is one scissors button in the watch player's control bar. A click opens a trimmer above it and another one closes it. X does the same. Keep it small, with the patterns that clipping tools share, and leave playback, the focus and other keys to YouTube.
-- the trimmer starts with 30 whole seconds, 15 on each side of the playback position, or with the first or the last 30 near an end of the video. The video goes on from there. The trimmer has a bar with a handle for each end and the playback position, both times as text fields, a preview button (▶ and the length), Clip and Cancel. The bar shows 150 seconds around the selection and moves on when an end is dropped at its edge.
+- the trimmer starts with 30 whole seconds, 20 before the playback position and 10 after it, or with the first or the last 30 near an end of the video. The video goes on from there. The trimmer has a bar with a handle for each end and the playback position, both times as text fields, a preview button (▶ and the length), Clip and Cancel. The bar shows 150 seconds around the selection and moves on when an end is dropped at its edge.
 - handles move by whole seconds and stop at each other and at two minutes. Fields accept decimals; Up and Down move them by a second, or a tenth with Shift, and Space plays and pauses the video. X, S and E work in the fields too, after applying what was typed in the other one. S and E move the start and the end to the playback position, in whole seconds with that moment inside the clip, or exactly there with Shift. For typed times and these keys, the other end follows if the clip would be too short or too long. Escape cancels, and so does a click outside both the player and the trimmer.
 - the preview button plays the selection from its start. While the trimmer is open, the video always pauses when it plays to the end of the selection, or just before the video's own end, where YouTube would play the next one. The user can play on from there and seek elsewhere. Dragging pauses the video to show the frame at each time. After a change, a video that was playing goes on from the start of the clip, or from 3 seconds before its end if that changed, even if it has paused at the end. Closing the trimmer leaves the video at its current position and preserves whether it is playing or paused. Moving to another video closes the trimmer. The address changes before the video, so never use the times of one for the other.
 - a badge on the button counts the clips being made. A native notification says when a link was copied, includes the share URL and opens it when clicked, or says why a clip failed. Nothing else appears by itself, neither on the video nor elsewhere on the page.
