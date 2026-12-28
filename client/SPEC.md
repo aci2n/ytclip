@@ -52,6 +52,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 
 - An arrow at the top of the clipper collapses and expands it. It starts expanded, and stays as the user leaves it until the page loads again.
 - First come the clips being made with their progress, then the failed ones with the reason, until the clipper closes with the list expanded, then the latest finished ones.
+- Clips that have finished since the list was last seen glow for a moment.
 - Each finished clip has its title, which opens its page and shows the views as a tooltip, its times, **Copy**, and **Delete**, which asks first.
 
 ## Setup

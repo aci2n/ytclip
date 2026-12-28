@@ -143,6 +143,24 @@ const STYLES = `
     min-height: 34px;
   }
 
+  /* Clips that have finished since the user last saw the list glow once. */
+  .ytclip-new {
+    border-radius: 6px;
+    animation: ytclip-glow 1.5s ease-out;
+  }
+
+  @keyframes ytclip-glow {
+    from {
+      background: rgb(62 166 255 / 40%);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ytclip-new {
+      animation: none;
+    }
+  }
+
   .ytclip-clip a {
     flex: 1;
     overflow: hidden;

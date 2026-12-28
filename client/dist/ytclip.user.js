@@ -497,6 +497,24 @@ const STYLES = `
     min-height: 34px;
   }
 
+  /* Clips that have finished since the user last saw the list glow once. */
+  .ytclip-new {
+    border-radius: 6px;
+    animation: ytclip-glow 1.5s ease-out;
+  }
+
+  @keyframes ytclip-glow {
+    from {
+      background: rgb(62 166 255 / 40%);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ytclip-new {
+      animation: none;
+    }
+  }
+
   .ytclip-clip a {
     flex: 1;
     overflow: hidden;
@@ -1080,6 +1098,8 @@ function createClips() {
   const making = new Set();
   // How they ended while the trimmer was closed: ✓, or ! if one failed.
   let news = "";
+  // The IDs of the finished clips that the user has not seen yet.
+  const unseen = new Set();
   // How often the finished clips were requested.
   let loads = 0;
 
@@ -1128,11 +1148,15 @@ function createClips() {
 
   // When the trimmer closes, the user has seen what is in the open list.
   function forget() {
-    if (node.open) failed.replaceChildren();
+    if (!node.open) return;
+    failed.replaceChildren();
+    unseen.clear();
+    for (const row of finished.children) row.classList.remove("ytclip-new");
   }
 
   async function load() {
     const current = ++loads;
+    const start = performance.now();
     // The trimmer opens, and shows how they ended.
     news = "";
     count();
@@ -1145,7 +1169,11 @@ function createClips() {
         .filter(({ share_url }) => share_url)
         // The server can finish a clip before this page notices.
         .filter(({ id }) => !making.has(id));
-      finished.replaceChildren(...clips.map(withLink));
+      const rows = clips.map(withLink);
+      // They replace others that may glow already, so go on from there.
+      const delay = `${start - performance.now()}ms`;
+      for (const row of rows) row.style.animationDelay = delay;
+      finished.replaceChildren(...rows);
       empty.hidden = false;
     } catch ({ message, status }) {
       // The trimmer already says that the key is missing or was rejected.
@@ -1205,6 +1233,7 @@ function createClips() {
       "Delete",
     );
     const row = describe(clip, link, copy, remove);
+    row.classList.toggle("ytclip-new", unseen.has(clip.id));
     return row;
   }
 
@@ -1233,6 +1262,7 @@ function createClips() {
         text: `${name(clip)}\n${href}`,
         onclick: () => GM_openInTab(href, { active: true }),
       });
+      unseen.add(id);
       finished.prepend(withLink(done));
       report("✓");
     } catch ({ message }) {

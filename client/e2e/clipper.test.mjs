@@ -330,6 +330,16 @@ test("the trimmer clips the current moment and copies the link", async () => {
   assert.deepEqual(notified, [["Link copied", `Example video\n${origin}/c/clip1`]]);
   await firefox.run(() => notificationClicks.at(-1)());
   assert.deepEqual(await firefox.run(() => opened), [`${origin}/c/clip1`]);
+  // It glows the first time that the user sees it.
+  const glowing = () =>
+    [...document.querySelectorAll(".ytclip-clip")].map(
+      (row) => row.getAnimations().length,
+    );
+  await clickButton();
+  assert.deepEqual(await firefox.run(glowing), [1]);
+  await clickButton();
+  await clickButton();
+  assert.deepEqual(await firefox.run(glowing), [0]);
   assert.deepEqual(firefox.errors, []);
 });
 
