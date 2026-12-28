@@ -26,7 +26,7 @@ pub async fn issue(
     token: &str,
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,account_id,digest) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO api_keys (id, account_id, digest) VALUES ($1, $2, $3)")
         .bind(id)
         .bind(account)
         .bind(digest(token))

@@ -122,10 +122,8 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     }
     let usage = sqlx::query(
         r#"
-        SELECT COUNT(*) FILTER (
-            WHERE created_at > now() - INTERVAL '1 minute'
-        ) AS recent,
-        COALESCE(SUM(duration_ms), 0)::bigint AS duration
+        SELECT count(*) FILTER (WHERE created_at > now() - INTERVAL '1 minute') AS recent,
+               coalesce(sum(duration_ms), 0)::bigint AS duration
         FROM submissions
         WHERE account_id = $1
         "#,
@@ -135,7 +133,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     .await
     .map_err(internal)?;
     let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM jobs WHERE account_id=$1 AND state IN ('queued','running')",
+        "SELECT count(*) FROM jobs WHERE account_id = $1 AND state IN ('queued', 'running')",
     )
     .bind(caller.account)
     .fetch_one(&mut *tx)
@@ -164,7 +162,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
         ));
     }
     let queued: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued','running')")
+        sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued', 'running')")
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
@@ -177,8 +175,8 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     let id = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,title)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id, title)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(id)
@@ -191,7 +189,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
-    sqlx::query("INSERT INTO submissions(id,account_id,duration_ms) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO submissions (id, account_id, duration_ms) VALUES ($1, $2, $3)")
         .bind(id)
         .bind(caller.account)
         .bind(duration)

@@ -147,7 +147,11 @@ pub async fn clip(
             let bytes: Vec<u8> = tokio::time::timeout_at(
                 deadline,
                 sqlx::query_scalar(
-                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE clip_id=$1 AND n=$2",
+                    r#"
+                    SELECT substring(content FROM $3 FOR $4)
+                    FROM clip_chunks
+                    WHERE clip_id = $1 AND n = $2
+                    "#,
                 )
                 .bind(id)
                 .bind((offset / chunk) as i32)

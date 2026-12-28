@@ -33,7 +33,7 @@ pub async fn from_args<'a>(
 
 pub async fn create(connection: &mut PgConnection, name: &str) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO accounts(id,name) VALUES ($1,$2)")
+    sqlx::query("INSERT INTO accounts (id, name) VALUES ($1, $2)")
         .bind(id)
         .bind(name)
         .execute(connection)
@@ -90,10 +90,10 @@ async fn list(pool: &PgPool) -> Result<(), sqlx::Error> {
         SELECT id, name,
                (SELECT count(*) FROM api_keys
                 WHERE account_id = accounts.id AND NOT revoked) AS keys,
-               COALESCE(submitted, 0) AS submitted,
-               COALESCE(seconds, 0) AS seconds,
-               COALESCE(stored, 0) AS stored,
-               COALESCE(megabytes, 0) AS megabytes
+               coalesce(submitted, 0) AS submitted,
+               coalesce(seconds, 0) AS seconds,
+               coalesce(stored, 0) AS stored,
+               coalesce(megabytes, 0) AS megabytes
         FROM accounts
         LEFT JOIN (
             SELECT account_id, count(*) AS submitted,
