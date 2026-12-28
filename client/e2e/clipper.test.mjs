@@ -229,19 +229,18 @@ const posted = (path) =>
 const ranges = () =>
   posted("/api/jobs").map(({ body }) => [body.start_ms, body.end_ms]);
 
-test("two clicks clip the current moment and copy the link", async () => {
+test("the trimmer clips the current moment and copies the link", async () => {
   await seek(50.4);
   await clickButton();
   await selects("0:35", "1:05", "30 s");
   // The video goes on from there.
   await isAt(50.4);
   assert.equal(posted("/api/lookups").length, 1);
-  // The second click of a double click does nothing.
-  await firefox.run(() => {
-    const click = new MouseEvent("click", { detail: 2 });
-    document.querySelector("#ytclip-button").dispatchEvent(click);
-  });
+  // Another click only closes it.
   await clickButton();
+  await selects();
+  await clickButton();
+  await click("Clip");
   await marks("1");
   await selects();
   await isAt(50.4);

@@ -1,6 +1,6 @@
-// One button in YouTube's player. The first click selects the current moment
-// with some seconds around it, which can be adjusted. The second one makes the
-// clip.
+// One button in YouTube's player. It opens a trimmer with some seconds around
+// the current moment, which can be adjusted before they become a clip. Another
+// click closes it again.
 (() => {
   // Whether the server is being asked for a clip.
   let asking = false;
@@ -13,8 +13,7 @@
     className: YouTube.buttonClass,
     // This is also in the list, which is the tooltip instead of a title.
     ariaLabel: "Clip (x)",
-    // A double click only opens the trimmer.
-    onclick: ({ detail }) => detail < 2 && clip(),
+    onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
   });
   const trimmer = createTrimmer(
     action("Clip", {
