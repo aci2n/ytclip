@@ -33,26 +33,36 @@ Parts of the page with a state are made by a `create…` function, which returns
 
 Unit tests use Node's built-in test runner and load the functions in the first three files through `node:vm`. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
 
-## Configuration and behavior
+## Server and key
 
-The server and API key come from an invite. The userscript stores both together in private GM storage, so simultaneous changes cannot mix credentials across servers. Without a key, or after the server rejects it, the trimmer opens as usual but asks for an invite link instead of making clips. For local development, run the server with `PUBLIC_URL=http://127.0.0.1:8080` and activate an invite it issues. Remote origins require HTTPS.
+The server and API key come from an invite. The userscript stores both together in private GM storage, so simultaneous changes cannot mix credentials across servers. For local development, run the server with `PUBLIC_URL=http://127.0.0.1:8080` and activate an invite it issues. Remote origins require HTTPS.
 
-**Add a device** in the userscript manager's menu copies a link, made by the server, that adds a key for another device to the same account. No key ever leaves its device except in requests to its server.
+### Activating an invite
 
-On an invite page, the script signals its presence through a DOM attribute and enables activation. It reads the invite code from the URL fragment only on explicit activation and registers a new key through `/api/invites/redeem` without sending the existing one. It generates that key and saves it in GM storage before the request, so activating again after a lost response sends the same key. It confirms replacement of existing credentials, replaces them once the server accepts the new key, and removes the used fragment from the current history entry. Only the status is shown in the guide. The default server and HTTP loopback hosts `localhost` and `127.0.0.1` are included in the metadata. For a custom origin, add its `/invite` URL to ytclip's user matches in your manager and refresh.
+The metadata matches the `/invite` guide of the default server and of the HTTP loopback hosts `localhost` and `127.0.0.1`. For a custom origin, the guide explains how to add its `/invite` URL to ytclip's user matches in the userscript manager.
 
-The script adds one button to the player's control bar. A click opens the trimmer with 30 seconds selected, half of them before the current moment and half after it, and another one closes it, as does a click anywhere outside the player and the trimmer. The button moves to the corner of the window on Shorts or where `src/youtube.js` cannot find a visible control bar. It is disabled for livestreams and while YouTube's player shows an ad (`#movie_player.ad-showing`), whose times are ignored.
+1. The script signals its presence to the guide through a DOM attribute and enables the button. The invite code stays in the URL fragment, so it survives installing the script and reloading.
+2. On a click, it reads the code and asks for confirmation if that replaces existing credentials.
+3. It generates a new key and saves it in GM storage before sending it with the code to `/api/invites/redeem`, without the existing key. If the response is lost, activating the invite again in the same browser sends the same key and succeeds.
+4. Once the server accepts the key, it replaces the credentials and removes the fragment from the current history entry.
 
-The trimmer borrows what clipping tools have in common: a suggested selection, a bar with two handles, a preview, and times that can be typed. Its bar shows 150 seconds around the selection, because a clip would only be a few pixels wide on the whole timeline of a long video. When a handle is dropped at the edge of the bar, the bar moves on. While dragging, the script waits for the video to finish seeking before it seeks again. Otherwise, few frames would appear.
+The guide only ever sees the status, not the key.
 
-The preview is YouTube's own player, so its controls play and pause it too. The button with the length plays the selection from its start. The video always pauses when it plays to the end of the selection, and can go on from there. The browser only reports the playback position about four times a second. The script looks at every frame instead, or the preview would include some sound that the clip does not, and the position would not move evenly on the bar. The script stays away from the very end of the video, where YouTube would play the next one. Closing the trimmer leaves the playback position and play or pause state as they are. Clicks on the trimmer leave the focus where it is, because YouTube's shortcuts do not work on other focused controls. Keys typed in its fields go no further, because in fullscreen the trimmer is inside the player.
+## Implementation notes
 
-CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there.
+The [specification](../spec.txt) describes how the button, the trimmer, the preview and the list of clips behave. These are the reasons for some of their code.
 
-Nothing covers the video unless the user asks for it. A number on the button counts the clips being made. YouTube hides its controls while a video plays, and the user can be in another window by then, so a native notification shows the copied link, opens it when clicked, or says why a clip failed.
+- **Ads:** they play in the same element as the video. `#movie_player.ad-showing` tells them apart.
+- **Size of the bar:** on the whole timeline of a long video, a clip would only be a few pixels wide.
+- **Seeking:** while dragging, the script waits for the video to finish seeking before it seeks again. Otherwise, few frames would appear.
+- **Playback position:** the browser only reports it about four times a second. The script looks at every frame instead, or the preview would include some sound that the clip does not, and the position would not move evenly on the bar.
+- **Playback:** the preview is YouTube's own player, so its controls play and pause it too.
+- **Focus:** clicks on the trimmer leave the focus where it is, because YouTube's shortcuts do not work on other focused controls. Keys typed in its fields go no further, because in fullscreen the trimmer is inside the player.
+- **Place:** CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there.
+- **Notifications:** YouTube hides its controls while a video plays, and the user can be in another window when a clip is ready, so the badge is not enough.
+- **List of clips:** it is a native `details` element that expands upwards. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls.
+- **Progress:** the script polls the account's job list until the clip is ready.
 
-The list of clips is a native `details` element at the top of the trimmer. It expands upwards, so its arrow stays under the pointer. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls. It is expanded by default and keeps its open or closed state, even if the trimmer closes in the meantime. The finished clips are loaded with the page if there is a key, so they are already there when the trimmer opens, which refreshes them.
-
-When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a missing or rejected key, which it forgets. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the account's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
+## Debugging
 
 To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).

@@ -55,11 +55,11 @@ make run RUN_ARGS='invite revoke INVITE_UUID'
 
 With a name, this creates an account. With `--account`, it adds a device to an existing one, which also restores access after all devices were lost. The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` or `make invite-issue ACCOUNT=ACCOUNT_UUID` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
 
-The guide at `/invite` detects ytclip and explains installation. On activation, the userscript generates an API key, saves it in its private storage and sends it with the code from the URL fragment to `/api/invites/redeem`. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
+The guide at `/invite` explains the installation of ytclip, which then [activates the invite](../client/README.md#activating-an-invite). Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
 
-Redemption adds an API key to the account of the invite and marks the invite redeemed in one transaction. `invite list` reports the status and the account. If the recipient loses the response, activating the invite again in the same browser succeeds with the same key.
+Redemption adds an API key to the account of the invite and marks the invite redeemed in one transaction. `invite list` reports the status and the account.
 
-The invite guide is embedded from `templates/invite.html`; no template engine is needed. The userscript automatically matches the default public origin and the HTTP loopback hosts `localhost` and `127.0.0.1`. For other origins the guide explains how to add a user match in the userscript manager.
+The invite guide is embedded from `templates/invite.html`; no template engine is needed.
 
 ## HTTP API
 
