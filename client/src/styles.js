@@ -32,10 +32,11 @@ const ClipStyles = `
     display: none;
   }
 
-  /* On the top right corner of the icon, whatever the size of the button. */
+  /* On the top right corner of the icon. YouTube's buttons have several sizes
+     and cut off what does not fit. */
   #ytclip-badge {
     position: absolute;
-    left: calc(50% + 2px);
+    right: max(0px, 50% - 18px);
     bottom: calc(50% + 1px);
     box-sizing: border-box;
     min-width: 16px;
