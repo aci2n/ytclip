@@ -37,54 +37,19 @@ function inviteKey(origin, code) {
   return key;
 }
 
-// Register a new key with an invite, without sending the existing one. Replace
-// that only after the server has accepted the new one.
-async function redeemInvite(origin, code) {
-  origin = validateOrigin(origin);
-  const key = inviteKey(origin, code);
-  await new Promise((resolve, reject) => {
-    GM_xmlhttpRequest({
-      method: "POST",
-      url: origin + "/api/invites/redeem",
-      headers: { "Content-Type": "application/json" },
-      data: JSON.stringify({ code, key }),
-      anonymous: true,
-      timeout: 15000,
-      onload: ({ status, responseText }) => {
-        if (status === 201) return resolve();
-        let body;
-        try {
-          body = JSON.parse(responseText);
-        } catch {
-          // A proxy may return an HTML error instead.
-        }
-        const message = typeof body?.error === "string"
-          ? body.error
-          : `Server error (HTTP ${status})`;
-        reject(Object.assign(Error(message), { status }));
-      },
-      onerror: () => reject(Error("Network error")),
-      ontimeout: () => reject(Error("Request timed out")),
-    });
-  });
-  GM_setValue("credentials", { origin, key });
+// An error with the HTTP status and the reason that the server gave, if any.
+function serverError(status, reason) {
+  const message =
+    typeof reason === "string" ? reason : `Server error (HTTP ${status})`;
+  return Object.assign(Error(message), { status });
 }
 
-const NO_KEY = "Open an invite link to set up ytclip";
-
-function request(method, path, data) {
+// Send JSON and return the status and body of the answer, whatever they are.
+function send({ headers, data, ...details }) {
   return new Promise((resolve, reject) => {
-    const { origin, key } = getCredentials();
-    const refuse = (message, status) =>
-      reject(Object.assign(Error(message), { status }));
-    if (!key) return refuse(NO_KEY, 401);
     GM_xmlhttpRequest({
-      method,
-      url: origin + path,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
-      },
+      ...details,
+      headers: { "Content-Type": "application/json", ...headers },
       data: data && JSON.stringify(data),
       timeout: 15000,
       onload: ({ status, responseText }) => {
@@ -94,21 +59,48 @@ function request(method, path, data) {
         } catch {
           // Proxies and routing errors do not always return JSON.
         }
-        if (status < 400 && body) return resolve(body);
-        // Forget a rejected key, unless it was replaced in the meantime.
-        if (status === 401) {
-          const current = getCredentials();
-          if (key === current.key && origin === current.origin) {
-            GM_setValue("credentials", { origin, key: "" });
-          }
-          return refuse(NO_KEY, status);
-        }
-        refuse(body?.error ?? `Server error (HTTP ${status})`, status);
+        resolve({ status, body });
       },
       onerror: () => reject(Error("Network error")),
       ontimeout: () => reject(Error("Request timed out")),
     });
   });
+}
+
+// Register a new key with an invite, without sending the existing one. Replace
+// that only after the server has accepted the new one.
+async function redeemInvite(origin, code) {
+  origin = validateOrigin(origin);
+  const key = inviteKey(origin, code);
+  const { status, body } = await send({
+    method: "POST",
+    url: origin + "/api/invites/redeem",
+    data: { code, key },
+    anonymous: true,
+  });
+  if (status !== 201) throw serverError(status, body?.error);
+  GM_setValue("credentials", { origin, key });
+}
+
+const NO_KEY = "Open an invite link to set up ytclip";
+
+async function request(method, path, data) {
+  const { origin, key } = getCredentials();
+  if (!key) throw serverError(401, NO_KEY);
+  const { status, body } = await send({
+    method,
+    url: origin + path,
+    headers: { Authorization: `Bearer ${key}` },
+    data,
+  });
+  if (status < 400 && body) return body;
+  if (status !== 401) throw serverError(status, body?.error);
+  // Forget a rejected key, unless it was replaced in the meantime.
+  const current = getCredentials();
+  if (key === current.key && origin === current.origin) {
+    GM_setValue("credentials", { origin, key: "" });
+  }
+  throw serverError(status, NO_KEY);
 }
 
 // The latest clips of the account, including those that are not finished.
