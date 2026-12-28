@@ -13,14 +13,16 @@ use axum::{
     http::{Request, StatusCode},
 };
 use sqlx::PgPool;
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-#[tokio::test]
-#[ignore = "requires isolated PostgreSQL; run make test-db"]
-async fn database_api() {
+/// Run a check on a new database, which is dropped even if the check fails.
+pub(crate) async fn with_database<F>(check: impl FnOnce(PgPool) -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let admin = PgPool::connect(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
         .await
         .unwrap();
@@ -33,7 +35,7 @@ async fn database_api() {
     url.set_path(&name);
     let pool = PgPool::connect(url.as_str()).await.unwrap();
     sqlx::migrate!().run(&pool).await.unwrap();
-    let result = tokio::spawn(check_api(pool.clone())).await;
+    let result = tokio::spawn(check(pool.clone())).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
         .execute(&admin)
@@ -42,8 +44,20 @@ async fn database_api() {
     result.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn database_api() {
+    with_database(check_api).await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn storage_is_shared_fairly() {
+    with_database(check_storage).await;
+}
+
 /// Create an account with one key.
-async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid {
+pub(crate) async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid {
     let mut connection = pool.acquire().await.unwrap();
     let account = accounts::create(&mut connection, name).await.unwrap();
     auth::issue(&mut connection, account, token).await.unwrap();
@@ -286,7 +300,7 @@ async fn check_api(pool: PgPool) {
         .map(|i| (i % 251) as u8)
         .collect();
     let size = content.len();
-    worker::tests::test_publish(&pool, id, &content).await;
+    publish(&pool, id, &content).await;
     worker::mark_failed(&pool, id, "ambiguous commit")
         .await
         .unwrap();
@@ -490,13 +504,26 @@ async fn check_api(pool: PgPool) {
             .unwrap(),
         0
     );
-    check_storage(&pool, account, other_account).await;
-    worker::tests::test_queue(pool.clone(), account, other_account).await;
     check_invites(&pool, router).await;
 }
 
+/// Publish a clip. Its chunks must cover the content exactly and in order.
+async fn publish(pool: &PgPool, id: Uuid, content: &[u8]) {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    tokio::fs::write(&path, content).await.unwrap();
+    let clip = storage::Clip {
+        path,
+        thumbnail: Some(b"image".to_vec()),
+    };
+    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
+    tokio::fs::remove_file(clip.path).await.unwrap();
+}
+
 /// Storage is shared fairly by the accounts in use.
-async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
+async fn check_storage(pool: PgPool) {
+    let pool = &pool;
+    let a = add_account(pool, "a", "a").await;
+    let b = add_account(pool, "b", "b").await;
     let unused = add_account(pool, "unused", "").await;
     // The last value is how many days ago the clip was viewed.
     let clips = [
@@ -587,10 +614,6 @@ async fn check_storage(pool: &PgPool, a: Uuid, b: Uuid) {
     let cancelled = storage::publish(pool, Uuid::new_v4(), &clip, 50).await;
     assert!(cancelled.is_err());
     tokio::fs::remove_file(clip.path).await.unwrap();
-    sqlx::query("DELETE FROM clips")
-        .execute(pool)
-        .await
-        .unwrap();
 }
 
 async fn check_invites(pool: &PgPool, router: axum::Router) {

@@ -381,4 +381,4 @@ pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

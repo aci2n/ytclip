@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::{add_account, with_database};
 use std::path::PathBuf;
 use tokio::process::Command;
 
@@ -24,7 +25,13 @@ fn arguments_keep_safety_filters() {
     assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
-pub(crate) async fn test_queue(pool: PgPool, account: Uuid, other: Uuid) {
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn queue() {
+    with_database(check_queue).await;
+}
+
+async fn check_queue(pool: PgPool) {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     tokio::fs::create_dir(&root).await.unwrap();
@@ -127,6 +134,8 @@ esac
     tokio::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
         .await
         .unwrap();
+    let account = add_account(&pool, "first", "first").await;
+    let other = add_account(&pool, "second", "second").await;
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
@@ -139,11 +148,6 @@ esac
     .execute(&pool)
     .await
     .unwrap();
-    // Existing admission tests left queued rows; clear them before exercising this worker.
-    sqlx::query("DELETE FROM jobs WHERE state='queued'")
-        .execute(&pool)
-        .await
-        .unwrap();
     // Accounts take turns, however many jobs one of them queues first.
     let queued = [account, account, account, other, other].map(|account| (Uuid::new_v4(), account));
     for (minute, (id, account)) in queued.iter().enumerate() {
@@ -364,16 +368,4 @@ esac
     .await
     .unwrap();
     assert!(complete);
-}
-
-/// Chunks must cover the file exactly and in order.
-pub(crate) async fn test_publish(pool: &PgPool, id: Uuid, content: &[u8]) {
-    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    tokio::fs::write(&path, content).await.unwrap();
-    let clip = Clip {
-        path,
-        thumbnail: Some(b"image".to_vec()),
-    };
-    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
-    tokio::fs::remove_file(clip.path).await.unwrap();
 }
