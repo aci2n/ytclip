@@ -441,7 +441,7 @@ async fn check_api(pool: PgPool) {
     assert!(after.0 == 1 && after.1 > before.1);
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<h1>Example</h1>"));
-    assert!(html.contains("00:00–00:01 from"));
+    assert!(html.contains("0:00–0:01 from"));
     assert!(html.contains("watch?v=abcdefghijk&amp;t=0s"));
     let image = format!("/c/{id}/image.jpg");
     assert!(html.contains(&format!("https://clips.example{image}")));

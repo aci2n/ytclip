@@ -247,13 +247,14 @@ struct Source {
     end_ms: i64,
 }
 
-/// Format like the userscript: 01:23, 01:23.5 or 01:02:03.
+/// Format like the userscript: 1:23, 0:42.817 or 1:02:03.
 fn timestamp(ms: i64) -> String {
     let (hours, minutes, seconds) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
-    let mut time = format!("{minutes:02}:{seconds:02}");
-    if hours > 0 {
-        time = format!("{hours:02}:{time}");
-    }
+    let mut time = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
     if ms % 1000 > 0 {
         let fraction = format!("{:03}", ms % 1000);
         time = format!("{time}.{}", fraction.trim_end_matches('0'));
@@ -402,7 +403,7 @@ mod tests {
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);
         assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
         assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
-        assert!(page.contains("00:42.817–01:02:03.5 from"));
+        assert!(page.contains("0:42.817–1:02:03.5 from"));
         let source = "https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s";
         assert!(page.contains(&format!(r#"href="{source}""#)));
         assert!(page.contains(&format!(">{source}</a>")));
