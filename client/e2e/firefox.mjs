@@ -106,7 +106,7 @@ async function connect(url) {
     events: ["log.entryAdded", "browsingContext.userPromptOpened"],
   });
 
-  /** Run a function in the page. Arguments and result must be JSON or a node. */
+  /** Run a function in the page. Arguments are JSON, the result can be a node. */
   async function run(callback, ...args) {
     const { result, exceptionDetails } = await send("script.callFunction", {
       functionDeclaration: `async (args) => {
@@ -156,7 +156,8 @@ async function connect(url) {
     drag,
     open(url) {
       errors.length = 0;
-      return send("browsingContext.navigate", { context, url, wait: "complete" });
+      const until = { context, url, wait: "complete" };
+      return send("browsingContext.navigate", until);
     },
     /** Text to enter in the next dialogs. Without it, they are cancelled. */
     answer: (text) => (answer = text),

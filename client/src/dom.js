@@ -1,5 +1,5 @@
 // Nodes are made with DOM APIs, because YouTube rejects strings of HTML.
-function element(tag, properties, ...children) {
+export function element(tag, properties, ...children) {
   const node = document.createElement(tag);
   Object.assign(node, properties);
   node.append(...children);
@@ -7,7 +7,7 @@ function element(tag, properties, ...children) {
 }
 
 // Lines on a grid of 24 by 24.
-function icon(lines) {
+export function icon(lines) {
   const svg = "http://www.w3.org/2000/svg";
   const node = document.createElementNS(svg, "svg");
   const path = document.createElementNS(svg, "path");
@@ -19,7 +19,7 @@ function icon(lines) {
 
 // Clicks with this on mousedown leave the focus to YouTube, whose shortcuts do
 // not work on other focused controls. They only end typing.
-function keepFocus(event) {
+export function keepFocus(event) {
   event.preventDefault();
   const { activeElement } = document;
   if (activeElement?.matches("input, textarea, [contenteditable]")) {
@@ -27,7 +27,7 @@ function keepFocus(event) {
   }
 }
 
-function action(content, properties) {
+export function action(content, properties) {
   return element(
     "button",
     { type: "button", onmousedown: keepFocus, ...properties },
@@ -35,7 +35,7 @@ function action(content, properties) {
   );
 }
 
-function link(textContent, href, properties) {
+export function link(textContent, href, properties) {
   return element("a", {
     href,
     target: "_blank",

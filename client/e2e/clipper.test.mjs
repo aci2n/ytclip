@@ -48,7 +48,9 @@ const server = createServer(async (request, response) => {
   }
   if (method === "DELETE") {
     const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
-    if (index < 0) return response.writeHead(404).end('{"error":"job not found"}');
+    if (index < 0) {
+      return response.writeHead(404).end('{"error":"job not found"}');
+    }
     jobs.splice(index, 1);
   }
   response.end(JSON.stringify({ jobs }));
@@ -150,8 +152,8 @@ const selects = (...expected) =>
         const trimmer = document.querySelector("#ytclip-trimmer");
         if (!trimmer.checkVisibility()) return [];
         const times = trimmer.querySelectorAll("input");
-        const length = trimmer.querySelector("#ytclip-length");
-        return [...[...times].map(({ value }) => value), length.textContent];
+        const preview = trimmer.querySelector("#ytclip-preview");
+        return [...[...times].map(({ value }) => value), preview.textContent];
       }),
     expected,
   );

@@ -1,26 +1,29 @@
-import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-
-const ClipRange = createRequire(import.meta.url)("../src/range.js");
+import {
+  edgeLimits,
+  formatTime,
+  moveEdge,
+  parseTime,
+  suggestRange,
+  viewAround,
+} from "../src/range.js";
 
 test("the current moment is suggested with 15 seconds on each side", () => {
-  const suggest = (now, duration) => ClipRange.suggest(now, duration);
-  assert.deepEqual(suggest(100, 600), { start: 85, end: 115 });
-  assert.deepEqual(suggest(100.4, 600), { start: 85, end: 115 });
-  assert.deepEqual(suggest(100.6, 600), { start: 86, end: 116 });
+  assert.deepEqual(suggestRange(100, 600), { start: 85, end: 115 });
+  assert.deepEqual(suggestRange(100.4, 600), { start: 85, end: 115 });
+  assert.deepEqual(suggestRange(100.6, 600), { start: 86, end: 116 });
   // Near the ends of the video, there is more on the other side.
-  assert.deepEqual(suggest(5, 600), { start: 0, end: 30 });
-  assert.deepEqual(suggest(15, 200.5), { start: 0, end: 30 });
-  assert.deepEqual(suggest(185, 200.5), { start: 170, end: 200 });
-  assert.deepEqual(suggest(200.5, 200.5), { start: 170, end: 200 });
-  assert.deepEqual(suggest(3, 12.3), { start: 0, end: 12 });
-  assert.deepEqual(suggest(30.6, 30.6), { start: 0, end: 30 });
+  assert.deepEqual(suggestRange(5, 600), { start: 0, end: 30 });
+  assert.deepEqual(suggestRange(15, 200.5), { start: 0, end: 30 });
+  assert.deepEqual(suggestRange(185, 200.5), { start: 170, end: 200 });
+  assert.deepEqual(suggestRange(200.5, 200.5), { start: 170, end: 200 });
+  assert.deepEqual(suggestRange(3, 12.3), { start: 0, end: 12 });
+  assert.deepEqual(suggestRange(30.6, 30.6), { start: 0, end: 30 });
 });
 
 test("one end moves alone while the clip has a valid length", () => {
-  const move = (...change) =>
-    ClipRange.move({ start: 70, end: 100 }, ...change, 600);
+  const move = (...change) => moveEdge({ start: 70, end: 100 }, ...change, 600);
   assert.deepEqual(move("start", 60), { start: 60, end: 100 });
   assert.deepEqual(move("start", 99), { start: 99, end: 100 });
   assert.deepEqual(move("end", 190), { start: 70, end: 190 });
@@ -29,8 +32,7 @@ test("one end moves alone while the clip has a valid length", () => {
 });
 
 test("the other end follows when the clip would be empty or too long", () => {
-  const move = (...change) =>
-    ClipRange.move({ start: 70, end: 100 }, ...change, 600);
+  const move = (...change) => moveEdge({ start: 70, end: 100 }, ...change, 600);
   assert.deepEqual(move("start", 300), { start: 300, end: 330 });
   assert.deepEqual(move("start", 100), { start: 100, end: 130 });
   assert.deepEqual(move("end", 191), { start: 161, end: 191 });
@@ -41,7 +43,7 @@ test("the other end follows when the clip would be empty or too long", () => {
 
 test("selections stay within the video", () => {
   const move = (...change) =>
-    ClipRange.move({ start: 170, end: 200 }, ...change, 200.5);
+    moveEdge({ start: 170, end: 200 }, ...change, 200.5);
   assert.deepEqual(move("end", 999), { start: 170, end: 200.5 });
   assert.deepEqual(move("start", 999), { start: 199.5, end: 200.5 });
   assert.deepEqual(move("start", -5), { start: 0, end: 30 });
@@ -49,8 +51,7 @@ test("selections stay within the video", () => {
 });
 
 test("handles stop at each other, the video and the longest clip", () => {
-  const limits = (start, end, edge) =>
-    ClipRange.limits({ start, end }, edge, 200.5);
+  const limits = (start, end, edge) => edgeLimits({ start, end }, edge, 200.5);
   assert.deepEqual(limits(70, 100, "start"), [0, 99]);
   assert.deepEqual(limits(150, 180, "start"), [60, 179]);
   assert.deepEqual(limits(70, 100, "end"), [71, 190]);
@@ -58,8 +59,7 @@ test("handles stop at each other, the video and the longest clip", () => {
 });
 
 test("the view surrounds the selection", () => {
-  const view = (start, end, duration) =>
-    ClipRange.view({ start, end }, duration);
+  const view = (start, end, duration) => viewAround({ start, end }, duration);
   assert.deepEqual(view(100, 130, 600), { from: 40, to: 190 });
   assert.deepEqual(view(100, 220, 600), { from: 85, to: 235 });
   assert.deepEqual(view(0, 30, 600), { from: 0, to: 150 });
@@ -69,7 +69,7 @@ test("the view surrounds the selection", () => {
 
 test("the view only changes once an end reaches its edge", () => {
   const view = (start, end, current) =>
-    ClipRange.view({ start, end }, 600, current);
+    viewAround({ start, end }, 600, current);
   const middle = { from: 40, to: 190 };
   assert.equal(view(41, 189, middle), middle);
   assert.deepEqual(view(40, 100, middle), { from: 0, to: 150 });
@@ -91,14 +91,14 @@ test("times are read and written like YouTube's", () => {
     ["12:34:56", 45296],
     ["0:42.817", 42.817],
   ]) {
-    assert.equal(ClipRange.parse(text), seconds);
-    assert.equal(ClipRange.format(seconds), text);
+    assert.equal(parseTime(text), seconds);
+    assert.equal(formatTime(seconds), text);
   }
-  assert.equal(ClipRange.parse(" 83 "), 83);
-  assert.equal(ClipRange.parse("1:2"), 62);
-  assert.equal(ClipRange.parse("1:23,5"), 83.5);
-  assert.equal(ClipRange.format(59.9999), "1:00");
+  assert.equal(parseTime(" 83 "), 83);
+  assert.equal(parseTime("1:2"), 62);
+  assert.equal(parseTime("1:23,5"), 83.5);
+  assert.equal(formatTime(59.9999), "1:00");
   for (const text of ["", "x", "1:", ":5", "-1:00", "1:2:3:4", "1.5.2", "1e3"]) {
-    assert.ok(Number.isNaN(ClipRange.parse(text)), text);
+    assert.ok(Number.isNaN(parseTime(text)), text);
   }
 });

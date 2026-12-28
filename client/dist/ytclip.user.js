@@ -20,256 +20,262 @@
 // @connect      127.0.0.1
 // @connect      *
 // ==/UserScript==
-// Everything that depends on YouTube's pages. When YouTube changes, fix it here.
-const YouTube = {
-  player: {
-    watch: "#movie_player",
-    shorts: "#shorts-player",
-  },
-  adClass: "ad-showing",
-  buttonClass: "ytp-button",
-  // Groups of buttons in the watch player's control bar, best first.
-  buttonGroups: [".ytp-right-controls-left", ".ytp-right-controls"],
+"use strict";
+{
+// Everything that depends on YouTube's pages. Fix it here when they change.
+const WATCH_PLAYER = "#movie_player";
+const SHORTS_PLAYER = "#shorts-player";
+const AD_CLASS = "ad-showing";
+// Groups of buttons in the watch player's control bar, best first.
+const BUTTON_GROUPS = [".ytp-right-controls-left", ".ytp-right-controls"];
+const BUTTON_CLASS = "ytp-button";
 
-  // Identifies the video of a watch or Shorts page. Empty elsewhere.
-  page() {
-    const url = new URL(location.href);
-    if (url.pathname === "/watch") return `watch:${url.searchParams.get("v")}`;
-    if (url.pathname.startsWith("/shorts/")) return url.pathname;
-    return "";
-  },
+// Identifies the video of a watch or Shorts page. Empty elsewhere.
+function currentPage() {
+  const url = new URL(location.href);
+  if (url.pathname === "/watch") return `watch:${url.searchParams.get("v")}`;
+  if (url.pathname.startsWith("/shorts/")) return url.pathname;
+  return "";
+}
 
-  // YouTube can keep the hidden watch player around while showing a Short.
-  playerSelector() {
-    const shorts = this.page().startsWith("/shorts/");
-    return shorts ? this.player.shorts : this.player.watch;
-  },
+// YouTube can keep the hidden watch player around while showing a Short.
+function playerSelector() {
+  const shorts = currentPage().startsWith("/shorts/");
+  return shorts ? SHORTS_PLAYER : WATCH_PLAYER;
+}
 
-  // Without a known player, use the largest video on the page.
-  video() {
-    const known = document.querySelector(`${this.playerSelector()} video`);
-    if (known) return known;
-    const area = (video) => {
-      const { width, height } = video.getBoundingClientRect();
-      return width * height;
-    };
-    const [largest] = [...document.querySelectorAll("video")]
-      .filter((video) => area(video) > 0)
-      .sort((a, b) => area(b) - area(a));
-    return largest ?? null;
-  },
+// Without a known player, this is the largest video on the page.
+function findVideo() {
+  const known = document.querySelector(`${playerSelector()} video`);
+  if (known) return known;
+  const area = (video) => {
+    const { width, height } = video.getBoundingClientRect();
+    return width * height;
+  };
+  const [largest] = [...document.querySelectorAll("video")]
+    .filter((video) => area(video) > 0)
+    .sort((a, b) => area(b) - area(a));
+  return largest ?? null;
+}
 
-  // Ads play in the same element as the video, with their own times.
-  adPlaying() {
-    const selector = `${this.playerSelector()}.${this.adClass}`;
-    return Boolean(document.querySelector(selector));
-  },
+// Ads play in the same element as the video, with their own times.
+function adPlaying() {
+  return Boolean(document.querySelector(`${playerSelector()}.${AD_CLASS}`));
+}
 
-  // The video title, without the notification count and site name.
-  title() {
-    return document.title
-      .replace(/^\(\d+\+?\) /, "")
-      .replace(/ - YouTube$/, "");
-  },
+// The title without the notification count and the name of the site.
+function videoTitle() {
+  return document.title.replace(/^\(\d+\+?\) /, "").replace(/ - YouTube$/, "");
+}
 
-  // The place for a button in the watch player's control bar, if it is visible.
-  controls() {
-    if (!this.page().startsWith("watch:")) return null;
-    const groups = this.buttonGroups.map((group) =>
-      document.querySelector(`${this.player.watch} ${group}`),
-    );
-    return groups.find((group) => group?.getClientRects().length > 0) ?? null;
-  },
+// The place for a button in the watch player's control bar, if it is visible.
+function findControls() {
+  if (!currentPage().startsWith("watch:")) return null;
+  const groups = BUTTON_GROUPS.map((group) =>
+    document.querySelector(`${WATCH_PLAYER} ${group}`),
+  );
+  return groups.find((group) => group?.getClientRects().length > 0) ?? null;
+}
 
-  // YouTube changes videos without loading the page. A new video loading is a
-  // second sign, in case YouTube's own event goes away. Media events do not
-  // bubble, so capture them.
-  onChange(callback) {
-    document.addEventListener("yt-navigate-finish", callback);
-    for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
-      document.addEventListener(type, callback, true);
-    }
-  },
-};
-if (typeof module !== "undefined") module.exports = YouTube;
+// YouTube changes videos without loading the page. A new video loading is a
+// second sign, in case YouTube's own event goes away. Media events do not
+// bubble, so capture them.
+function onVideoChange(callback) {
+  document.addEventListener("yt-navigate-finish", callback);
+  for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
+    document.addEventListener(type, callback, true);
+  }
+}
+
 // The clip server and the API key for it, both kept by the userscript manager.
-const ClipServer = {
-  key: () => GM_getValue("key", ""),
-  setKey: (key) => GM_setValue("key", key.trim()),
+const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
 
-  origin: () => GM_getValue("server", "https://ytclip.i2n.duckdns.org"),
-  setOrigin(value) {
-    const url = new URL(value.trim());
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    const secure =
-      url.protocol === "https:" || (url.protocol === "http:" && loopback);
-    if (!secure || url.href !== `${url.origin}/`) {
-      throw Error("Use an HTTPS origin, or HTTP on loopback");
-    }
-    if (url.origin === this.origin()) return;
-    // Clear the key first: other tabs must not send it to the new server.
-    this.setKey("");
-    GM_setValue("server", url.origin);
-  },
+function getKey() {
+  return GM_getValue("key", "");
+}
 
-  // The share page of a finished clip.
-  link({ share_url }) {
-    return this.origin() + share_url;
-  },
+function setKey(key) {
+  GM_setValue("key", key.trim());
+}
 
-  request(method, path, data) {
-    return new Promise((resolve, reject) => {
-      const key = this.key();
-      GM_xmlhttpRequest({
-        method,
-        url: this.origin() + path,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${key}`,
-        },
-        data: data && JSON.stringify(data),
-        timeout: 15000,
-        onload: ({ status, responseText }) => {
-          let body;
-          try {
-            body = JSON.parse(responseText);
-          } catch {
-            // Proxies and routing errors do not always return JSON.
-          }
-          if (status < 400 && body) return resolve(body);
-          // Forget a rejected key, unless it was replaced in the meantime.
-          if (status === 401 && key === this.key()) this.setKey("");
-          const message = body?.error ?? `Server error (HTTP ${status})`;
-          reject(Object.assign(Error(message), { status }));
-        },
-        onerror: () => reject(Error("Network error")),
-        ontimeout: () => reject(Error("Request timed out")),
-      });
+function getServer() {
+  return GM_getValue("server", DEFAULT_SERVER);
+}
+
+function setServer(value) {
+  const { protocol, hostname, origin, href } = new URL(value.trim());
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  const secure = protocol === "https:" || (protocol === "http:" && loopback);
+  if (!secure || href !== `${origin}/`) {
+    throw Error("Use an HTTPS origin, or HTTP on loopback");
+  }
+  if (origin === getServer()) return;
+  // Clear the key first: other tabs must not send it to the new server.
+  setKey("");
+  GM_setValue("server", origin);
+}
+
+function request(method, path, data) {
+  return new Promise((resolve, reject) => {
+    const key = getKey();
+    GM_xmlhttpRequest({
+      method,
+      url: getServer() + path,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      data: data && JSON.stringify(data),
+      timeout: 15000,
+      onload: ({ status, responseText }) => {
+        let body;
+        try {
+          body = JSON.parse(responseText);
+        } catch {
+          // Proxies and routing errors do not always return JSON.
+        }
+        if (status < 400 && body) return resolve(body);
+        // Forget a rejected key, unless it was replaced in the meantime.
+        if (status === 401 && key === getKey()) setKey("");
+        const message = body?.error ?? `Server error (HTTP ${status})`;
+        reject(Object.assign(Error(message), { status }));
+      },
+      onerror: () => reject(Error("Network error")),
+      ontimeout: () => reject(Error("Request timed out")),
     });
-  },
+  });
+}
 
-  // Let the server look a video up before it is clipped, which saves time.
-  // Clips work without this, so the only failure that matters is a rejected key.
-  async prepare(url) {
+// The share page of a finished clip.
+function shareLink({ share_url }) {
+  return getServer() + share_url;
+}
+
+// Let the server look a video up before it is clipped, which saves time. Clips
+// work without this, so the only failure that matters is a rejected key.
+async function prepareClip(url) {
+  try {
+    await request("POST", "/api/lookups", { url });
+  } catch (error) {
+    if (error.status === 401) throw error;
+  }
+}
+
+// Ask for a clip. The server can refuse it, for example because of a quota.
+async function requestClip(details) {
+  const { id } = await request("POST", "/api/jobs", details);
+  return id;
+}
+
+// Wait for a clip and return it once its link works.
+async function waitForClip(id, onProgress) {
+  const key = getKey();
+  let delay = 1000;
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    // Another key, or the key of another server, does not have this clip.
+    if (key !== getKey()) throw Error("The API key has changed");
+    let jobs;
     try {
-      await this.request("POST", "/api/lookups", { url });
+      ({ jobs } = await request("GET", "/api/jobs"));
     } catch (error) {
-      if (error.status === 401) throw error;
+      // The server may recover and finish the clip. Give up after a minute.
+      const refused = error.status < 500 && error.status !== 429;
+      delay *= 2;
+      if (refused || delay > 60000) throw error;
+      continue;
     }
-  },
+    delay = 1000;
+    const job = jobs.find((job) => job.id === id);
+    if (!job) throw Error("The clip was deleted");
+    if (job.state === "failed") throw Error(job.error ?? "The clip failed");
+    if (job.state === "completed") return job;
+    if (job.progress != null) onProgress(job.progress);
+  }
+}
 
-  // Ask for a clip. The server can refuse it, for example because of a quota.
-  async create(details) {
-    const { id } = await this.request("POST", "/api/jobs", details);
-    return id;
-  },
-
-  // Wait for a clip and return it once its link works.
-  async finish(id, onProgress) {
-    const key = this.key();
-    let delay = 1000;
-    while (true) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      // Another key, or the key of another server, does not have this clip.
-      if (key !== this.key()) throw Error("The API key has changed");
-      let list;
-      try {
-        list = await this.request("GET", "/api/jobs");
-      } catch (error) {
-        // The server may recover and finish the clip. Give up after a minute.
-        const refused = error.status < 500 && error.status !== 429;
-        delay *= 2;
-        if (refused || delay > 60000) throw error;
-        continue;
-      }
-      delay = 1000;
-      const job = list.jobs.find((job) => job.id === id);
-      if (!job) throw Error("The clip was deleted");
-      if (job.state === "failed") throw Error(job.error ?? "The clip failed");
-      if (job.state === "completed") return job;
-      if (job.progress != null) onProgress(job.progress);
-    }
-  },
-};
-if (typeof module !== "undefined") module.exports = ClipServer;
 // The part of a video to clip, as { start, end } in seconds. Times are precise
 // to a millisecond, like the server's.
-const ClipRange = {
-  // The longest clip that the server accepts.
-  longest: 120,
-  // The length of the clip to suggest.
-  suggested: 30,
-  // How much of the video to show around a selection. On the whole timeline of
-  // a long video, a clip would only be a few pixels wide.
-  visible: 150,
 
-  clamp: (time, first, last) => Math.max(first, Math.min(time, last)),
-  round: (time) => Math.round(time * 1000) / 1000,
+// The longest clip that the server accepts.
+const LONGEST = 120;
+// The length of the clip to suggest.
+const SUGGESTED = 30;
+// How much of the video to show around a selection. On the whole timeline of a
+// long video, a clip would only be a few pixels wide.
+const VISIBLE = 150;
 
-  // Whole seconds, with the current one in the middle.
-  suggest(now, duration) {
-    const last = Math.floor(duration);
-    const centered = Math.round(now - this.suggested / 2);
-    const start = this.clamp(centered, 0, last - this.suggested);
-    return { start, end: Math.min(start + this.suggested, last) };
-  },
+function clamp(time, first, last) {
+  return Math.max(first, Math.min(time, last));
+}
 
-  // The first and last time for one end while the other one stays in place.
-  limits({ start, end }, edge, duration) {
-    return edge === "start"
-      ? [Math.max(0, end - this.longest), end - 1]
-      : [start + 1, Math.min(start + this.longest, duration)];
-  },
+function roundTime(time) {
+  return Math.round(time * 1000) / 1000;
+}
 
-  // Move one end to any time. If the clip would become too short or too long,
-  // the other end follows and keeps its distance.
-  move({ start, end }, edge, time, duration) {
-    const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
-    const at = this.round(this.clamp(time, first, last));
-    const moved = { start, end, [edge]: at };
-    const length = this.round(moved.end - moved.start);
-    if (length >= 1 && length <= this.longest) return moved;
-    return edge === "start"
-      ? { start: at, end: Math.min(this.round(at + end - start), duration) }
-      : { start: Math.max(0, this.round(at - end + start)), end: at };
-  },
+// Whole seconds, with the current one in the middle.
+function suggestRange(now, duration) {
+  const last = Math.floor(duration);
+  const centered = Math.round(now - SUGGESTED / 2);
+  const start = clamp(centered, 0, last - SUGGESTED);
+  return { start, end: Math.min(start + SUGGESTED, last) };
+}
 
-  // The part of the video to show, with the selection in the middle. Keep the
-  // current one until an end reaches its edge: handles should not move alone.
-  view({ start, end }, duration, current) {
-    const last = Math.ceil(duration);
-    if (current) {
-      const { from, to } = current;
-      const before = start > from || from === 0;
-      const after = end < to || to === last;
-      if (before && after) return current;
-    }
-    const length = Math.min(this.visible, last);
-    const centered = Math.round((start + end - length) / 2);
-    const from = this.clamp(centered, 0, last - length);
-    return { from, to: from + length };
-  },
+// The first and last time for one end while the other one stays in place.
+function edgeLimits({ start, end }, edge, duration) {
+  return edge === "start"
+    ? [Math.max(0, end - LONGEST), end - 1]
+    : [start + 1, Math.min(start + LONGEST, duration)];
+}
 
-  // Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
-  parse(text) {
-    const parts = text.trim().replace(",", ".").split(":");
-    const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
-    if (!numbers || parts.length > 3) return NaN;
-    return parts.reduce((total, part) => total * 60 + Number(part), 0);
-  },
+// Move one end to any time. If the clip would become too short or too long, the
+// other end follows and keeps its distance.
+function moveEdge({ start, end }, edge, time, duration) {
+  const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
+  const at = roundTime(clamp(time, first, last));
+  const moved = { start, end, [edge]: at };
+  const length = roundTime(moved.end - moved.start);
+  if (length >= 1 && length <= LONGEST) return moved;
+  return edge === "start"
+    ? { start: at, end: Math.min(roundTime(at + end - start), duration) }
+    : { start: Math.max(0, roundTime(at - end + start)), end: at };
+}
 
-  format(seconds) {
-    const ms = Math.round(seconds * 1000);
-    const units = [Math.floor(ms / 60000) % 60, (ms % 60000) / 1000];
-    if (ms >= 3600000) units.unshift(Math.floor(ms / 3600000));
-    // All but the first have two digits before any decimals.
-    const pad = (unit, i) => (i > 0 && unit < 10 ? `0${unit}` : `${unit}`);
-    return units.map(pad).join(":");
-  },
-};
-if (typeof module !== "undefined") module.exports = ClipRange;
+// The part of the video to show, with the selection in the middle. Keep the
+// current one until an end reaches its edge: handles should not move alone.
+function viewAround({ start, end }, duration, current) {
+  const last = Math.ceil(duration);
+  if (current) {
+    const { from, to } = current;
+    const before = start > from || from === 0;
+    const after = end < to || to === last;
+    if (before && after) return current;
+  }
+  const length = Math.min(VISIBLE, last);
+  const centered = Math.round((start + end - length) / 2);
+  const from = clamp(centered, 0, last - length);
+  return { from, to: from + length };
+}
+
+// Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
+function parseTime(text) {
+  const parts = text.trim().replace(",", ".").split(":");
+  const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
+  if (!numbers || parts.length > 3) return NaN;
+  return parts.reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+function formatTime(seconds) {
+  const ms = Math.round(seconds * 1000);
+  const units = [Math.floor(ms / 60000) % 60, (ms % 60000) / 1000];
+  if (ms >= 3600000) units.unshift(Math.floor(ms / 3600000));
+  // All but the first have two digits before any decimals.
+  const pad = (unit, i) => (i > 0 && unit < 10 ? `0${unit}` : `${unit}`);
+  return units.map(pad).join(":");
+}
+
 // IDs outrank YouTube's own rules, whichever load first.
-const ClipStyles = `
+const STYLES = `
   #ytclip-button {
     position: relative;
     display: inline-flex;
@@ -600,6 +606,7 @@ const ClipStyles = `
     background: #d9d9d9;
   }
 `;
+
 // Nodes are made with DOM APIs, because YouTube rejects strings of HTML.
 function element(tag, properties, ...children) {
   const node = document.createElement(tag);
@@ -647,9 +654,11 @@ function link(textContent, href, properties) {
     ...properties,
   });
 }
+
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times. A button plays that part from its start, and the video pauses at
 // its end.
+
 function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
@@ -735,7 +744,7 @@ function createTrimmer(clips, ...buttons) {
       onchange() {
         // A video that was left behind can still have a time half typed.
         if (!selection) return;
-        const time = ClipRange.parse(node.value);
+        const time = parseTime(node.value);
         if (!Number.isNaN(time)) move(edge, time);
         render();
       },
@@ -768,7 +777,7 @@ function createTrimmer(clips, ...buttons) {
       if (down.button !== 0) return;
       // This also takes over a time that is still being typed.
       keepFocus(down);
-      const video = YouTube.video();
+      const video = findVideo();
       const { paused } = video;
       video.pause();
       selection.held = true;
@@ -778,7 +787,7 @@ function createTrimmer(clips, ...buttons) {
         if (!selection || clientX === down.clientX) return;
         const { from, to } = selection.view;
         const time = taken + (clientX - down.clientX) * secondsPerPixel();
-        move(ClipRange.clamp(time, from, to));
+        move(clamp(time, from, to));
       };
       node.onlostpointercapture = () => {
         node.onpointermove = null;
@@ -792,11 +801,11 @@ function createTrimmer(clips, ...buttons) {
 
   function play() {
     // This fails if the video is paused again before it could start.
-    YouTube.video().play().catch(() => {});
+    findVideo().play().catch(() => {});
   }
 
   function playOrPause() {
-    const video = YouTube.video();
+    const video = findVideo();
     if (video.paused) play();
     else video.pause();
   }
@@ -804,36 +813,36 @@ function createTrimmer(clips, ...buttons) {
   // Whether the player still shows the video that this was opened for. The
   // address changes before the video, and ads play in the same element.
   function matches() {
-    const difference = YouTube.video()?.duration - selection.duration;
-    return Math.abs(difference) < 1 && !YouTube.adPlaying();
+    const difference = findVideo()?.duration - selection.duration;
+    return Math.abs(difference) < 1 && !adPlaying();
   }
 
   function jump(time) {
     const last = selection.duration - 2 * MARGIN;
     if (matches()) {
       selection.position = Math.min(time, last);
-      YouTube.video().currentTime = selection.position;
+      findVideo().currentTime = selection.position;
     }
     destination = null;
   }
 
   // Frames only appear once the video has finished seeking, so let it.
   function seek(time) {
-    if (YouTube.video().seeking) destination = time;
+    if (findVideo().seeking) destination = time;
     else jump(time);
   }
 
   // Move one end as far as the other one allows.
   function slide(edge, time) {
-    const limits = ClipRange.limits(selection, edge, selection.duration);
-    move(edge, ClipRange.clamp(time, ...limits));
+    const limits = edgeLimits(selection, edge, selection.duration);
+    move(edge, clamp(time, ...limits));
   }
 
   // Move one end anywhere. The other one can follow.
   function move(edge, time) {
     if (time === selection[edge]) return;
     const { duration } = selection;
-    const moved = ClipRange.move(selection, edge, time, duration);
+    const moved = moveEdge(selection, edge, time, duration);
     Object.assign(selection, moved);
     show(edge);
   }
@@ -850,7 +859,7 @@ function createTrimmer(clips, ...buttons) {
     const { start, end, held, playing } = selection;
     // The video can have paused at the end of the clip.
     if (playing && !held) play();
-    const lead = edge === "end" && !YouTube.video().paused;
+    const lead = edge === "end" && !findVideo().paused;
     seek(lead ? Math.max(start, end - LEAD) : selection[edge]);
     render();
   }
@@ -870,29 +879,29 @@ function createTrimmer(clips, ...buttons) {
   function render() {
     const { start, end, duration, view, held } = selection;
     // The bar must not move under the pointer.
-    if (!held) selection.view = ClipRange.view(selection, duration, view);
+    if (!held) selection.view = viewAround(selection, duration, view);
     place("--start", start);
     place("--end", end);
-    fields.start.value = ClipRange.format(start);
-    fields.end.value = ClipRange.format(end);
-    const seconds = ClipRange.round(end - start);
-    const full = seconds === ClipRange.longest ? " max" : "";
+    fields.start.value = formatTime(start);
+    fields.end.value = formatTime(end);
+    const seconds = roundTime(end - start);
+    const full = seconds === LONGEST ? " max" : "";
     length.textContent = `${seconds} s${full}`;
   }
 
   // Where the video is, or is about to go.
   function playhead() {
-    return destination ?? YouTube.video().currentTime;
+    return destination ?? findVideo().currentTime;
   }
 
   function open(now, videoDuration) {
     // The clip must not end after the video, not even by a fraction.
     const duration = Math.floor(videoDuration * 1000) / 1000;
-    const { paused } = YouTube.video();
+    const { paused } = findVideo();
     selection = {
-      ...ClipRange.suggest(now, duration),
+      ...suggestRange(now, duration),
       duration,
-      page: YouTube.page(),
+      page: currentPage(),
       // After the end of the clip, this pauses the video at once.
       position: -Infinity,
       resume: now,
@@ -906,7 +915,7 @@ function createTrimmer(clips, ...buttons) {
   // Follow the page and the video.
   function update(event) {
     if (!selection) return;
-    if (YouTube.page() !== selection.page) return close();
+    if (currentPage() !== selection.page) return close();
     if (!matches()) return;
     follow(event);
     place("--now", playhead());
@@ -914,7 +923,7 @@ function createTrimmer(clips, ...buttons) {
 
   // Notice what the user does, and pause at the end of the clip.
   function follow(event) {
-    const { currentTime, seeking, paused } = YouTube.video();
+    const { currentTime, seeking, paused } = findVideo();
     if (destination !== null && !seeking) return jump(destination);
     const { end, duration, held, position, resume } = selection;
     // The preview sets this before it plays or pauses. This was the user.
@@ -939,7 +948,7 @@ function createTrimmer(clips, ...buttons) {
     const last = Math.min(end, duration - MARGIN);
     if (!paused && position <= last && currentTime > last) {
       selection.paused = true;
-      YouTube.video().pause();
+      findVideo().pause();
     }
   }
 
@@ -957,7 +966,7 @@ function createTrimmer(clips, ...buttons) {
       const { position, resume, playing } = selection;
       if (Math.abs(position - resume) > GAP) jump(resume);
       if (playing) play();
-      else YouTube.video().pause();
+      else findVideo().pause();
     }
     close();
   }
@@ -975,9 +984,11 @@ function createTrimmer(clips, ...buttons) {
     },
   };
 }
+
 // A list of the clips that expands on a click and stays like that: those being
 // made, those that failed and the latest finished ones. A badge on the button
 // counts the first.
+
 function createClips(button) {
   // The IDs of the clips being made.
   const making = new Set();
@@ -1028,7 +1039,7 @@ function createClips(button) {
 
   async function load() {
     try {
-      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
+      const { jobs } = await request("GET", "/api/jobs?limit=100");
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
@@ -1042,7 +1053,7 @@ function createClips(button) {
 
   const name = ({ title }) => title || "Untitled video";
   const range = ({ start_ms, end_ms }) =>
-    [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000)).join("–");
+    [start_ms, end_ms].map((ms) => formatTime(ms / 1000)).join("–");
 
   function describe(clip, title, ...more) {
     const times = element("span", { textContent: range(clip) });
@@ -1051,7 +1062,7 @@ function createClips(button) {
 
   // A finished clip, whose link can be copied again.
   function withLink(clip) {
-    const url = ClipServer.link(clip);
+    const url = shareLink(clip);
     const views = clip.views === 1 ? "1 view" : `${clip.views} views`;
     const title = `${name(clip)} (${views})`;
     const copy = action("Copy", {
@@ -1066,7 +1077,7 @@ function createClips(button) {
         const question = `Delete ${name(clip)} (${range(clip)})?`;
         if (!confirm(`${question} Its link will stop working.`)) return;
         try {
-          await ClipServer.request("DELETE", `/api/jobs/${clip.id}`);
+          await request("DELETE", `/api/jobs/${clip.id}`);
           row.remove();
         } catch (error) {
           alert(error.message);
@@ -1099,8 +1110,8 @@ function createClips(button) {
     making.add(id);
     count();
     try {
-      const done = await ClipServer.finish(id, (n) => (progress.value = n));
-      GM_setClipboard(ClipServer.link(done));
+      const done = await waitForClip(id, (n) => (progress.value = n));
+      GM_setClipboard(shareLink(done));
       GM_notification({ title: "Link copied", text: name(clip) });
       finished.prepend(withLink(done));
     } catch ({ message }) {
@@ -1113,181 +1124,183 @@ function createClips(button) {
 
   return { list, load, fit, forget, follow, fail };
 }
+
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.
-(() => {
-  // Whether the server is being asked for a clip.
-  let asking = false;
-  let frame;
 
-  const scissors =
-    "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
-    "M8.5 8.5 20 20M8.5 15.5 20 4";
-  const button = action(icon(scissors), {
-    id: "ytclip-button",
-    className: YouTube.buttonClass,
+// Whether the server is being asked for a clip.
+let asking = false;
+let frame;
+
+const scissors =
+  "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
+  "M8.5 8.5 20 20M8.5 15.5 20 4";
+const button = action(icon(scissors), {
+  id: "ytclip-button",
+  className: BUTTON_CLASS,
+  title: "Clip (x)",
+  // Without this, the number on it would be its name.
+  ariaLabel: "Clip (x)",
+  onclick: () => (trimmer.selection ? close() : clip()),
+});
+const clips = createClips(button);
+const trimmer = createTrimmer(
+  clips.list,
+  action("Clip", {
+    id: "ytclip-clip-button",
     title: "Clip (x)",
-    // Without this, the number on it would be its name.
-    ariaLabel: "Clip (x)",
-    onclick: () => (trimmer.selection ? close() : clip()),
-  });
-  const clips = createClips(button);
-  const trimmer = createTrimmer(
-    clips.list,
-    action("Clip", {
-      id: "ytclip-clip-button",
-      title: "Clip (x)",
-      onclick: clip,
-    }),
-    action("Cancel", { title: "Cancel (Esc)", onclick: close }),
-  );
-  // Why the server refused a clip, which can be tried again.
-  const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
-  // Above the bar, which stays where it is when this appears.
-  clips.list.after(refusal);
-  const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
+    onclick: clip,
+  }),
+  action("Cancel", { title: "Cancel (Esc)", onclick: close }),
+);
+// Why the server refused a clip, which can be tried again.
+const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
+// Above the bar, which stays where it is when this appears.
+clips.list.after(refusal);
+const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
 
-  // Moving a node that is already in place would interrupt clicks on it.
-  function place(node, parent, method) {
-    if (node.parentElement !== parent) parent[method](node);
-  }
+// Moving a node that is already in place would interrupt clicks on it.
+function place(node, parent, method) {
+  if (node.parentElement !== parent) parent[method](node);
+}
 
-  // Follow the page and the video.
-  function update(event) {
-    const page = YouTube.page();
-    const video = page && YouTube.video();
-    // Neither ads nor livestreams can be clipped.
-    const playable = Number.isFinite(video?.duration) && !YouTube.adPlaying();
-    // Only this element and its children are visible in fullscreen.
-    const { fullscreenElement } = document;
-    place(bubble, fullscreenElement ?? document.body, "append");
-    place(button, YouTube.controls() ?? bubble, "prepend");
-    button.hidden = !video;
-    button.disabled = !playable || asking;
-    // Inert nodes let clicks through to the video, so not the whole trimmer.
-    for (const part of trimmer.node.children) part.inert = button.disabled;
-    trimmer.update(event);
-  }
+// Follow the page and the video.
+function update(event) {
+  const page = currentPage();
+  const video = page && findVideo();
+  // Neither ads nor livestreams can be clipped.
+  const playable = Number.isFinite(video?.duration) && !adPlaying();
+  // Only this element and its children are visible in fullscreen.
+  const { fullscreenElement } = document;
+  place(bubble, fullscreenElement ?? document.body, "append");
+  place(button, findControls() ?? bubble, "prepend");
+  button.hidden = !video;
+  button.disabled = !playable || asking;
+  // Inert nodes let clicks through to the video, so not the whole trimmer.
+  for (const part of trimmer.node.children) part.inert = button.disabled;
+  trimmer.update(event);
+}
 
-  function clip() {
-    update();
-    if (button.disabled) return;
-    if (trimmer.selection && !trimmer.matches()) trimmer.close();
-    if (trimmer.selection) finish();
-    else open();
-  }
-
-  function open() {
-    // The video goes on while a dialog asks for the key.
-    const { currentTime, duration } = YouTube.video();
-    if (!hasKey()) return;
-    refusal.textContent = "";
-    trimmer.open(currentTime, duration);
-    clips.load();
-    cancelAnimationFrame(frame);
-    follow();
-    ClipServer.prepare(location.href).catch(refuse);
-  }
-
-  // The video's events come only about four times a second, so look at every
-  // frame. Tabs in the background have none, where those events have to do.
-  function follow() {
-    trimmer.update();
-    clips.fit();
-    if (trimmer.selection) frame = requestAnimationFrame(follow);
-  }
-
-  function close() {
-    if (!trimmer.selection) return;
-    trimmer.leave();
-    clips.forget();
-  }
-
-  // Ask the server for the clip. The trimmer stays open until it accepts.
-  async function finish() {
-    if (!hasKey()) return;
-    const { start, end } = trimmer.selection;
-    const clip = {
-      url: location.href,
-      title: YouTube.title(),
-      mode: "video",
-      start_ms: Math.round(start * 1000),
-      end_ms: Math.round(end * 1000),
-    };
-    asking = true;
-    update();
-    try {
-      clips.follow(await ClipServer.create(clip), clip);
-      close();
-    } catch (error) {
-      if (trimmer.selection) refuse(error);
-      // The user has left the video in the meantime.
-      else clips.fail(clip, error.message);
-    }
-    asking = false;
-    update();
-  }
-
-  function refuse({ message }) {
-    refusal.textContent = message;
-  }
-
-  // Credentials use native dialogs, which YouTube's page cannot read.
-  function setKey() {
-    const key = prompt(
-      "API key (stored privately by your userscript manager)",
-      ClipServer.key(),
-    );
-    if (key !== null) ClipServer.setKey(key);
-  }
-
-  function hasKey() {
-    if (!ClipServer.key()) setKey();
-    return Boolean(ClipServer.key());
-  }
-
-  function setServer() {
-    const server = prompt(
-      "Clip server URL (HTTPS, or loopback HTTP)",
-      ClipServer.origin(),
-    );
-    if (server === null) return;
-    try {
-      ClipServer.setOrigin(server);
-    } catch (error) {
-      alert(error.message);
-    }
-  }
-
-  // Like YouTube's own shortcuts, these work everywhere except while typing.
-  function shortcut(event) {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
-    // Look inside other extensions' components too.
-    const [target] = event.composedPath();
-    if (target.isContentEditable) return;
-    if (target.matches("input, textarea, select")) return;
-    const key = event.key.toLowerCase();
-    if (key === "x") clip();
-    if (key === "escape") close();
-    if (key === "s" && !button.disabled) trimmer.moveHere("start");
-    if (key === "e" && !button.disabled) trimmer.moveHere("end");
-  }
-
-  GM_registerMenuCommand("Set API key", setKey);
-  GM_registerMenuCommand("Set clip server", setServer);
-  document.head.append(element("style", { textContent: ClipStyles }));
-  document.addEventListener("keydown", shortcut);
-  document.addEventListener("fullscreenchange", update);
-  YouTube.onChange(update);
-  // Leave the place above the button when that scrolls away, or when an error
-  // would not fit there. CSS alone would not return to it.
-  new IntersectionObserver(
-    (changes) => {
-      const { isIntersecting } = changes.at(-1);
-      bubble.classList.toggle("ytclip-corner", !isIntersecting);
-    },
-    { rootMargin: "-240px 0px 0px" },
-  ).observe(button);
+function clip() {
   update();
-})();
+  if (button.disabled) return;
+  if (trimmer.selection && !trimmer.matches()) trimmer.close();
+  if (trimmer.selection) finish();
+  else open();
+}
+
+function open() {
+  // The video goes on while a dialog asks for the key.
+  const { currentTime, duration } = findVideo();
+  if (!hasKey()) return;
+  refusal.textContent = "";
+  trimmer.open(currentTime, duration);
+  clips.load();
+  cancelAnimationFrame(frame);
+  follow();
+  prepareClip(location.href).catch(refuse);
+}
+
+// The video's events come only about four times a second, so look at every
+// frame. Tabs in the background have none, where those events have to do.
+function follow() {
+  trimmer.update();
+  clips.fit();
+  if (trimmer.selection) frame = requestAnimationFrame(follow);
+}
+
+function close() {
+  if (!trimmer.selection) return;
+  trimmer.leave();
+  clips.forget();
+}
+
+// Ask the server for the clip. The trimmer stays open until it accepts.
+async function finish() {
+  if (!hasKey()) return;
+  const { start, end } = trimmer.selection;
+  const clip = {
+    url: location.href,
+    title: videoTitle(),
+    mode: "video",
+    start_ms: Math.round(start * 1000),
+    end_ms: Math.round(end * 1000),
+  };
+  asking = true;
+  update();
+  try {
+    clips.follow(await requestClip(clip), clip);
+    close();
+  } catch (error) {
+    if (trimmer.selection) refuse(error);
+    // The user has left the video in the meantime.
+    else clips.fail(clip, error.message);
+  }
+  asking = false;
+  update();
+}
+
+function refuse({ message }) {
+  refusal.textContent = message;
+}
+
+// Credentials use native dialogs, which YouTube's page cannot read.
+function askForKey() {
+  const key = prompt(
+    "API key (stored privately by your userscript manager)",
+    getKey(),
+  );
+  if (key !== null) setKey(key);
+}
+
+function hasKey() {
+  if (!getKey()) askForKey();
+  return Boolean(getKey());
+}
+
+function askForServer() {
+  const server = prompt(
+    "Clip server URL (HTTPS, or loopback HTTP)",
+    getServer(),
+  );
+  if (server === null) return;
+  try {
+    setServer(server);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+// Like YouTube's own shortcuts, these work everywhere except while typing.
+function shortcut(event) {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+  // Look inside other extensions' components too.
+  const [target] = event.composedPath();
+  if (target.isContentEditable) return;
+  if (target.matches("input, textarea, select")) return;
+  const key = event.key.toLowerCase();
+  if (key === "x") clip();
+  if (key === "escape") close();
+  if (key === "s" && !button.disabled) trimmer.moveHere("start");
+  if (key === "e" && !button.disabled) trimmer.moveHere("end");
+}
+
+GM_registerMenuCommand("Set API key", askForKey);
+GM_registerMenuCommand("Set clip server", askForServer);
+document.head.append(element("style", { textContent: STYLES }));
+document.addEventListener("keydown", shortcut);
+document.addEventListener("fullscreenchange", update);
+onVideoChange(update);
+// Leave the place above the button when that scrolls away, or when an error
+// would not fit there. CSS alone would not return to it.
+new IntersectionObserver(
+  (changes) => {
+    const { isIntersecting } = changes.at(-1);
+    bubble.classList.toggle("ytclip-corner", !isIntersecting);
+  },
+  { rootMargin: "-240px 0px 0px" },
+).observe(button);
+update();
+
+}

@@ -1,8 +1,15 @@
-import { createRequire } from "node:module";
 import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-
-const ClipServer = createRequire(import.meta.url)("../src/server.js");
+import {
+  getKey,
+  getServer,
+  prepareClip,
+  request,
+  requestClip,
+  setServer,
+  shareLink,
+  waitForClip,
+} from "../src/server.js";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -32,10 +39,10 @@ async function clip(...lists) {
   mock.timers.enable({ apis: ["setTimeout"] });
   const progress = [];
   respond = (request) => reply(request, 202, { id: "a" });
-  const id = await ClipServer.create({ mode: "video" });
-  const finished = ClipServer.finish(id, (n) => progress.push(n));
+  const id = await requestClip({ mode: "video" });
+  const finished = waitForClip(id, (n) => progress.push(n));
   const settled = finished.then(
-    (job) => ({ link: ClipServer.link(job) }),
+    (job) => ({ link: shareLink(job) }),
     ({ message }) => ({ message }),
   );
   await flush();
@@ -61,7 +68,7 @@ async function clip(...lists) {
 
 test("requests go to the default server with the key", async () => {
   respond = (request) => reply(request, 200, { jobs: [] });
-  await ClipServer.request("GET", "/api/jobs");
+  await request("GET", "/api/jobs");
   const [{ method, url, headers, data }] = requests;
   assert.equal(method, "GET");
   assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs");
@@ -72,20 +79,20 @@ test("requests go to the default server with the key", async () => {
 test("another server never receives the previous one's key", () => {
   const saved = [];
   globalThis.GM_setValue = (...entry) => saved.push(entry);
-  ClipServer.setOrigin(" https://clips.example/ ");
+  setServer(" https://clips.example/ ");
   assert.deepEqual(saved, [
     ["key", ""],
     ["server", "https://clips.example"],
   ]);
   storage.set("server", "https://clips.example");
-  ClipServer.setOrigin("https://clips.example");
+  setServer("https://clips.example");
   assert.equal(saved.length, 2);
 });
 
 test("only trusted server origins are accepted", () => {
   for (const origin of ["http://127.0.0.1:8080", "http://localhost"]) {
-    ClipServer.setOrigin(origin);
-    assert.equal(ClipServer.origin(), origin);
+    setServer(origin);
+    assert.equal(getServer(), origin);
   }
   for (const value of [
     "",
@@ -97,9 +104,9 @@ test("only trusted server origins are accepted", () => {
     "https://clips.example/?key=x",
     "https://clips.example/#x",
   ]) {
-    assert.throws(() => ClipServer.setOrigin(value));
+    assert.throws(() => setServer(value));
   }
-  assert.equal(ClipServer.origin(), "http://localhost");
+  assert.equal(getServer(), "http://localhost");
 });
 
 test("a rejected key is forgotten, unless it was replaced", async () => {
@@ -108,19 +115,19 @@ test("a rejected key is forgotten, unless it was replaced", async () => {
     storage.set("key", "newer");
     reply(request, 401, error);
   };
-  await assert.rejects(ClipServer.prepare("url"), /invalid API key/);
-  assert.equal(ClipServer.key(), "newer");
+  await assert.rejects(prepareClip("url"), /invalid API key/);
+  assert.equal(getKey(), "newer");
   respond = (request) => reply(request, 401, error);
-  await assert.rejects(ClipServer.prepare("url"), /invalid API key/);
-  assert.equal(ClipServer.key(), "");
+  await assert.rejects(prepareClip("url"), /invalid API key/);
+  assert.equal(getKey(), "");
 });
 
 test("clips do not depend on lookups", async () => {
   respond = (request) => reply(request, 429, { error: "too many lookups" });
-  await ClipServer.prepare("url");
+  await prepareClip("url");
   respond = (request) => request.onerror();
-  await ClipServer.prepare("url");
-  assert.equal(ClipServer.key(), "secret");
+  await prepareClip("url");
+  assert.equal(getKey(), "secret");
   assert.deepEqual(JSON.parse(requests[0].data), { url: "url" });
 });
 
@@ -159,7 +166,8 @@ test("temporary failures are retried less and less often", async () => {
 });
 
 test("a refusal ends the wait", async () => {
-  const revoked = (request) => reply(request, 401, { error: "invalid API key" });
+  const revoked = (request) =>
+    reply(request, 401, { error: "invalid API key" });
   assert.equal((await clip(revoked)).message, "invalid API key");
 });
 

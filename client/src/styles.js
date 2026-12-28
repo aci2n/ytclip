@@ -1,5 +1,5 @@
 // IDs outrank YouTube's own rules, whichever load first.
-const ClipStyles = `
+export const STYLES = `
   #ytclip-button {
     position: relative;
     display: inline-flex;

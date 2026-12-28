@@ -1,7 +1,11 @@
 // A list of the clips that expands on a click and stays like that: those being
 // made, those that failed and the latest finished ones. A badge on the button
 // counts the first.
-function createClips(button) {
+import { action, element, icon, keepFocus, link } from "./dom.js";
+import { formatTime } from "./range.js";
+import { request, shareLink, waitForClip } from "./server.js";
+
+export function createClips(button) {
   // The IDs of the clips being made.
   const making = new Set();
 
@@ -51,7 +55,7 @@ function createClips(button) {
 
   async function load() {
     try {
-      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
+      const { jobs } = await request("GET", "/api/jobs?limit=100");
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
@@ -65,7 +69,7 @@ function createClips(button) {
 
   const name = ({ title }) => title || "Untitled video";
   const range = ({ start_ms, end_ms }) =>
-    [start_ms, end_ms].map((ms) => ClipRange.format(ms / 1000)).join("–");
+    [start_ms, end_ms].map((ms) => formatTime(ms / 1000)).join("–");
 
   function describe(clip, title, ...more) {
     const times = element("span", { textContent: range(clip) });
@@ -74,7 +78,7 @@ function createClips(button) {
 
   // A finished clip, whose link can be copied again.
   function withLink(clip) {
-    const url = ClipServer.link(clip);
+    const url = shareLink(clip);
     const views = clip.views === 1 ? "1 view" : `${clip.views} views`;
     const title = `${name(clip)} (${views})`;
     const copy = action("Copy", {
@@ -89,7 +93,7 @@ function createClips(button) {
         const question = `Delete ${name(clip)} (${range(clip)})?`;
         if (!confirm(`${question} Its link will stop working.`)) return;
         try {
-          await ClipServer.request("DELETE", `/api/jobs/${clip.id}`);
+          await request("DELETE", `/api/jobs/${clip.id}`);
           row.remove();
         } catch (error) {
           alert(error.message);
@@ -122,8 +126,8 @@ function createClips(button) {
     making.add(id);
     count();
     try {
-      const done = await ClipServer.finish(id, (n) => (progress.value = n));
-      GM_setClipboard(ClipServer.link(done));
+      const done = await waitForClip(id, (n) => (progress.value = n));
+      GM_setClipboard(shareLink(done));
       GM_notification({ title: "Link copied", text: name(clip) });
       finished.prepend(withLink(done));
     } catch ({ message }) {
