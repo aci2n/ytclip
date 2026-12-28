@@ -586,6 +586,8 @@ test("the list has the latest clips and what to do with them", async () => {
   });
   jobs.push({ ...clip, state: "running", share_url: null });
   await clickButton();
+  // They are there before the list is expanded.
+  await firefox.wait(() => document.querySelectorAll(".ytclip-clip").length);
   const arrow = () =>
     document.querySelector("#ytclip-list summary").getBoundingClientRect().top;
   const before = await firefox.run(arrow);
@@ -739,9 +741,8 @@ test("the key is requested when it is missing or wrong", async () => {
   assert.equal(posted("/api/jobs")[0].key, "Bearer secret");
   complete("clip1");
   await marks("");
-  await firefox.press("x");
-  await selects("0:00", "0:30", "30 s");
   await firefox.run(() => (storage.key = "wrong"));
+  await firefox.press("x");
   await toggleList();
   await lists("invalid API key", "Example video0:00–0:30CopyDelete");
 });

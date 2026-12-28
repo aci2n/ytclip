@@ -71,6 +71,7 @@
     if (!hasKey()) return;
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
+    clips.load();
     ClipServer.prepare(location.href).catch(refuse);
   }
 

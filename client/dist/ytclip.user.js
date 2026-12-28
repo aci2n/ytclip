@@ -950,10 +950,10 @@ function createClips(button) {
   const finished = element("div");
   const list = element(
     "details",
-    { id: "ytclip-list", ontoggle: () => (list.open ? expand() : forget()) },
+    { id: "ytclip-list", ontoggle: () => list.open || forget() },
     element(
       "summary",
-      { title: "Recent clips", onmousedown: keepFocus },
+      { title: "Recent clips", onmousedown: keepFocus, onclick: measure },
       icon("M6 15 12 9 18 15"),
     ),
     unfinished,
@@ -965,11 +965,10 @@ function createClips(button) {
     badge.textContent = making.size || "";
   }
 
-  function expand() {
-    // The stylesheet cannot know how much space there is above.
+  // The stylesheet cannot know how much space there is to expand.
+  function measure() {
     const { bottom } = list.getBoundingClientRect();
     list.style.setProperty("--space", `${bottom}px`);
-    load();
   }
 
   function forget() {
@@ -1067,7 +1066,7 @@ function createClips(button) {
     count();
   }
 
-  return { list, follow, fail };
+  return { list, load, follow, fail };
 }
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
@@ -1142,6 +1141,7 @@ function createClips(button) {
     if (!hasKey()) return;
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
+    clips.load();
     ClipServer.prepare(location.href).catch(refuse);
   }
 
