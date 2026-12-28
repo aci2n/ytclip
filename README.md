@@ -4,45 +4,14 @@ Create short clips of YouTube videos and share a link that plays directly in the
 
 <img src="doc/clipper.png" width="560" alt="The scissors in the player's control bar, and above them a bar with two handles around the selected part">
 
-## Get an invitation
+## Get started
 
-Ask your ytclip administrator for an invite link and open it in the desktop browser you use for YouTube. The guide will walk you through installing a userscript manager and ytclip, then offer an **Activate invite** button that configures everything automatically. Return to the invite page and refresh it after installing the userscript if necessary.
+1. Ask your ytclip administrator for an invitation and open the link in the browser you use for YouTube.
+2. Follow the invitation page to install a userscript manager (Violentmonkey on Firefox is recommended) and the ytclip userscript. If you already have ytclip installed, update it if prompted.
+3. Return to the invitation page and refresh it if necessary. Click **Activate invite** to configure ytclip automatically.
+4. Click **Open YouTube** or refresh an existing YouTube tab. You're ready to create clips.
 
-Invitations are single-use and expire. Keep the link private until you activate it. If it expires or has already been used, ask for a fresh invitation.
-
-## Manual setup
-
-If you received an API key directly, follow these steps instead.
-
-### 1. Install a userscript manager
-
-Violentmonkey on Firefox is recommended:
-
-| | Firefox | Chrome |
-|---|---|---|
-| Violentmonkey | [Install](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/) | [Install](https://chromewebstore.google.com/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag) |
-| Tampermonkey | [Install](https://addons.mozilla.org/en-US/firefox/addon/tampermonkey/) | [Install](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) |
-
-Tampermonkey, other compatible userscript managers and Chrome may also work. On Chrome, enable **Allow User Scripts** in the extension's settings if requested ([instructions](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)).
-
-### 2. Install ytclip
-
-[**Install the ytclip userscript**](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js)
-
-Accept the installation prompt from your userscript manager. It will check for updates automatically if updates are enabled. If your browser displays the source instead, save the `.user.js` file and import it through the manager's dashboard.
-
-### 3. Configure your API key
-
-Request an API key from the ytclip administrator. You need it to create clips.
-
-1. Open or refresh a YouTube video page and click the scissors in the player's control bar.
-2. Paste the key and confirm. Allow the connection to the clip server if prompted.
-
-   <img src="doc/key.png" width="375" alt="The dialog that asks for the API key">
-
-To replace the key later, select **Set API key** in your userscript manager's toolbar menu. To use another server, select **Set clip server** there.
-
-You only need to configure the key once. Keep it private.
+Invitations are single-use and expire. Keep your invitation link private and ask for a new one if it expires or has already been used.
 
 ## Create and share clips
 
