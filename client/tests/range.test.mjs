@@ -13,9 +13,9 @@ test("the current moment is suggested with 15 seconds on each side", () => {
   assert.deepEqual(suggest(5, 600), { start: 0, end: 30 });
   assert.deepEqual(suggest(15, 200.5), { start: 0, end: 30 });
   assert.deepEqual(suggest(185, 200.5), { start: 170, end: 200 });
-  assert.deepEqual(suggest(200.5, 200.5), { start: 171, end: 200.5 });
-  assert.deepEqual(suggest(3, 12.3), { start: 0, end: 12.3 });
-  assert.deepEqual(suggest(29.6, 29.6), { start: 0, end: 29.6 });
+  assert.deepEqual(suggest(200.5, 200.5), { start: 170, end: 200 });
+  assert.deepEqual(suggest(3, 12.3), { start: 0, end: 12 });
+  assert.deepEqual(suggest(30.6, 30.6), { start: 0, end: 30 });
 });
 
 test("one end moves alone while the clip has a valid length", () => {

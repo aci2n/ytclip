@@ -7,10 +7,12 @@ function createTrimmer(...buttons) {
   // YouTube plays the next video at the end of one. Start over before that,
   // with time for two updates of the playback position.
   const MARGIN = 0.5;
+  // Nobody notices when less than this is skipped or played again, in seconds.
+  const GAP = 0.5;
 
   // While open, the chosen start and end, the page and duration of the video,
-  // the view of it in the bar, the playback position now and when this was
-  // opened, and whether something is held.
+  // the view of it in the bar, whether something is held, the playback position
+  // and what it would be without the jumps of the preview.
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
@@ -127,7 +129,8 @@ function createTrimmer(...buttons) {
   function jump(time) {
     const last = selection.duration - 2 * MARGIN;
     if (!YouTube.adPlaying()) {
-      YouTube.video().currentTime = Math.min(time, last);
+      selection.position = Math.min(time, last);
+      YouTube.video().currentTime = selection.position;
     }
     destination = null;
   }
@@ -201,8 +204,9 @@ function createTrimmer(...buttons) {
       ...ClipRange.suggest(now, duration),
       duration,
       page: YouTube.page(),
-      opened: now,
-      position: now,
+      // After the end of the clip, this makes the preview start over at once.
+      position: -Infinity,
+      resume: now,
     };
     node.hidden = false;
     render();
@@ -213,19 +217,26 @@ function createTrimmer(...buttons) {
     if (!selection) return;
     const { currentTime, seeking, paused, playbackRate } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
-    const { start, end, duration, position } = selection;
-    const last = Math.min(end, duration - MARGIN);
-    // The user can still go past the end, to look for another one.
-    if (event?.type === "timeupdate" && !seeking && position <= last) {
-      const left = (last - currentTime) / playbackRate;
-      if (left < 0) jump(start);
-      // The next event can be a quarter of a second away, which is too late.
-      else if (left < 0.3 && !paused) {
-        setTimeout(update, left * 1000 + 5, event);
-      }
-    }
+    const { start, end, duration, position, resume } = selection;
     selection.position = currentTime;
     place("--now", currentTime);
+    if (seeking || event?.type === "seeking") {
+      // The preview sets the position before it jumps. This was the user.
+      const jumped = Math.abs(currentTime - position) > GAP;
+      if (jumped) selection.resume = currentTime;
+      return;
+    }
+    // Everything since the last position was played.
+    if (position < resume + GAP) {
+      selection.resume = Math.max(resume, currentTime);
+    }
+    const last = Math.min(end, duration - MARGIN);
+    // The user can still go past the end, to look for another one.
+    if (paused || position > last) return;
+    const left = (last - currentTime) / playbackRate;
+    if (left < 0) jump(start);
+    // The next event can be a quarter of a second away, which is too late.
+    else if (left < 0.3) setTimeout(update, left * 1000 + 5);
   }
 
   function close() {
@@ -234,14 +245,15 @@ function createTrimmer(...buttons) {
     node.hidden = true;
   }
 
-  // Close, and do not play again what was already played before opening.
+  // Close, and undo the jumps of the preview.
   function leave() {
     if (!selection) return;
-    const { start, end, opened } = selection;
-    // The player may already be gone.
-    const { currentTime } = YouTube.video() ?? {};
-    const inside = currentTime >= start && currentTime <= end;
-    if (inside && currentTime < opened) jump(opened);
+    // The player can already be gone.
+    if (YouTube.video()) {
+      update();
+      const { position, resume } = selection;
+      if (Math.abs(position - resume) > GAP) jump(resume);
+    }
     close();
   }
 

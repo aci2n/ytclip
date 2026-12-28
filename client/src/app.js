@@ -1,5 +1,6 @@
-// One button in YouTube's player. The first click selects the current moment and
-// what surrounds it, which can be adjusted, and the second one makes the clip.
+// One button in YouTube's player. The first click selects the current moment
+// with some seconds around it, which can be adjusted. The second one makes the
+// clip.
 (() => {
   // Whether the server is being asked for a clip.
   let asking = false;

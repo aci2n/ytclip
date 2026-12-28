@@ -14,10 +14,10 @@ const ClipRange = {
 
   // Whole seconds, with the current one in the middle.
   suggest(now, duration) {
+    const last = Math.floor(duration);
     const centered = Math.round(now - this.suggested / 2);
-    const last = Math.ceil(duration) - this.suggested;
-    const start = this.clamp(centered, 0, last);
-    return { start, end: Math.min(start + this.suggested, duration) };
+    const start = this.clamp(centered, 0, last - this.suggested);
+    return { start, end: Math.min(start + this.suggested, last) };
   },
 
   // The first and last time for one end while the other one stays in place.

@@ -375,20 +375,49 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await firefox.press("x");
   await shows("Clipping 42%");
   assert.deepEqual(ranges(), [[60000, 71000]]);
+  await isAt(70.2);
   await firefox.press("x");
-  await selects("0:56", "1:26", "30 s");
-  // The start of the clip was already played before.
-  await seek(60);
+  await selects("0:55", "1:25", "30 s");
   await firefox.press("Escape");
   await selects();
-  await isAt(71);
-  // The rest was not, and outside of the clip the user has chosen a place.
-  for (const place of [80, 20]) {
-    await firefox.press("x");
+});
+
+test("closing the trimmer only undoes the jumps of its preview", async () => {
+  await seek(60.5);
+  await clickButton();
+  await drag("end", 5);
+  await selects("0:46", "1:21", "35 s");
+  await isAt(81);
+  await click("Cancel");
+  await isAt(60.5);
+  await clickButton();
+  await seek(0.2);
+  await click("Cancel");
+  await isAt(0.2);
+  // The user can go elsewhere, inside the clip or outside.
+  for (const place of [50, 70, 20]) {
+    await clickButton();
+    await drag("start", -5);
     await seek(place);
-    await firefox.press("Escape");
+    await click("Cancel");
     await isAt(place);
   }
+  // While playing, the video goes on after what was played without a gap.
+  await seek(60);
+  await clickButton();
+  await selects("0:45", "1:15", "30 s");
+  await seek(72);
+  await firefox.run(() => {
+    video.playbackRate = 4;
+    return video.play();
+  });
+  await firefox.wait(() => video.currentTime < 50);
+  await firefox.run(() => (video.playbackRate = 1));
+  await drag("end", 5);
+  await firefox.wait(() => video.currentTime > 77);
+  await click("Cancel");
+  const time = await firefox.run(() => video.currentTime);
+  assert.ok(time > 74.9 && time < 77, `${time}`);
 });
 
 test("letters can still be typed and used in browser shortcuts", async () => {
@@ -408,17 +437,16 @@ test("the video repeats the clip while it is being chosen", async () => {
   await firefox.run(() => {
     video.addEventListener("ended", () => (video.dataset.ended = true));
   });
-  await seek(200.4);
-  await clickButton();
-  await selects("2:51", "3:20.5", "29.5 s");
-  await seek(199.7);
+  await seek(200.1);
   await firefox.run(() => video.play());
+  await clickButton();
+  await selects("2:50", "3:20", "30 s");
   // Reaching the end of the video would make YouTube play the next one.
-  await firefox.wait(() => video.currentTime > 171 && video.currentTime < 173);
+  await firefox.wait(() => video.currentTime > 170 && video.currentTime < 172);
   assert.equal(await firefox.run(() => video.dataset.ended), undefined);
   await seek(174.5);
   await firefox.press("e");
-  await selects("2:51", "2:55", "4 s");
+  await selects("2:50", "2:55", "5 s");
   // Updates of the playback position are too rare to start over on time.
   const furthest = await firefox.run(async () => {
     video.currentTime = 174.7;
@@ -436,6 +464,14 @@ test("the video repeats the clip while it is being chosen", async () => {
   await click("Cancel");
   await selects();
   assert.ok(await firefox.run(() => !video.paused && video.currentTime > 176));
+  // A paused video stays where it is, even after the end of the clip.
+  await firefox.run(() => video.pause());
+  await seek(200.4);
+  await firefox.press("x");
+  await selects("2:50", "3:20", "30 s");
+  await firefox.press("x");
+  await selects();
+  await isAt(200.4);
 });
 
 test("the trimmer is above the button while that is in view", async () => {
