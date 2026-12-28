@@ -2,7 +2,7 @@
 
 A small YouTube clip service with a Firefox-first userscript client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
-Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it while the clip exists. Jobs can be listed and deleted only with the key that created them. Clips have no expiry date; see [storage](#storage). Failed jobs are removed after seven days, when another job is submitted. Revoking a creation key does not revoke existing share links.
+Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it while the clip exists. Jobs can be listed and deleted only with the keys of the account that created them. Clips have no expiry date; see [storage](#storage). Failed jobs are removed after seven days, when another job is submitted. Revoking a creation key does not revoke existing share links.
 
 ## Development
 
@@ -41,7 +41,7 @@ make run RUN_ARGS='key issue --account ACCOUNT_UUID'
 make run RUN_ARGS='key revoke KEY_UUID'
 ```
 
-Revoking a key also revokes the unused invites of its account, because a lost device could have made them. Revoking an account revokes all of its keys and unused invites. Neither deletes clips, and a new invite gives access to them again.
+Revoking a key also revokes the unused invites of its account, because a lost device could have made them. Revoking an account revokes all of its keys and unused invites. Neither deletes clips, and a new invite gives access to them again. For a stolen device, revoke the account and invite its owner again with `--account`: the thief can already have added another device, which revoking one key would leave in place.
 
 ## Issue invitations
 

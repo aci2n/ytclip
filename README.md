@@ -15,7 +15,7 @@ Invitations are single-use and expire. Keep your invitation link private and ask
 
 On a device where ytclip already works, open the userscript manager's menu on YouTube and choose **Add a device**. This copies a link that works once, within an hour. Open it on the other device and follow the same steps as for an invitation. All your devices then share your clips and limits.
 
-Anyone with that link gets full access to your clips, so do not share it. A second device is also your backup: if you lose the only one, ask your administrator for an invitation to your existing account. If a device is lost or stolen, ask them to revoke it.
+Anyone with that link gets full access to your clips, so do not share it. A second device is also your backup: if you lose the only one, ask your administrator for an invitation to your existing account. If a device is lost or stolen, ask them to revoke your account's access and send you a new invitation. Your clips stay.
 
 ## Create and share clips
 

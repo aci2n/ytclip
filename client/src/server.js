@@ -161,7 +161,7 @@ async function waitForClip(id, onProgress) {
     }
     let jobs;
     try {
-      ({ jobs } = await request("GET", "/api/jobs"));
+      jobs = await listClips();
     } catch (error) {
       // The server may recover and finish the clip. Give up after a minute.
       const refused = error.status < 500 && error.status !== 429;
