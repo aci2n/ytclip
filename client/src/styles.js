@@ -93,7 +93,7 @@ const ClipStyles = `
     width: 480px;
     max-width: 100%;
     padding: 0 16px 16px;
-    overflow: hidden;
+    overflow: clip;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
@@ -204,7 +204,8 @@ const ClipStyles = `
   #ytclip-track {
     position: absolute;
     inset: 0;
-    overflow: hidden;
+    /* Unlike overflow, this does not round the corners of the selection. */
+    clip-path: inset(0);
     border-radius: 4px;
     background: rgb(255 255 255 / 15%);
     cursor: pointer;
@@ -221,7 +222,7 @@ const ClipStyles = `
   #ytclip-selected {
     left: var(--start);
     right: calc(100% - var(--end));
-    background: rgb(62 166 255 / 45%);
+    background: #3e6d95;
   }
 
   #ytclip-playhead {
