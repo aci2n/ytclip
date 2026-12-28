@@ -1,4 +1,6 @@
 # Development
+**VERY IMPORTANT: this project is greenfield. Never write backward-compatibility code.** Do not support older servers, userscripts, API shapes, stored settings or data formats, and do not add version checks, legacy fallbacks or transition paths. Change both sides at once and delete the old behavior with its tests and docs. Compatibility code only hinders us. If a change breaks an existing installation or stored data, say so instead of working around it.
+
 Read spec.txt before changing behavior. Keep code small and readable.
 Write well-formatted source and tests, never minified code. Use normal indentation, one statement per line, and multiline HTML, SQL, JSON and async/macro bodies when needed. Run rustfmt for Rust; also format macro bodies that rustfmt does not expand. Keep generated userscript output readable.
 Rust code, Cargo files and Containerfile live in server/; JavaScript source, tests and bundles live in client/. Quadlets and pyinfra live separately in ~/src/i2nfra. Keep root files limited to orchestration, guidance and docs.

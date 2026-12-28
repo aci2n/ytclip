@@ -3,12 +3,8 @@ const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
 
 // Store the server and its key together so simultaneous settings changes in
 // different tabs cannot associate one server's key with another origin.
-// Read the previous storage format until settings are first changed.
 function getCredentials() {
-  return GM_getValue("credentials", null) ?? {
-    origin: GM_getValue("server", DEFAULT_SERVER),
-    key: GM_getValue("key", ""),
-  };
+  return GM_getValue("credentials", { origin: DEFAULT_SERVER, key: "" });
 }
 
 function getKey() {
@@ -56,24 +52,23 @@ function inviteKey(origin, code) {
 // that only after the server has accepted the new one.
 async function redeemInvite(origin, code) {
   origin = validateOrigin(origin);
-  const newKey = inviteKey(origin, code);
-  const key = await new Promise((resolve, reject) => {
+  const key = inviteKey(origin, code);
+  await new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
       method: "POST",
       url: origin + "/api/invites/redeem",
       headers: { "Content-Type": "application/json" },
-      data: JSON.stringify({ code, key: newKey }),
+      data: JSON.stringify({ code, key }),
       anonymous: true,
       timeout: 15000,
       onload: ({ status, responseText }) => {
+        if (status === 201) return resolve();
         let body;
         try {
           body = JSON.parse(responseText);
         } catch {
           // A proxy may return an HTML error instead.
         }
-        // Servers from before 0.6.5 ignore the new key and return their own.
-        if (status === 201) return resolve(body?.key ?? newKey);
         const message = typeof body?.error === "string"
           ? body.error
           : `Server error (HTTP ${status})`;

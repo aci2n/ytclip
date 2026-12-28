@@ -59,7 +59,7 @@ const server = createServer(async (request, response) => {
   if (url === "/manager.js") {
     response.setHeader("content-type", "text/javascript");
     return response.end(`${manager}
-storage.key = "${savedKey}";`);
+storage.credentials.key = "${savedKey}";`);
   }
   if (url === "/ytclip.user.js") {
     response.setHeader("content-type", "text/javascript");

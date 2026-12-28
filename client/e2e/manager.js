@@ -1,5 +1,5 @@
 // The userscript manager.
-const storage = { server: location.origin };
+const storage = { credentials: { origin: location.origin, key: "" } };
 const menu = {};
 const copied = [];
 const notified = [];

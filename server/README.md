@@ -49,7 +49,7 @@ make run RUN_ARGS='invite revoke INVITE_UUID'
 
 The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
 
-The guide at `/invite` detects ytclip and explains installation. On activation, the userscript generates an API key, saves it in its private storage and sends it with the code from the URL fragment to `/api/invites/redeem`. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. This server requires userscript version 0.6.5 or newer to activate an invite. That version also works with older servers, so publish it first. Previously issued keys and invitation links remain valid.
+The guide at `/invite` detects ytclip and explains installation. On activation, the userscript generates an API key, saves it in its private storage and sends it with the code from the URL fragment to `/api/invites/redeem`. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. Deploy the server and publish the userscript together.
 
 Redemption creates a named API key and marks the invite redeemed in one transaction. `invite list` reports the invite status and the resulting key ID. Use `key revoke` for a redeemed invitation's API key. If the recipient loses the response, activating the invite again in the same browser succeeds with the same key.
 

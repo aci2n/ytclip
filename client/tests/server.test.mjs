@@ -34,7 +34,12 @@ let requests;
 let respond;
 
 beforeEach(() => {
-  storage = new Map([["key", "secret"]]);
+  storage = new Map([
+    [
+      "credentials",
+      { origin: "https://ytclip.i2n.duckdns.org", key: "secret" },
+    ],
+  ]);
   requests = [];
   globalThis.GM_getValue = (name, fallback) =>
     storage.has(name) ? storage.get(name) : fallback;
@@ -91,18 +96,10 @@ test("requests go to the default server with the key", async () => {
   assert.equal(data, undefined);
 });
 
-test("existing saved server choices and keys survive an upgrade", async () => {
-  storage.set("server", "https://clips.example");
-  respond = (request) => reply(request, 200, { jobs: [] });
-  await listClips();
-  assert.equal(requests[0].url, "https://clips.example/api/jobs?limit=100");
-  assert.equal(requests[0].headers.Authorization, "Bearer secret");
-  assert.equal(storage.has("credentials"), false);
-  setKey("replacement");
-  assert.deepEqual(storage.get("credentials"), {
-    origin: "https://clips.example",
-    key: "replacement",
-  });
+test("a new installation has the default server and no key", () => {
+  storage.clear();
+  assert.equal(getServer(), "https://ytclip.i2n.duckdns.org");
+  assert.equal(getKey(), "");
 });
 
 test("another server never receives the previous one's key", () => {
@@ -231,14 +228,6 @@ test("an invite registers a new key without sending the old one", async () => {
   assert.match(key, /^[a-f0-9]{64}$/);
   assert.deepEqual(storage.get("credentials"), { origin, key });
   assert.equal(storage.get("invite"), null);
-});
-
-test("an older server's own key is used instead", async () => {
-  const key = "b".repeat(64);
-  respond = (request) => reply(request, 201, { key });
-  await redeemInvite("https://clips.example", "a".repeat(64));
-  assert.equal(getServer(), "https://clips.example");
-  assert.equal(getKey(), key);
 });
 
 test("an invite can be tried again with the same key", async () => {
