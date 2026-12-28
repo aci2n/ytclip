@@ -47,7 +47,9 @@ const server = createServer(async (request, response) => {
     return response.writeHead(202).end(JSON.stringify({ id }));
   }
   if (method === "DELETE") {
-    jobs = jobs.filter(({ id }) => url !== `/api/jobs/${id}`);
+    const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
+    if (index < 0) return response.writeHead(404).end('{"error":"job not found"}');
+    jobs.splice(index, 1);
   }
   response.end(JSON.stringify({ jobs }));
 });
@@ -159,7 +161,7 @@ const lists = (...expected) =>
   becomes(
     () =>
       firefox.run(() =>
-        [...document.querySelectorAll("#ytclip-note, .ytclip-clip")]
+        [...document.querySelectorAll("#ytclip-list > [id], .ytclip-clip")]
           .filter((row) => row.checkVisibility())
           .map((row) => {
             const progress = row.querySelector("progress");
@@ -643,6 +645,15 @@ test("the list has the latest clips and what to do with them", async () => {
   await click("Delete");
   await lists("No clips yet");
   assert.equal(jobs.length, 1);
+  // It can also be gone already.
+  jobs = [{ ...clip, id: "c", start_ms: 0, end_ms: 9000, share_url: "/c/c" }];
+  await clickButton();
+  await clickButton();
+  await lists("Boats0:00–0:09CopyDelete");
+  jobs = [];
+  await click("Delete");
+  await lists("No clips yet");
+  assert.equal(firefox.dialogs.at(-1), "job not found");
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
@@ -783,6 +794,7 @@ test("the key is requested when it is missing or wrong", async () => {
   await marks("");
   await firefox.run(() => (storage.key = "wrong"));
   await firefox.press("x");
+  await refuses("invalid API key");
   await toggleList();
   await lists("invalid API key", "Example video0:00–0:30CopyDelete");
 });

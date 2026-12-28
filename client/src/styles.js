@@ -27,7 +27,9 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-badge:empty,
-  #ytclip-note:empty,
+  #ytclip-problem:empty,
+  #ytclip-problem:not(:empty) ~ #ytclip-empty,
+  #ytclip-list:has(.ytclip-clip) #ytclip-empty,
   #ytclip-refusal:empty,
   #ytclip-trimmer[hidden] {
     display: none;
@@ -136,7 +138,8 @@ const ClipStyles = `
     overscroll-behavior: contain;
   }
 
-  #ytclip-note {
+  #ytclip-problem,
+  #ytclip-empty {
     padding: 8px 0;
   }
 
@@ -174,6 +177,7 @@ const ClipStyles = `
   }
 
   #ytclip-list .ytclip-failed,
+  #ytclip-problem,
   #ytclip-refusal {
     color: #ff8a80;
   }

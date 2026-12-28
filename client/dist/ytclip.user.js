@@ -297,7 +297,9 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-badge:empty,
-  #ytclip-note:empty,
+  #ytclip-problem:empty,
+  #ytclip-problem:not(:empty) ~ #ytclip-empty,
+  #ytclip-list:has(.ytclip-clip) #ytclip-empty,
   #ytclip-refusal:empty,
   #ytclip-trimmer[hidden] {
     display: none;
@@ -406,7 +408,8 @@ const ClipStyles = `
     overscroll-behavior: contain;
   }
 
-  #ytclip-note {
+  #ytclip-problem,
+  #ytclip-empty {
     padding: 8px 0;
   }
 
@@ -444,6 +447,7 @@ const ClipStyles = `
   }
 
   #ytclip-list .ytclip-failed,
+  #ytclip-problem,
   #ytclip-refusal {
     color: #ff8a80;
   }
@@ -982,9 +986,15 @@ function createClips(button) {
   button.append(badge);
   const unfinished = element("div");
   const failed = element("div");
-  // Says that there are no clips, or why they could not be loaded.
-  const note = element("div", { id: "ytclip-note" });
   const finished = element("div");
+  // Why the finished clips could not be loaded.
+  const problem = element("div", { id: "ytclip-problem" });
+  // The stylesheet hides this while there is anything else.
+  const empty = element("div", {
+    id: "ytclip-empty",
+    hidden: true,
+    textContent: "No clips yet",
+  });
   const list = element(
     "details",
     { id: "ytclip-list" },
@@ -995,8 +1005,9 @@ function createClips(button) {
     ),
     unfinished,
     failed,
-    note,
+    problem,
     finished,
+    empty,
   );
 
   function count() {
@@ -1016,19 +1027,17 @@ function createClips(button) {
   }
 
   async function load() {
-    let problem = "";
     try {
       const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
       finished.replaceChildren(...clips.map(withLink));
+      problem.textContent = "";
+      empty.hidden = false;
     } catch ({ message }) {
-      problem = message;
+      problem.textContent = message;
     }
-    const empty = !list.querySelector(".ytclip-clip");
-    note.textContent = problem || (empty ? "No clips yet" : "");
-    note.classList.toggle("ytclip-failed", Boolean(problem));
   }
 
   const name = ({ title }) => title || "Untitled video";
@@ -1061,8 +1070,8 @@ function createClips(button) {
           row.remove();
         } catch (error) {
           alert(error.message);
+          load();
         }
-        load();
       },
     });
     const row = describe(clip, link(name(clip), url, { title }), copy, remove);
@@ -1071,7 +1080,6 @@ function createClips(button) {
 
   // A clip without a link, with its progress or what went wrong.
   function withoutLink(clip, status) {
-    note.textContent = "";
     return describe(clip, element("a", { textContent: name(clip) }), status);
   }
 
