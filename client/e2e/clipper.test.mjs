@@ -680,6 +680,25 @@ test("a video is never clipped with the times of the one before", async () => {
   assert.deepEqual(ranges(), []);
 });
 
+test("the preview leaves the next video alone", async () => {
+  await seek(40);
+  await clickButton();
+  await selects("0:25", "0:55", "30 s");
+  // It can start anywhere, which is not the end of the clip before.
+  await firefox.run(async () => {
+    await video.play();
+    history.pushState(null, "", "/watch?v=lmnopqrstuv");
+    video.src = URL.createObjectURL(silence(190));
+    video.currentTime = 100;
+    video.play();
+    // The page has other work to do, so a frame is due before any event.
+    const start = performance.now();
+    while (performance.now() < start + 40);
+  });
+  await firefox.wait(() => video.currentTime > 100.2 && !video.paused);
+  await selects();
+});
+
 test("ads and livestreams cannot be clipped", async () => {
   await seek(36);
   await clickButton();

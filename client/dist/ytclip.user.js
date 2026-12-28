@@ -798,9 +798,16 @@ function createTrimmer(clips, ...buttons) {
     else video.pause();
   }
 
+  // Whether the player still shows the video that this was opened for. The
+  // address changes before the video, and ads play in the same element.
+  function matches() {
+    const difference = YouTube.video()?.duration - selection.duration;
+    return Math.abs(difference) < 1 && !YouTube.adPlaying();
+  }
+
   function jump(time) {
     const last = selection.duration - 2 * MARGIN;
-    if (!YouTube.adPlaying()) {
+    if (matches()) {
       selection.position = Math.min(time, last);
       YouTube.video().currentTime = selection.position;
     }
@@ -878,10 +885,9 @@ function createTrimmer(clips, ...buttons) {
   // The video's events come only about four times a second, so look at every
   // frame. Tabs in the background have none, where those events have to do.
   function draw() {
-    if (YouTube.video() && !YouTube.adPlaying()) {
-      update();
-      place("--now", playhead());
-    }
+    update();
+    if (!selection) return;
+    if (matches()) place("--now", playhead());
     frame = requestAnimationFrame(draw);
   }
 
@@ -907,6 +913,8 @@ function createTrimmer(clips, ...buttons) {
   // Follow the video, and pause it at the end of the clip.
   function update(event) {
     if (!selection) return;
+    if (YouTube.page() !== selection.page) return close();
+    if (!matches()) return;
     const { currentTime, seeking, paused } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { end, duration, held, position, resume } = selection;
@@ -947,14 +955,12 @@ function createTrimmer(clips, ...buttons) {
   // Close, and undo what the preview did.
   function leave() {
     if (!selection) return;
-    const video = YouTube.video();
-    // The player can already be gone.
-    if (video) {
+    if (matches()) {
       update();
       const { position, resume, playing } = selection;
       if (Math.abs(position - resume) > GAP) jump(resume);
       if (playing) play();
-      else video.pause();
+      else YouTube.video().pause();
     }
     close();
   }
@@ -963,6 +969,7 @@ function createTrimmer(clips, ...buttons) {
     node,
     open,
     update,
+    matches,
     moveHere,
     close,
     leave,
@@ -1157,16 +1164,13 @@ function createClips(button) {
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
-    if (trimmer.selection?.page !== page) trimmer.close();
-    if (playable) trimmer.update(event);
+    trimmer.update(event);
   }
 
   function clip() {
     update();
     if (button.disabled) return;
-    // The address changes before the video, so this can still be the old one.
-    const { duration } = YouTube.video();
-    if (Math.abs(duration - trimmer.selection?.duration) > 1) trimmer.close();
+    if (trimmer.selection && !trimmer.matches()) trimmer.close();
     if (trimmer.selection) finish();
     else open();
   }

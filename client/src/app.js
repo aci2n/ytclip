@@ -51,16 +51,13 @@
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
-    if (trimmer.selection?.page !== page) trimmer.close();
-    if (playable) trimmer.update(event);
+    trimmer.update(event);
   }
 
   function clip() {
     update();
     if (button.disabled) return;
-    // The address changes before the video, so this can still be the old one.
-    const { duration } = YouTube.video();
-    if (Math.abs(duration - trimmer.selection?.duration) > 1) trimmer.close();
+    if (trimmer.selection && !trimmer.matches()) trimmer.close();
     if (trimmer.selection) finish();
     else open();
   }
