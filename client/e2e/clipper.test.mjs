@@ -324,7 +324,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
   ]);
 
   complete("clip1");
-  await marks("");
+  await marks("✓");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/clip1`]);
   const notified = await firefox.run(() => notified);
   assert.deepEqual(notified, [["Link copied", `Example video\n${origin}/c/clip1`]]);
@@ -697,10 +697,11 @@ test("clips being made are counted, and listed above the trimmer", async () => {
   const failure = await firefox.run(() => notified.at(-1));
   assert.deepEqual(failure, ["Clip failed", error]);
   complete("clip3");
-  await marks("");
+  await marks("!");
   // The list is as the user left it. The reason stays until it was there.
   await lists();
   await clickButton();
+  await marks("");
   await lists(second + error, third + buttons, first + buttons);
   await clickButton();
   await lists();

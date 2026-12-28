@@ -1082,11 +1082,13 @@ function createTrimmer(above, buttons, press) {
 }
 // A list of the clips that expands on a click and stays like that: those being
 // made, those that failed and the latest finished ones. A badge has the number
-// of the first.
+// of the first, and then tells how they ended.
 
 function createClips() {
   // The IDs of the clips being made.
   const making = new Set();
+  // How they ended while the trimmer was closed: ✓, or ! if one failed.
+  let news = "";
   // How often the finished clips were requested.
   let loads = 0;
 
@@ -1118,7 +1120,12 @@ function createClips() {
   );
 
   function count() {
-    badge.textContent = making.size || "";
+    badge.textContent = making.size || news;
+  }
+
+  function report(mark) {
+    if (!node.checkVisibility() && news !== "!") news = mark;
+    count();
   }
 
   // Keep the list in the window. The stylesheet cannot know how much space is
@@ -1135,6 +1142,9 @@ function createClips() {
 
   async function load() {
     const current = ++loads;
+    // The trimmer opens, and shows how they ended.
+    news = "";
+    count();
     problem.textContent = "";
     try {
       const jobs = await listClips();
@@ -1211,6 +1221,7 @@ function createClips() {
     const row = describe(clip, {}, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
     failed.prepend(row);
+    report("!");
     GM_notification({ title: "Clip failed", text: message });
   }
 
@@ -1232,6 +1243,7 @@ function createClips() {
         onclick: () => GM_openInTab(href, { active: true }),
       });
       finished.prepend(withLink(done));
+      report("✓");
     } catch ({ message }) {
       fail(clip, message);
     }

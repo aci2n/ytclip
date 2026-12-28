@@ -22,7 +22,7 @@ Anyone with that link gets full access to your clips, so do not share it. A seco
 1. When you see something worth sharing, click the scissors or press **X**. This selects the 20 seconds before that moment and the 10 after it. The video plays on until the end of the clip.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag. Click **▶** to play the clip from its start.
 3. Click **Clip**. If you changed your mind, click the scissors again or anywhere outside the video instead. Either way, the video stays at its current position and keeps playing or stays paused.
-4. The number on the scissors tells how many clips are being made. A notification shows the link when it has been copied. Paste it or click the notification to open the clip.
+4. The number on the scissors tells how many clips are being made. It then becomes a ✓, or a ! if one failed, until you open the clipper again. A notification shows the link when it has been copied. Paste it or click the notification to open the clip.
 
 YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or go to another part of the video. There are also shortcuts to choose the times:
 
