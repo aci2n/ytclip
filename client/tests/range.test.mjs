@@ -4,12 +4,18 @@ import assert from "node:assert/strict";
 
 const ClipRange = createRequire(import.meta.url)("../src/range.js");
 
-test("what was just played is suggested, in whole seconds", () => {
-  assert.deepEqual(ClipRange.suggest(100.4, 600), { start: 71, end: 101 });
-  assert.deepEqual(ClipRange.suggest(100, 600), { start: 71, end: 101 });
-  assert.deepEqual(ClipRange.suggest(5, 600), { start: 0, end: 30 });
-  assert.deepEqual(ClipRange.suggest(200.5, 200.5), { start: 171, end: 200.5 });
-  assert.deepEqual(ClipRange.suggest(3, 12.3), { start: 0, end: 12.3 });
+test("the current moment is suggested with 15 seconds on each side", () => {
+  const suggest = (now, duration) => ClipRange.suggest(now, duration);
+  assert.deepEqual(suggest(100, 600), { start: 85, end: 115 });
+  assert.deepEqual(suggest(100.4, 600), { start: 85, end: 115 });
+  assert.deepEqual(suggest(100.6, 600), { start: 86, end: 116 });
+  // Near the ends of the video, there is more on the other side.
+  assert.deepEqual(suggest(5, 600), { start: 0, end: 30 });
+  assert.deepEqual(suggest(15, 200.5), { start: 0, end: 30 });
+  assert.deepEqual(suggest(185, 200.5), { start: 170, end: 200 });
+  assert.deepEqual(suggest(200.5, 200.5), { start: 171, end: 200.5 });
+  assert.deepEqual(suggest(3, 12.3), { start: 0, end: 12.3 });
+  assert.deepEqual(suggest(29.6, 29.6), { start: 0, end: 29.6 });
 });
 
 test("one end moves alone while the clip has a valid length", () => {
@@ -31,10 +37,6 @@ test("the other end follows when the clip would be empty or too long", () => {
   assert.deepEqual(move("end", 191.1), { start: 161.1, end: 191.1 });
   assert.deepEqual(move("end", 70), { start: 40, end: 70 });
   assert.deepEqual(move("end", 20), { start: 0, end: 20 });
-  const atLeast = (seconds) =>
-    ClipRange.move({ start: 70, end: 100 }, "start", 99, 600, seconds);
-  assert.deepEqual(atLeast(1), { start: 99, end: 100 });
-  assert.deepEqual(atLeast(2), { start: 99, end: 129 });
 });
 
 test("selections stay within the video", () => {

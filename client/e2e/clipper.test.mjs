@@ -206,10 +206,12 @@ const posted = (path) =>
 const ranges = () =>
   posted("/api/jobs").map(({ body }) => [body.start_ms, body.end_ms]);
 
-test("two clicks clip what was just played and copy the link", async () => {
+test("two clicks clip the current moment and copy the link", async () => {
   await seek(50.4);
   await clickButton();
-  await selects("0:21", "0:51", "30 s");
+  await selects("0:35", "1:05", "30 s");
+  // The video goes on from there.
+  await isAt(50.4);
   assert.equal(posted("/api/lookups").length, 1);
   // The second click of a double click does nothing.
   await firefox.run(() => {
@@ -229,8 +231,8 @@ test("two clicks clip what was just played and copy the link", async () => {
         url: `${origin}/watch?v=abcdefghijk`,
         title: "Example video",
         mode: "video",
-        start_ms: 21000,
-        end_ms: 51000,
+        start_ms: 35000,
+        end_ms: 65000,
       },
     },
   ]);
@@ -246,7 +248,7 @@ test("two clicks clip what was just played and copy the link", async () => {
 });
 
 test("the handles move the ends and show their frames", async () => {
-  await seek(100.5);
+  await seek(86);
   // YouTube's shortcuts would not work on another control that takes the focus.
   await firefox.run(() => movie_player.focus());
   const focused = () => firefox.run(() => document.activeElement.id);
@@ -276,7 +278,7 @@ test("the handles move the ends and show their frames", async () => {
 });
 
 test("handles pause a playing video, which then plays the change", async () => {
-  await seek(60.5);
+  await seek(46);
   await clickButton();
   await firefox.run(async () => {
     await video.play();
@@ -296,7 +298,7 @@ test("handles pause a playing video, which then plays the change", async () => {
 });
 
 test("times can be typed", async () => {
-  await seek(100.5);
+  await seek(86);
   await clickButton();
   // In fullscreen, the trimmer is in the player, which has its own shortcuts.
   await firefox.run(() => {
@@ -348,9 +350,9 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await firefox.press("s");
   await selects();
   await firefox.press("x");
-  await selects("0:31", "1:01", "30 s");
+  await selects("0:46", "1:16", "30 s");
   await firefox.press("s");
-  await selects("1:00", "1:30", "30 s");
+  await selects("1:00", "1:16", "16 s");
   await seek(70.2);
   await firefox.press("e");
   await selects("1:00", "1:11", "11 s");
@@ -358,22 +360,19 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await shows("Clipping 42%");
   assert.deepEqual(ranges(), [[60000, 71000]]);
   await firefox.press("x");
-  await selects("0:42", "1:12", "30 s");
-  await seek(45);
+  await selects("0:56", "1:26", "30 s");
+  // The start of the clip was already played before.
+  await seek(60);
   await firefox.press("Escape");
   await selects();
   await isAt(71);
-  // Outside of the clip, the user has chosen another place.
-  await firefox.press("x");
-  await seek(20);
-  await firefox.press("Escape");
-  await isAt(20);
-  // Near the start, the clip has parts that were not played yet.
-  await seek(5);
-  await firefox.press("x");
-  await selects("0:00", "0:30", "30 s");
-  await firefox.press("Escape");
-  await isAt(5);
+  // The rest was not, and outside of the clip the user has chosen a place.
+  for (const place of [80, 20]) {
+    await firefox.press("x");
+    await seek(place);
+    await firefox.press("Escape");
+    await isAt(place);
+  }
 });
 
 test("letters can still be typed and used in browser shortcuts", async () => {
@@ -515,7 +514,7 @@ test("recent clips are in a list that starts closed", async () => {
         }),
       expected,
     );
-  await seek(40.5);
+  await seek(26);
   for (let clip = 0; clip < 2; clip++) {
     await firefox.press("x");
     await selects("0:11", "0:41", "30 s");
@@ -571,7 +570,7 @@ test("recent clips are in a list that starts closed", async () => {
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
-  await seek(40);
+  await seek(26);
   await firefox.press("x");
   await firefox.press("x");
   await shows("Clipping 42%");
@@ -598,7 +597,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
 });
 
 test("a video is never clipped with the times of the one before", async () => {
-  await seek(100.5);
+  await seek(86);
   await clickButton();
   await selects("1:11", "1:41", "30 s");
   // The address changes first. The times of the new video are not known yet.
@@ -618,7 +617,7 @@ test("a video is never clipped with the times of the one before", async () => {
 });
 
 test("ads and livestreams cannot be clipped", async () => {
-  await seek(50.5);
+  await seek(36);
   await clickButton();
   // An ad plays in the same element, with its own times.
   await firefox.run(() => {
@@ -689,7 +688,7 @@ test("the key is requested when it is missing or wrong", async () => {
 test("a refused clip stays selected with the reason", async () => {
   const reason = "API key quota reached: 5 clips per minute";
   refusal = JSON.stringify({ error: reason });
-  await seek(50.5);
+  await seek(36);
   await firefox.press("x");
   await click("Clip");
   await refuses(reason);

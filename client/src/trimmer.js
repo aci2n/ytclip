@@ -145,10 +145,10 @@ function createTrimmer(...buttons) {
   }
 
   // Move one end anywhere. The other one can follow.
-  function move(edge, time, shortest) {
+  function move(edge, time) {
     if (time === selection[edge]) return;
     const { duration } = selection;
-    const moved = ClipRange.move(selection, edge, time, duration, shortest);
+    const moved = ClipRange.move(selection, edge, time, duration);
     Object.assign(selection, moved);
     show(edge);
   }
@@ -157,9 +157,7 @@ function createTrimmer(...buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    // At first, this position is just before the end. Starting a clip there
-    // means the seconds that follow, not the last one.
-    move(edge, round(YouTube.video().currentTime), 2);
+    move(edge, round(YouTube.video().currentTime));
   }
 
   // Go to the end that has changed or, to hear it, play what leads to it.

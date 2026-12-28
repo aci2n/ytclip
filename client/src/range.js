@@ -3,7 +3,7 @@
 const ClipRange = {
   // The longest clip that the server accepts.
   longest: 120,
-  // How much to suggest of what has just been played.
+  // The length of the clip to suggest.
   suggested: 30,
   // How much of the video to show around a selection. On the whole timeline of
   // a long video, a clip would only be a few pixels wide.
@@ -12,9 +12,11 @@ const ClipRange = {
   clamp: (time, first, last) => Math.max(first, Math.min(time, last)),
   round: (time) => Math.round(time * 1000) / 1000,
 
-  // Whole seconds, with the current one inside.
+  // Whole seconds, with the current one in the middle.
   suggest(now, duration) {
-    const start = Math.max(0, Math.floor(now) + 1 - this.suggested);
+    const centered = Math.round(now - this.suggested / 2);
+    const last = Math.ceil(duration) - this.suggested;
+    const start = this.clamp(centered, 0, last);
     return { start, end: Math.min(start + this.suggested, duration) };
   },
 
@@ -25,14 +27,14 @@ const ClipRange = {
       : [start + 1, Math.min(start + this.longest, duration)];
   },
 
-  // Move one end to any time. If the clip would become shorter than this or too
-  // long, the other end follows and keeps its distance.
-  move({ start, end }, edge, time, duration, shortest = 1) {
+  // Move one end to any time. If the clip would become too short or too long,
+  // the other end follows and keeps its distance.
+  move({ start, end }, edge, time, duration) {
     const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
     const at = this.round(this.clamp(time, first, last));
     const moved = { start, end, [edge]: at };
     const length = this.round(moved.end - moved.start);
-    if (length >= shortest && length <= this.longest) return moved;
+    if (length >= 1 && length <= this.longest) return moved;
     return edge === "start"
       ? { start: at, end: Math.min(this.round(at + end - start), duration) }
       : { start: Math.max(0, this.round(at - end + start)), end: at };

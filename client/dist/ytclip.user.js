@@ -198,7 +198,7 @@ if (typeof module !== "undefined") module.exports = ClipServer;
 const ClipRange = {
   // The longest clip that the server accepts.
   longest: 120,
-  // How much to suggest of what has just been played.
+  // The length of the clip to suggest.
   suggested: 30,
   // How much of the video to show around a selection. On the whole timeline of
   // a long video, a clip would only be a few pixels wide.
@@ -207,9 +207,11 @@ const ClipRange = {
   clamp: (time, first, last) => Math.max(first, Math.min(time, last)),
   round: (time) => Math.round(time * 1000) / 1000,
 
-  // Whole seconds, with the current one inside.
+  // Whole seconds, with the current one in the middle.
   suggest(now, duration) {
-    const start = Math.max(0, Math.floor(now) + 1 - this.suggested);
+    const centered = Math.round(now - this.suggested / 2);
+    const last = Math.ceil(duration) - this.suggested;
+    const start = this.clamp(centered, 0, last);
     return { start, end: Math.min(start + this.suggested, duration) };
   },
 
@@ -220,14 +222,14 @@ const ClipRange = {
       : [start + 1, Math.min(start + this.longest, duration)];
   },
 
-  // Move one end to any time. If the clip would become shorter than this or too
-  // long, the other end follows and keeps its distance.
-  move({ start, end }, edge, time, duration, shortest = 1) {
+  // Move one end to any time. If the clip would become too short or too long,
+  // the other end follows and keeps its distance.
+  move({ start, end }, edge, time, duration) {
     const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
     const at = this.round(this.clamp(time, first, last));
     const moved = { start, end, [edge]: at };
     const length = this.round(moved.end - moved.start);
-    if (length >= shortest && length <= this.longest) return moved;
+    if (length >= 1 && length <= this.longest) return moved;
     return edge === "start"
       ? { start: at, end: Math.min(this.round(at + end - start), duration) }
       : { start: Math.max(0, this.round(at - end + start)), end: at };
@@ -737,10 +739,10 @@ function createTrimmer(...buttons) {
   }
 
   // Move one end anywhere. The other one can follow.
-  function move(edge, time, shortest) {
+  function move(edge, time) {
     if (time === selection[edge]) return;
     const { duration } = selection;
-    const moved = ClipRange.move(selection, edge, time, duration, shortest);
+    const moved = ClipRange.move(selection, edge, time, duration);
     Object.assign(selection, moved);
     show(edge);
   }
@@ -749,9 +751,7 @@ function createTrimmer(...buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    // At first, this position is just before the end. Starting a clip there
-    // means the seconds that follow, not the last one.
-    move(edge, round(YouTube.video().currentTime), 2);
+    move(edge, round(YouTube.video().currentTime));
   }
 
   // Go to the end that has changed or, to hear it, play what leads to it.
@@ -915,8 +915,8 @@ function createRecent() {
 
   return { list, button, toggle, refresh };
 }
-// One button in YouTube's player. The first click selects what was just played,
-// which can be adjusted, and the second one makes the clip.
+// One button in YouTube's player. The first click selects the current moment and
+// what surrounds it, which can be adjusted, and the second one makes the clip.
 (() => {
   // Whether the server is being asked for a clip.
   let asking = false;
