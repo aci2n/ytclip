@@ -32,6 +32,7 @@ function setupApp() {
       action({ id: "ytclip-clip-button", onclick: clip }, "Clip"),
       action({ title: "Cancel (Esc)", onclick: close }, "Cancel"),
     ],
+    press,
   );
   const overlay = element("div", { id: "ytclip-overlay" }, trimmer.node);
 
@@ -147,16 +148,28 @@ function setupApp() {
 
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
     // Look inside other extensions' components too.
     const [target] = event.composedPath();
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
-    const key = event.key.toLowerCase();
-    if (key === "x") toggle();
-    if (key === "escape") close();
-    if (key === "s" && !button.disabled) trimmer.moveHere("start");
-    if (key === "e" && !button.disabled) trimmer.moveHere("end");
+    if (event.key === "Escape") close();
+    else press(event);
+  }
+
+  // Do what a letter stands for. Returns whether it is one of ours.
+  function press(event) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    const act = {
+      x: toggle,
+      s: () => moveHere("start"),
+      e: () => moveHere("end"),
+    }[event.key.toLowerCase()];
+    if (!event.repeat) act?.();
+    return Boolean(act);
+  }
+
+  function moveHere(edge) {
+    if (!button.disabled) trimmer.moveHere(edge);
   }
 
   GM_registerMenuCommand("Add a device", addDevice);

@@ -257,6 +257,18 @@ async function drag(edge, seconds) {
   await firefox.drag(await find(`.ytclip-${edge}`), pixels);
 }
 
+/** Type a time as the start (0) or the end (1). */
+const type = async (index, text) => {
+  const input = await firefox.run((index) => {
+    const input = document.querySelectorAll("#ytclip-times input")[index];
+    input.select();
+    return input;
+  }, index);
+  await firefox.click(input);
+  await firefox.run(() => document.activeElement.select());
+  await firefox.type(text);
+};
+
 const isAt = (seconds) =>
   becomes(() => firefox.run(() => video.currentTime), seconds);
 
@@ -369,21 +381,11 @@ test("times can be typed", async () => {
   await firefox.run(() => {
     document.body.onkeydown = ({ key }) => (document.body.dataset.key = key);
   });
-  const type = async (index, text) => {
-    const input = await firefox.run((index) => {
-      const input = document.querySelectorAll("#ytclip-times input")[index];
-      input.select();
-      return input;
-    }, index);
-    await firefox.click(input);
-    await firefox.run(() => document.activeElement.select());
-    await firefox.type(text);
-  };
   await type(0, "1:03.5");
   await firefox.press("Enter");
   await selects("1:03.5", "1:41", "37.5 s");
   await isAt(63.5);
-  await type(1, "2:x");
+  await type(1, "2:");
   await firefox.press("Enter");
   await selects("1:03.5", "1:41", "37.5 s");
   await type(1, "2:00");
@@ -415,6 +417,30 @@ test("times can be typed", async () => {
   await marks("1");
   assert.deepEqual(ranges(), [[185000, 196000]]);
   assert.equal(await firefox.run(() => document.body.dataset.key), undefined);
+});
+
+test("shortcuts work while typing times", async () => {
+  await seek(86);
+  await clickButton();
+  await selects("1:11", "1:41", "30 s");
+  // The start that was typed counts, and so does where the video was.
+  await seek(90.5);
+  await type(0, "1:20");
+  await firefox.press("e");
+  await selects("1:20", "1:31", "11 s");
+  await seek(83.5);
+  await type(0, "1:0");
+  await firefox.press("s");
+  await selects("1:23", "1:31", "8 s");
+  await type(1, "1:35");
+  await firefox.press("Control", "e");
+  await selects("1:23", "1:35", "8 s");
+  await firefox.press("x");
+  await selects();
+  // The field no longer has the focus.
+  await seek(100);
+  await firefox.press("x");
+  await selects("1:25", "1:55", "30 s");
 });
 
 test("X, S, E and Escape work from the keyboard", async () => {

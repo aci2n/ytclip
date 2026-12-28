@@ -1,8 +1,9 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times, and plays it meanwhile.
 
-// Other nodes can be above the bar, and other buttons next to the times.
-function createTrimmer(above, buttons) {
+// Other nodes can be above the bar, and other buttons next to the times. The
+// last function handles letters and returns whether it knows them.
+function createTrimmer(above, buttons, press) {
   // While open, the chosen start and end, the page and duration of the video,
   // the view of it in the bar, and whether something there is held.
   let selection = null;
@@ -93,6 +94,8 @@ function createTrimmer(above, buttons) {
           event.preventDefault();
           if (!event.repeat) preview.toggle();
         }
+        // They have no letters either.
+        if (press(event)) event.preventDefault();
         if (event.key === "Escape") render();
         if (["Enter", "Escape"].includes(event.key)) node.blur();
       },
@@ -144,7 +147,10 @@ function createTrimmer(above, buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    move(edge, round(preview.playhead()));
+    const time = round(preview.playhead());
+    // The other end can still be half typed. This can move the video.
+    fields[edge === "start" ? "end" : "start"].onchange();
+    move(edge, time);
   }
 
   function show(edge) {
@@ -196,6 +202,8 @@ function createTrimmer(above, buttons) {
   function close() {
     selection = null;
     preview = null;
+    // Firefox would keep the focus in a hidden field and type the next key there.
+    if (node.contains(document.activeElement)) document.activeElement.blur();
     node.hidden = true;
   }
 

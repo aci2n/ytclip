@@ -855,8 +855,9 @@ function createPreview(selection) {
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times, and plays it meanwhile.
 
-// Other nodes can be above the bar, and other buttons next to the times.
-function createTrimmer(above, buttons) {
+// Other nodes can be above the bar, and other buttons next to the times. The
+// last function handles letters and returns whether it knows them.
+function createTrimmer(above, buttons, press) {
   // While open, the chosen start and end, the page and duration of the video,
   // the view of it in the bar, and whether something there is held.
   let selection = null;
@@ -947,6 +948,8 @@ function createTrimmer(above, buttons) {
           event.preventDefault();
           if (!event.repeat) preview.toggle();
         }
+        // They have no letters either.
+        if (press(event)) event.preventDefault();
         if (event.key === "Escape") render();
         if (["Enter", "Escape"].includes(event.key)) node.blur();
       },
@@ -998,7 +1001,10 @@ function createTrimmer(above, buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    move(edge, round(preview.playhead()));
+    const time = round(preview.playhead());
+    // The other end can still be half typed. This can move the video.
+    fields[edge === "start" ? "end" : "start"].onchange();
+    move(edge, time);
   }
 
   function show(edge) {
@@ -1050,6 +1056,8 @@ function createTrimmer(above, buttons) {
   function close() {
     selection = null;
     preview = null;
+    // Firefox would keep the focus in a hidden field and type the next key there.
+    if (node.contains(document.activeElement)) document.activeElement.blur();
     node.hidden = true;
   }
 
@@ -1336,6 +1344,7 @@ function setupApp() {
       action({ id: "ytclip-clip-button", onclick: clip }, "Clip"),
       action({ title: "Cancel (Esc)", onclick: close }, "Cancel"),
     ],
+    press,
   );
   const overlay = element("div", { id: "ytclip-overlay" }, trimmer.node);
 
@@ -1451,16 +1460,28 @@ function setupApp() {
 
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
     // Look inside other extensions' components too.
     const [target] = event.composedPath();
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
-    const key = event.key.toLowerCase();
-    if (key === "x") toggle();
-    if (key === "escape") close();
-    if (key === "s" && !button.disabled) trimmer.moveHere("start");
-    if (key === "e" && !button.disabled) trimmer.moveHere("end");
+    if (event.key === "Escape") close();
+    else press(event);
+  }
+
+  // Do what a letter stands for. Returns whether it is one of ours.
+  function press(event) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    const act = {
+      x: toggle,
+      s: () => moveHere("start"),
+      e: () => moveHere("end"),
+    }[event.key.toLowerCase()];
+    if (!event.repeat) act?.();
+    return Boolean(act);
+  }
+
+  function moveHere(edge) {
+    if (!button.disabled) trimmer.moveHere(edge);
   }
 
   GM_registerMenuCommand("Add a device", addDevice);
