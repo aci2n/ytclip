@@ -11,19 +11,19 @@ function getCredentials() {
   };
 }
 
-export function getKey() {
+function getKey() {
   return getCredentials().key;
 }
 
-export function setKey(key) {
+function setKey(key) {
   GM_setValue("credentials", { origin: getServer(), key: key.trim() });
 }
 
-export function getServer() {
+function getServer() {
   return getCredentials().origin;
 }
 
-export function validateOrigin(value) {
+function validateOrigin(value) {
   const { protocol, hostname, origin, href } = new URL(value.trim());
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
   const secure = protocol === "https:" || (protocol === "http:" && loopback);
@@ -33,7 +33,7 @@ export function validateOrigin(value) {
   return origin;
 }
 
-export function setServer(value) {
+function setServer(value) {
   const origin = validateOrigin(value);
   if (origin === getServer()) return;
   GM_setValue("credentials", { origin, key: "" });
@@ -41,7 +41,7 @@ export function setServer(value) {
 
 // Exchange an invite without sending the existing API key. Save credentials
 // only after the server has returned a valid replacement.
-export async function redeemInvite(origin, code) {
+async function redeemInvite(origin, code) {
   origin = validateOrigin(origin);
   const key = await new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
@@ -114,23 +114,23 @@ function request(method, path, data) {
 }
 
 // The latest clips of the key, including those that are not finished.
-export async function listClips() {
+async function listClips() {
   const { jobs } = await request("GET", "/api/jobs?limit=100");
   return jobs;
 }
 
-export function deleteClip(id) {
+function deleteClip(id) {
   return request("DELETE", `/api/jobs/${id}`);
 }
 
 // The share page of a finished clip.
-export function shareLink({ share_url }) {
+function shareLink({ share_url }) {
   return getServer() + share_url;
 }
 
 // Let the server look a video up before it is clipped, which saves time. Clips
 // work without this, so the only failure that matters is a rejected key.
-export async function prepareClip(url) {
+async function prepareClip(url) {
   try {
     await request("POST", "/api/lookups", { url });
   } catch (error) {
@@ -139,13 +139,13 @@ export async function prepareClip(url) {
 }
 
 // Ask for a clip. The server can refuse it, for example because of a quota.
-export async function requestClip(details) {
+async function requestClip(details) {
   const { id } = await request("POST", "/api/jobs", details);
   return id;
 }
 
 // Wait for a clip and return it once its link works.
-export async function waitForClip(id, onProgress) {
+async function waitForClip(id, onProgress) {
   const { origin, key } = getCredentials();
   let delay = 1000;
   while (true) {

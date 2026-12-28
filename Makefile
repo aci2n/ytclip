@@ -5,25 +5,23 @@ SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
-# Each module comes after those that it imports.
-CLIENT_MODULES := $(addprefix client/src/,youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js)
+# Sources are ordinary JavaScript in dependency order.
+CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js invite.js app.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
-# Put the modules into one script, without their imports and exports. In strict
-# mode, a block with two functions of the same name is an error.
-BUNDLE = { \
-  cat client/src/header.txt; \
-  echo '"use strict";'; \
-  echo '{'; \
-  sed -s -e '/^import .*;$$/d' -e '/^import /,/;$$/d' -e 's/^export //' -e '$$G' $(CLIENT_MODULES); \
-  echo '}'; \
-}
 
 .PHONY: build bundle run test test-client test-browser check container test-db clean
 build: bundle
 	cargo build --manifest-path server/Cargo.toml --locked
+bundle check: SHELL := /bin/bash
+bundle check: .SHELLFLAGS := -e -o pipefail -c
 bundle:
 	mkdir -p client/dist
-	$(BUNDLE) > $(CLIENT_BUNDLE)
+	@tmp=$$(mktemp "$(CLIENT_BUNDLE).XXXXXX"); \
+	  trap 'rm -f "$$tmp"' EXIT; \
+	  { cat $(CLIENT_SOURCES); printf '\n}\n'; } > "$$tmp"; \
+	  node --check < "$$tmp"; \
+	  chmod 644 "$$tmp"; \
+	  mv "$$tmp" $(CLIENT_BUNDLE)
 run:
 	cargo run --manifest-path server/Cargo.toml --bin ytclip -- $(RUN_ARGS)
 test: test-client
@@ -35,7 +33,8 @@ test-browser: bundle
 check:
 	cargo fmt --manifest-path server/Cargo.toml --all -- --check
 	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
-	$(BUNDLE) | cmp - $(CLIENT_BUNDLE)
+	{ cat $(CLIENT_SOURCES); printf '\n}\n'; } | cmp - $(CLIENT_BUNDLE)
+	node --check $(CLIENT_BUNDLE)
 container:
 	podman build --pull=always --build-arg PATCH_DATE=$(PATCH_DATE) -t $(IMAGE):$(TAG) -f server/Containerfile .
 

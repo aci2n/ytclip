@@ -1,22 +1,6 @@
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.
-import { createClips } from "./clips.js";
-import { action, element, icon } from "./dom.js";
-import { setupInvite } from "./invite.js";
-import { prepareClip, requestClip } from "./server.js";
-import { askForKey, askForServer, ensureKey } from "./settings.js";
-import { STYLES } from "./styles.js";
-import { createTrimmer } from "./trimmer.js";
-import {
-  BUTTON_CLASS,
-  adPlaying,
-  currentPage,
-  findControls,
-  findVideo,
-  onVideoChange,
-  videoTitle,
-} from "./youtube.js";
 
 if (location.pathname === "/invite" && location.hostname !== "www.youtube.com") {
   setupInvite();

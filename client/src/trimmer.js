@@ -1,22 +1,8 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times, and plays it meanwhile.
-import { action, element, icon, keepFocus } from "./dom.js";
-import { createPreview } from "./preview.js";
-import {
-  LONGEST,
-  clamp,
-  edgeLimits,
-  formatTime,
-  moveEdge,
-  parseTime,
-  roundTime,
-  suggestRange,
-  viewAround,
-} from "./range.js";
-import { currentPage } from "./youtube.js";
 
 // Other nodes can be above the bar, and other buttons next to the times.
-export function createTrimmer(above, buttons) {
+function createTrimmer(above, buttons) {
   // While open, the chosen start and end, the page and duration of the video,
   // the view of it in the bar, and whether something there is held.
   let selection = null;

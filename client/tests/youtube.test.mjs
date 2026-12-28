@@ -1,12 +1,20 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { load } from "./load.mjs";
+
+const {
   adPlaying,
   currentPage,
   findControls,
   findVideo,
   videoTitle,
-} from "../src/youtube.js";
+} = load("youtube.js", [
+  "adPlaying",
+  "currentPage",
+  "findControls",
+  "findVideo",
+  "videoTitle",
+]);
 
 const video = (width, height) => ({
   getBoundingClientRect: () => ({ width, height }),

@@ -1,6 +1,5 @@
 // Plays a selection in YouTube's player, where the user can play, pause and
 // seek at the same time. So this knows what it does itself, to undo only that.
-import { adPlaying, currentPage, findVideo } from "./youtube.js";
 
 // How much to play after the end of the selection has moved, in seconds.
 const LEAD = 3;
@@ -12,7 +11,7 @@ const GAP = 0.5;
 
 // The selection is { start, end, page, duration }. Its start and end can still
 // change. The video is at this time now.
-export function createPreview(selection, now) {
+function createPreview(selection, now) {
   const video = findVideo();
   // Where the video is and whether it is paused, as far as this knows. After
   // the end of the selection, this position pauses the video at once.

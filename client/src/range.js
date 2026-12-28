@@ -2,23 +2,23 @@
 // to a millisecond, like the server's.
 
 // The longest clip that the server accepts.
-export const LONGEST = 120;
+const LONGEST = 120;
 // The length of the clip to suggest.
 const SUGGESTED = 30;
 // How much of the video to show around a selection. On the whole timeline of a
 // long video, a clip would only be a few pixels wide.
 const VISIBLE = 150;
 
-export function clamp(time, first, last) {
+function clamp(time, first, last) {
   return Math.max(first, Math.min(time, last));
 }
 
-export function roundTime(time) {
+function roundTime(time) {
   return Math.round(time * 1000) / 1000;
 }
 
 // Whole seconds, with the current one in the middle.
-export function suggestRange(now, duration) {
+function suggestRange(now, duration) {
   const last = Math.floor(duration);
   const centered = Math.round(now - SUGGESTED / 2);
   const start = clamp(centered, 0, last - SUGGESTED);
@@ -26,7 +26,7 @@ export function suggestRange(now, duration) {
 }
 
 // The first and last time for one end while the other one stays in place.
-export function edgeLimits({ start, end }, edge, duration) {
+function edgeLimits({ start, end }, edge, duration) {
   return edge === "start"
     ? [Math.max(0, end - LONGEST), end - 1]
     : [start + 1, Math.min(start + LONGEST, duration)];
@@ -34,7 +34,7 @@ export function edgeLimits({ start, end }, edge, duration) {
 
 // Move one end to any time. If the clip would become too short or too long, the
 // other end follows and keeps its distance.
-export function moveEdge({ start, end }, edge, time, duration) {
+function moveEdge({ start, end }, edge, time, duration) {
   const [first, last] = edge === "start" ? [0, duration - 1] : [1, duration];
   const at = roundTime(clamp(time, first, last));
   const moved = { start, end, [edge]: at };
@@ -47,7 +47,7 @@ export function moveEdge({ start, end }, edge, time, duration) {
 
 // The part of the video to show, with the selection in the middle. Keep the
 // current one until an end reaches its edge: handles should not move alone.
-export function viewAround({ start, end }, duration, current) {
+function viewAround({ start, end }, duration, current) {
   const last = Math.ceil(duration);
   if (current) {
     const { from, to } = current;
@@ -62,14 +62,14 @@ export function viewAround({ start, end }, duration, current) {
 }
 
 // Seconds from text such as 1:23, 1:23.5, 1:02:03 or 83. Otherwise NaN.
-export function parseTime(text) {
+function parseTime(text) {
   const parts = text.trim().replace(",", ".").split(":");
   const numbers = parts.every((part) => /^\d+(\.\d+)?$/.test(part));
   if (!numbers || parts.length > 3) return NaN;
   return parts.reduce((total, part) => total * 60 + Number(part), 0);
 }
 
-export function formatTime(seconds) {
+function formatTime(seconds) {
   const ms = Math.round(seconds * 1000);
   const units = [Math.floor(ms / 60000) % 60, (ms % 60000) / 1000];
   if (ms >= 3600000) units.unshift(Math.floor(ms / 3600000));

@@ -23,6 +23,7 @@
 // @connect      127.0.0.1
 // @connect      *
 // ==/UserScript==
+
 "use strict";
 {
 // Everything that depends on YouTube's pages. Fix it here when they change.
@@ -89,7 +90,6 @@ function onVideoChange(callback) {
     document.addEventListener(type, callback, true);
   }
 }
-
 // The clip server and the API key for it, both kept by the userscript manager.
 const DEFAULT_SERVER = "https://ytclip.i2n.duckdns.org";
 
@@ -265,7 +265,6 @@ async function waitForClip(id, onProgress) {
     if (job.progress != null) onProgress(job.progress);
   }
 }
-
 // The part of a video to clip, as { start, end } in seconds. Times are precise
 // to a millisecond, like the server's.
 
@@ -345,7 +344,6 @@ function formatTime(seconds) {
   const pad = (unit, i) => (i > 0 && unit < 10 ? `0${unit}` : `${unit}`);
   return units.map(pad).join(":");
 }
-
 // IDs outrank YouTube's own rules, whichever load first.
 const STYLES = `
   #ytclip-button {
@@ -677,7 +675,6 @@ const STYLES = `
     background: #d9d9d9;
   }
 `;
-
 // Nodes are made with DOM APIs, because YouTube rejects strings of HTML.
 function element(tag, properties, ...children) {
   const node = document.createElement(tag);
@@ -715,7 +712,6 @@ function action(properties, ...children) {
     ...children,
   );
 }
-
 // Plays a selection in YouTube's player, where the user can play, pause and
 // seek at the same time. So this knows what it does itself, to undo only that.
 
@@ -863,7 +859,6 @@ function createPreview(selection, now) {
     undo,
   };
 }
-
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times, and plays it meanwhile.
 
@@ -1081,7 +1076,6 @@ function createTrimmer(above, buttons) {
     },
   };
 }
-
 // A list of the clips that expands on a click and stays like that: those being
 // made, those that failed and the latest finished ones. A badge has the number
 // of the first.
@@ -1228,7 +1222,6 @@ function createClips() {
 
   return { node, badge, load, fit, forget, follow, fail };
 }
-
 // Asks for the API key and the server in the browser's own dialogs, which
 // YouTube's page cannot read.
 
@@ -1266,7 +1259,6 @@ function ensureKey() {
   if (!getKey()) askForKey();
   return Boolean(getKey());
 }
-
 // The invite page and userscript communicate through the guide's DOM. Only
 // this privileged script sees the API key returned by the server.
 
@@ -1345,7 +1337,6 @@ function setupInvite() {
   guide.dataset.ytclipInvite = "1";
   update();
 }
-
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
 // click closes it again.

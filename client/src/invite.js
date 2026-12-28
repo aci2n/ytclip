@@ -1,8 +1,7 @@
 // The invite page and userscript communicate through the guide's DOM. Only
 // this privileged script sees the API key returned by the server.
-import { getKey, getServer, redeemInvite, validateOrigin } from "./server.js";
 
-export function setupInvite() {
+function setupInvite() {
   const guide = document.getElementById("ytclip-invite");
   const button = document.getElementById("ytclip-invite-activate");
   const status = document.getElementById("ytclip-invite-status");

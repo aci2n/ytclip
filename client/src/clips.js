@@ -1,11 +1,8 @@
 // A list of the clips that expands on a click and stays like that: those being
 // made, those that failed and the latest finished ones. A badge has the number
 // of the first.
-import { action, element, icon, keepFocus } from "./dom.js";
-import { formatTime } from "./range.js";
-import { deleteClip, listClips, shareLink, waitForClip } from "./server.js";
 
-export function createClips() {
+function createClips() {
   // The IDs of the clips being made.
   const making = new Set();
 

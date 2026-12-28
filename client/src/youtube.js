@@ -4,10 +4,10 @@ const SHORTS_PLAYER = "#shorts-player";
 const AD_CLASS = "ad-showing";
 // Groups of buttons in the watch player's control bar, best first.
 const BUTTON_GROUPS = [".ytp-right-controls-left", ".ytp-right-controls"];
-export const BUTTON_CLASS = "ytp-button";
+const BUTTON_CLASS = "ytp-button";
 
 // Identifies the video of a watch or Shorts page. Empty elsewhere.
-export function currentPage() {
+function currentPage() {
   const url = new URL(location.href);
   if (url.pathname === "/watch") return `watch:${url.searchParams.get("v")}`;
   if (url.pathname.startsWith("/shorts/")) return url.pathname;
@@ -21,7 +21,7 @@ function playerSelector() {
 }
 
 // Without a known player, this is the largest video on the page.
-export function findVideo() {
+function findVideo() {
   const known = document.querySelector(`${playerSelector()} video`);
   if (known) return known;
   const area = (video) => {
@@ -35,17 +35,17 @@ export function findVideo() {
 }
 
 // Ads play in the same element as the video, with their own times.
-export function adPlaying() {
+function adPlaying() {
   return Boolean(document.querySelector(`${playerSelector()}.${AD_CLASS}`));
 }
 
 // The title without the notification count and the name of the site.
-export function videoTitle() {
+function videoTitle() {
   return document.title.replace(/^\(\d+\+?\) /, "").replace(/ - YouTube$/, "");
 }
 
 // The place for a button in the watch player's control bar, if it is visible.
-export function findControls() {
+function findControls() {
   if (!currentPage().startsWith("watch:")) return null;
   const groups = BUTTON_GROUPS.map((group) =>
     document.querySelector(`${WATCH_PLAYER} ${group}`),
@@ -56,7 +56,7 @@ export function findControls() {
 // YouTube changes videos without loading the page. A new video loading is a
 // second sign, in case YouTube's own event goes away. Media events do not
 // bubble, so capture them.
-export function onVideoChange(callback) {
+function onVideoChange(callback) {
   document.addEventListener("yt-navigate-finish", callback);
   for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
     document.addEventListener(type, callback, true);

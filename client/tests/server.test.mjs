@@ -1,6 +1,8 @@
 import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { load } from "./load.mjs";
+
+const {
   getKey,
   getServer,
   listClips,
@@ -11,7 +13,18 @@ import {
   setServer,
   shareLink,
   waitForClip,
-} from "../src/server.js";
+} = load("server.js", [
+  "getKey",
+  "getServer",
+  "listClips",
+  "prepareClip",
+  "requestClip",
+  "redeemInvite",
+  "setKey",
+  "setServer",
+  "shareLink",
+  "waitForClip",
+]);
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 

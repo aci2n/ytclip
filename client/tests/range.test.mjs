@@ -1,13 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { load } from "./load.mjs";
+
+const {
   edgeLimits,
   formatTime,
   moveEdge,
   parseTime,
   suggestRange,
   viewAround,
-} from "../src/range.js";
+} = load("range.js", [
+  "edgeLimits",
+  "formatTime",
+  "moveEdge",
+  "parseTime",
+  "suggestRange",
+  "viewAround",
+]);
 
 test("the current moment is suggested with 15 seconds on each side", () => {
   assert.deepEqual(suggestRange(100, 600), { start: 85, end: 115 });

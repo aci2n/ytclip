@@ -14,7 +14,7 @@ make test-client
 make check
 ```
 
-The sources in `src/` are ES modules of plain functions. `make bundle`, which the build and the client tests run first, puts those listed in the Makefile's `CLIENT_MODULES` into the readable, installable [userscript](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js). It only removes their imports and exports, so all modules share one scope there. Two with the same name in it are an error. Commit the generated file together with source changes. Increment its `@version` for releases and push the rebuilt bundle to `master`. Both `@updateURL` and `@downloadURL` point to the raw GitHub userscript, so installed userscript managers can detect and download newer versions. `make check` verifies the bundle in the working tree matches its source, and `make clean` preserves it.
+The sources in `src/` are plain JavaScript functions and constants. `make bundle`, which the build and the client tests run first, concatenates them in the Makefile's `CLIENT_SOURCES` order, closes the strict-mode scope opened in `header.js`, and checks the syntax before replacing the installable [userscript](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js). Keep top-level names unique across files and put dependencies before their callers. Commit the generated file together with source changes. Increment its `@version` for releases and push the rebuilt bundle to `master`. Both `@updateURL` and `@downloadURL` point to the raw GitHub userscript, so installed userscript managers can detect and download newer versions. `make check` verifies the bundle in the working tree matches its source, and `make clean` preserves it.
 
 | Module | |
 |---|---|
@@ -31,7 +31,7 @@ The sources in `src/` are ES modules of plain functions. `make bundle`, which th
 
 Parts of the page with a state are made by a `create…` function, which returns its nodes and what others can do with it. Everything else is a plain function.
 
-Unit tests use Node's built-in test runner and cover the first three. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
+Unit tests use Node's built-in test runner and load the functions in the first three files through `node:vm`. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
 
 ## Configuration and behavior
 
