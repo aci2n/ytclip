@@ -2,7 +2,6 @@
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,
-    model,
     storage::CHUNK_BYTES,
 };
 use axum::{
@@ -113,11 +112,7 @@ pub async fn clip(
     };
     let range = headers.get("range");
     let (start, end) = if let Some(range) = range {
-        match range
-            .to_str()
-            .ok()
-            .and_then(|r| model::byte_range(r, size).ok())
-        {
+        match range.to_str().ok().and_then(|r| byte_range(r, size).ok()) {
             Some(r) => r,
             None => {
                 return Ok((
@@ -201,6 +196,32 @@ pub async fn clip(
         );
     }
     Ok(response)
+}
+
+/// One HTTP byte range. Multiple ranges are deliberately unsupported.
+fn byte_range(header: &str, size: u64) -> Result<(u64, u64), &'static str> {
+    let value = header.strip_prefix("bytes=").ok_or("invalid range")?;
+    let (start, end) = value.split_once('-').ok_or("invalid range")?;
+    if size == 0 || value.contains(',') {
+        return Err("unsatisfiable range");
+    }
+    if start.is_empty() {
+        let n: u64 = end.parse().map_err(|_| "invalid suffix")?;
+        if n == 0 {
+            return Err("empty suffix");
+        }
+        return Ok((size.saturating_sub(n), size - 1));
+    }
+    let start: u64 = start.parse().map_err(|_| "invalid start")?;
+    let end = if end.is_empty() {
+        size - 1
+    } else {
+        end.parse::<u64>().map_err(|_| "invalid end")?.min(size - 1)
+    };
+    if start >= size || end < start {
+        return Err("unsatisfiable range");
+    }
+    Ok((start, end))
 }
 
 /// Name downloads after the video. `filename*` is percent-encoded UTF-8.
@@ -351,6 +372,17 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(byte_range("bytes=2-5", 10), Ok((2, 5)));
+        assert_eq!(byte_range("bytes=-3", 10), Ok((7, 9)));
+        assert_eq!(byte_range("bytes=8-", 10), Ok((8, 9)));
+        assert_eq!(byte_range("bytes=0-100", 10), Ok((0, 9)));
+        for value in ["bytes=10-", "bytes=4-2", "bytes=-0", "bytes=0-1,3-4", "x"] {
+            assert!(byte_range(value, 10).is_err());
+        }
+    }
 
     #[test]
     fn titles_are_escaped_everywhere() {

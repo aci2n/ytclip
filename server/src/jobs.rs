@@ -2,7 +2,7 @@
 use crate::{
     api::{error, internal, read_body, too_many, ApiResult, App},
     auth::Caller,
-    model,
+    media::Format,
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -17,9 +17,79 @@ use sqlx::{postgres::PgRow, Row};
 use std::time::Duration;
 use uuid::Uuid;
 
+#[derive(Deserialize)]
+struct ClipRequest {
+    url: String,
+    start_ms: i64,
+    end_ms: i64,
+    mode: String,
+    /// Shown in the creator's job list and on the public share page.
+    title: Option<String>,
+}
+
+impl ClipRequest {
+    fn validate(&mut self, max_ms: i64) -> Result<(), String> {
+        if self.start_ms < 0 || self.end_ms <= self.start_ms {
+            return Err("invalid clip range".into());
+        }
+        if self.end_ms - self.start_ms > max_ms {
+            return Err(format!("Clips can be up to {} seconds long", max_ms / 1000));
+        }
+        if Format::find(&self.mode).is_none() {
+            return Err("mode must be video or audio".into());
+        }
+        self.title = self.title.take().and_then(|title| {
+            let title: String = title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            let title = title.trim();
+            (!title.is_empty()).then(|| title.into())
+        });
+        self.url = video_url(&self.url)?;
+        Ok(())
+    }
+}
+
+/// The canonical form of a YouTube video's URL.
+fn video_url(url: &str) -> Result<String, String> {
+    let u = url::Url::parse(url).map_err(|_| "invalid URL")?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
+        return Err("invalid YouTube URL".into());
+    }
+    let id = match u.host_str().unwrap_or("") {
+        "youtu.be" => u.path().trim_start_matches('/').to_string(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" => {
+            if u.path() == "/watch" {
+                u.query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default()
+            } else {
+                u.path()
+                    .strip_prefix("/shorts/")
+                    .or_else(|| u.path().strip_prefix("/embed/"))
+                    .unwrap_or("")
+                    .into()
+            }
+        }
+        _ => return Err("YouTube URL required".into()),
+    };
+    if id.len() != 11
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return Err("invalid video ID".into());
+    }
+    Ok(format!("https://www.youtube.com/watch?v={id}"))
+}
+
 /// Queue a clip, unless a quota or the server's capacity is reached.
 pub async fn create(State(app): State<App>, caller: Caller, request: Request) -> ApiResult {
-    let mut request: model::Request = read_body(request).await?;
+    let mut request: ClipRequest = read_body(request).await?;
     request
         .validate(app.config.max_clip_ms)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
@@ -135,7 +205,7 @@ struct LookupRequest {
 /// Look up a video that the caller may clip soon, so that the clip starts faster.
 pub async fn prepare(State(app): State<App>, caller: Caller, request: Request) -> ApiResult {
     let request: LookupRequest = read_body(request).await?;
-    let url = model::video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
+    let url = video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
     if !app.lookups.prepare(caller.account, &url) {
         return Ok(too_many(60, "too many lookups"));
     }
@@ -225,4 +295,26 @@ pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(error(StatusCode::NOT_FOUND, "job not found"));
     }
     Ok(Json(json!({ "id": id })).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation() {
+        let mut r = ClipRequest {
+            url: "https://youtu.be/abcdefghijk".into(),
+            start_ms: 0,
+            end_ms: 120000,
+            mode: "audio".into(),
+            title: Some("  A\u{0}\n title ".into()),
+        };
+        assert!(r.validate(120000).is_ok());
+        assert_eq!(r.title.as_deref(), Some("A title"));
+        r.url = "https://youtube.com.evil/watch?v=abcdefghijk".into();
+        assert!(r.validate(120000).is_err());
+        r.start_ms = -1;
+        assert!(r.validate(120000).is_err());
+    }
 }

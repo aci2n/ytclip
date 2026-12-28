@@ -9,7 +9,6 @@ mod invites;
 mod jobs;
 mod lookup;
 mod media;
-mod model;
 mod network;
 mod share;
 mod storage;
