@@ -1,6 +1,6 @@
 use crate::{
     api::{error, internal, read_body, ApiResult, App},
-    auth,
+    auth, config,
 };
 use axum::{
     extract::{Request, State},
@@ -30,18 +30,6 @@ pub async fn issue(pool: &PgPool, name: &str, days: i32) -> Result<(Uuid, String
     Ok((id, code))
 }
 
-fn invite_origin(value: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let url = url::Url::parse(value)?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let origin = url.origin().ascii_serialization();
-    if (url.scheme() != "https" && !(url.scheme() == "http" && loopback))
-        || url.as_str() != format!("{origin}/")
-    {
-        return Err("PUBLIC_URL must be an HTTPS origin or loopback HTTP origin".into());
-    }
-    Ok(origin)
-}
-
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("issue") => {
@@ -57,10 +45,7 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
             if !(1..=365).contains(&days) {
                 return Err("invite validity must be between 1 and 365 days".into());
             }
-            let public_url = std::env::var("PUBLIC_URL").map_err(|_| {
-                "Set PUBLIC_URL to the public server origin before issuing invites"
-            })?;
-            let origin = invite_origin(&public_url)?;
+            let origin = config::public_url(std::env::var("PUBLIC_URL").ok())?;
             let (id, code) = issue(pool, name, days).await?;
             println!("ID: {id}\nInvite for {name} (expires in {days} days):\n{origin}/invite#{code}");
         }
@@ -181,30 +166,4 @@ pub async fn page() -> impl IntoResponse {
         )],
         Html(include_str!("../templates/invite.html")),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invitation_urls_require_a_secure_origin() {
-        for origin in [
-            "https://clips.example",
-            "http://localhost:8080",
-            "http://127.0.0.1:8080",
-            "http://[::1]:8080",
-        ] {
-            assert_eq!(invite_origin(origin).unwrap(), origin);
-        }
-        for invalid in [
-            "http://clips.example",
-            "https://user:pass@clips.example",
-            "https://clips.example/path",
-            "https://clips.example/?query=1",
-            "https://clips.example/#fragment",
-        ] {
-            assert!(invite_origin(invalid).is_err());
-        }
-    }
 }

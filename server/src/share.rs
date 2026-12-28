@@ -64,7 +64,7 @@ pub async fn page(
                     start_ms: row.get("start_ms"),
                     end_ms: row.get("end_ms"),
                 },
-                app.config.public_url.as_deref(),
+                &app.config.public_url,
             );
             (StatusCode::OK, html)
         }
@@ -246,7 +246,7 @@ fn clip_page(
     format: &Format,
     has_image: bool,
     source: &Source,
-    public_url: Option<&str>,
+    public_url: &str,
 ) -> String {
     let title = escape(title);
     let kind = if format.is_audio() { "audio" } else { "video" };
@@ -266,25 +266,23 @@ fn clip_page(
         String::new()
     };
     // Link previews need absolute URLs.
-    let media = public_url.map_or(String::new(), |origin| {
-        let origin = escape(origin);
-        let image = if has_image {
-            format!(
-                r#"
+    let origin = escape(public_url);
+    let image = if has_image {
+        format!(
+            r#"
     <meta property="og:image" content="{origin}{image}">
     <meta property="og:image:type" content="image/jpeg">
     <meta name="twitter:card" content="summary_large_image">"#
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            r#"
+        )
+    } else {
+        String::new()
+    };
+    let media = format!(
+        r#"
     <meta property="og:url" content="{origin}/c/{id}">
     <meta property="og:{kind}" content="{origin}{clip}">
     <meta property="og:{kind}:type" content="{content_type}">{image}"#
-        )
-    });
+    );
     let metadata = format!(
         r#"
     <meta property="og:site_name" content="ytclip">
@@ -366,7 +364,7 @@ mod tests {
                 start_ms: 42_817,
                 end_ms: 3_723_500,
             },
-            Some("https://clips.example"),
+            "https://clips.example",
         );
         assert!(!page.contains("<script"));
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);

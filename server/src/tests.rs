@@ -51,7 +51,6 @@ async fn check_api(pool: PgPool) {
         .await
         .unwrap();
     let config = Arc::new(Config {
-        public_url: Some("https://clips.example".into()),
         key_lookups_per_hour: 1,
         ..Config::default()
     });

@@ -1,5 +1,19 @@
 use std::{path::PathBuf, time::Duration};
 
+/// The origin in PUBLIC_URL, without a trailing slash.
+pub fn public_url(value: Option<String>) -> Result<String, String> {
+    let value = value.ok_or("Set PUBLIC_URL to the public server origin")?;
+    let invalid = || "PUBLIC_URL must be an HTTPS origin or loopback HTTP origin".to_string();
+    let url = url::Url::parse(&value).map_err(|_| invalid())?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let secure = url.scheme() == "https" || (url.scheme() == "http" && loopback);
+    let origin = url.origin().ascii_serialization();
+    if !secure || url.as_str() != format!("{origin}/") {
+        return Err(invalid());
+    }
+    Ok(origin)
+}
+
 /// Settings read from the environment once, at startup.
 #[derive(Clone)]
 pub struct Config {
@@ -16,7 +30,7 @@ pub struct Config {
     pub storage_bytes: i64,
     pub youtube_cookies: Option<PathBuf>,
     /// Origin for absolute URLs in link previews.
-    pub public_url: Option<String>,
+    pub public_url: String,
 }
 
 impl Config {
@@ -47,7 +61,7 @@ impl Config {
             key_daily_ms: number("KEY_DAILY_SECONDS", 1800, 86_400_000)? as i64 * 1000,
             max_pending_jobs: number("MAX_PENDING_JOBS", 100, 100_000)? as i64,
             storage_bytes: number("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000)? as i64,
-            public_url: variable("PUBLIC_URL").map(|url| url.trim_end_matches('/').to_string()),
+            public_url: public_url(variable("PUBLIC_URL"))?,
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
         };
         if config.storage_bytes < config.clip_bytes as i64 {
@@ -60,7 +74,7 @@ impl Config {
 #[cfg(test)]
 impl Default for Config {
     fn default() -> Self {
-        Self::read(|_| None).unwrap()
+        Self::read(|name| (name == "PUBLIC_URL").then(|| "https://clips.example".into())).unwrap()
     }
 }
 
@@ -68,16 +82,49 @@ impl Default for Config {
 mod tests {
     use super::*;
 
+    /// Read the configuration with this setting and a valid PUBLIC_URL.
+    fn read(setting: &str, value: &str) -> Result<Config, String> {
+        Config::read(|name| match name {
+            _ if name == setting => Some(value.into()),
+            "PUBLIC_URL" => Some("https://clips.example".into()),
+            _ => None,
+        })
+    }
+
     #[test]
     fn settings_are_validated() {
-        let read = |value: &str| {
-            Config::read(|name| (name == "MAX_CLIP_SECONDS").then(|| value.to_string()))
-        };
-        assert_eq!(read("60").unwrap().max_clip_ms, 60_000);
+        let seconds = |value| read("MAX_CLIP_SECONDS", value);
+        assert_eq!(seconds("60").unwrap().max_clip_ms, 60_000);
         for invalid in ["0", "-1", "x", "86401"] {
-            assert!(read(invalid).is_err());
+            assert!(seconds(invalid).is_err());
         }
-        let small = |name: &str| (name == "MAX_STORAGE_BYTES").then(|| "1000".to_string());
-        assert!(Config::read(small).is_err());
+        assert!(read("MAX_STORAGE_BYTES", "1000").is_err());
+    }
+
+    #[test]
+    fn a_secure_public_origin_is_required() {
+        assert!(Config::read(|_| None).is_err());
+        for origin in [
+            "https://clips.example",
+            "https://clips.example:8443",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            for value in [origin.to_string(), format!("{origin}/")] {
+                assert_eq!(read("PUBLIC_URL", &value).unwrap().public_url, origin);
+            }
+        }
+        for invalid in [
+            "",
+            "clips.example",
+            "http://clips.example",
+            "https://user:pass@clips.example",
+            "https://clips.example/path",
+            "https://clips.example/?query=1",
+            "https://clips.example/#fragment",
+        ] {
+            assert!(read("PUBLIC_URL", invalid).is_err(), "{invalid}");
+        }
     }
 }

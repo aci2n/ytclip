@@ -22,7 +22,7 @@ make clean
 
 `make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests against a separately created database, cleaning up after success or failure. No browser E2E tests are used. `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 
-Create a development database, export `DATABASE_URL`, then run:
+Create a development database, export `DATABASE_URL` and `PUBLIC_URL=http://127.0.0.1:8080`, then run:
 
 ```
 make run RUN_ARGS='key issue personal'
@@ -38,7 +38,7 @@ make run RUN_ARGS='key revoke KEY_UUID'
 
 ## Issue invitations
 
-Invite links are the preferred way to set up userscript clients. Set `PUBLIC_URL` to your HTTPS server origin (or a loopback HTTP origin for development), then run:
+Invite links are the preferred way to set up userscript clients. They point to the server in `PUBLIC_URL`:
 
 ```sh
 make run RUN_ARGS='invite issue alice'
@@ -93,7 +93,7 @@ All numeric settings must be positive and have startup validation. Limits apply 
 | `KEY_DAILY_SECONDS` | 1800 |
 | `MAX_PENDING_JOBS` | 100 |
 | `MAX_STORAGE_BYTES` | 10000000000 |
-| `PUBLIC_URL` | origin, such as `https://clips.example`, for images and media in link previews; required for issuing invitations |
+| `PUBLIC_URL` | required; HTTPS origin, such as `https://clips.example`, or loopback HTTP origin for development. Used in invitations and link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
 
