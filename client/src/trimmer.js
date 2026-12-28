@@ -94,7 +94,7 @@ function createTrimmer(above, buttons, press) {
           event.preventDefault();
           if (!event.repeat) preview.toggle();
         }
-        // They have no letters either.
+        // Times have no letters either.
         if (press(event)) event.preventDefault();
         if (event.key === "Escape") render();
         if (["Enter", "Escape"].includes(event.key)) node.blur();

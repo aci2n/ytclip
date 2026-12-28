@@ -148,6 +148,8 @@ function setupApp() {
 
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
+    // Holding Escape in a time field only ends typing there.
+    if (event.repeat) return;
     // Look inside other extensions' components too.
     const [target] = event.composedPath();
     if (target.isContentEditable) return;

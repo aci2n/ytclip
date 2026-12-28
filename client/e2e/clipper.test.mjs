@@ -435,6 +435,15 @@ test("shortcuts work while typing times", async () => {
   await type(1, "1:35");
   await firefox.press("Control", "e");
   await selects("1:23", "1:35", "8 s");
+  // Holding Escape only ends typing.
+  await firefox.run(() => {
+    for (const repeat of [false, true]) {
+      const init = { key: "Escape", repeat, bubbles: true };
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", init));
+    }
+  });
+  await selects("1:23", "1:31", "8 s");
+  await type(1, "1:35");
   await firefox.press("x");
   await selects();
   // The field no longer has the focus.
