@@ -91,8 +91,11 @@ function createClips() {
       title: `${name(clip)} (${views})`,
       onmousedown: keepFocus,
     };
+    // Tells the buttons of one clip from those of the others.
+    const ariaDescription = `${name(clip)} (${range(clip)})`;
     const copy = action(
       {
+        ariaDescription,
         onclick() {
           GM_setClipboard(href);
           copy.textContent = "Copied";
@@ -103,8 +106,9 @@ function createClips() {
     );
     const remove = action(
       {
+        ariaDescription,
         async onclick() {
-          const question = `Delete ${name(clip)} (${range(clip)})?`;
+          const question = `Delete ${ariaDescription}?`;
           if (!confirm(`${question} Its link will stop working.`)) return;
           try {
             await deleteClip(clip.id);

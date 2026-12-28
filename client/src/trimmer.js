@@ -25,6 +25,15 @@ function createTrimmer(above, buttons, press) {
   });
   const fields = { start: field("start", "S"), end: field("end", "E") };
   const length = element("span");
+  const play = action(
+    {
+      id: "ytclip-preview",
+      title: "Preview",
+      onclick: () => preview.start(),
+    },
+    icon("M7 5v14l11-7z"),
+    length,
+  );
   const node = element(
     "div",
     { id: "ytclip-trimmer", hidden: true },
@@ -36,15 +45,7 @@ function createTrimmer(above, buttons, press) {
       fields.start,
       "–",
       fields.end,
-      action(
-        {
-          id: "ytclip-preview",
-          title: "Preview",
-          onclick: () => preview.start(),
-        },
-        icon("M7 5v14l11-7z"),
-        length,
-      ),
+      play,
       ...buttons,
     ),
   );
@@ -182,6 +183,8 @@ function createTrimmer(above, buttons, press) {
     fields.end.value = formatTime(end);
     const seconds = roundTime(end - start);
     length.textContent = `${seconds} s${seconds === LONGEST ? " max" : ""}`;
+    // The length alone would be its name.
+    play.ariaLabel = `Preview, ${length.textContent}`;
   }
 
   function open(now, videoDuration) {

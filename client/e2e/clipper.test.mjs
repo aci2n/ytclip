@@ -748,6 +748,18 @@ test("the list has the latest clips and what to do with them", async () => {
     return { href, title };
   });
   assert.deepEqual(link, { href: `${origin}/c/a`, title: "Boats (1 view)" });
+  // Screen readers tell the buttons apart.
+  const descriptions = await firefox.run(() =>
+    [...document.querySelectorAll("#ytclip-list button")].map(
+      ({ ariaDescription }) => ariaDescription,
+    ),
+  );
+  const [boats, later] = ["Boats (0:00–0:10.5)", "Boats (1:00–1:10.5)"];
+  assert.deepEqual(descriptions, [boats, boats, later, later]);
+  const preview = await firefox.run(
+    () => document.querySelector("#ytclip-preview").ariaLabel,
+  );
+  assert.equal(preview, "Preview, 30 s");
   await click("Copy");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/a`]);
   // YouTube's shortcuts would not work on a link or button with the focus.
