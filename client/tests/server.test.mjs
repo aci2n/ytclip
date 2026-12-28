@@ -250,7 +250,7 @@ test("an invite can be tried again with the same key", async () => {
     (request) => request.onerror(),
     (request) => request.ontimeout(),
     (request) => request.onload({ status: 502, responseText: "<html>" }),
-    (request) => reply(request, 503, { error: "server is busy" }),
+    (request) => reply(request, 503, { error: "The server is busy" }),
     (request) => reply(request, 410, { error: { toString: null } }),
   ]) {
     respond = fail;
