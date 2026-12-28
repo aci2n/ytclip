@@ -16,7 +16,19 @@ make check
 
 The sources in `src/` are ES modules of plain functions. `make bundle`, which the build and the client tests run first, puts those listed in the Makefile's `CLIENT_MODULES` into the readable, installable [userscript](https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js). It only removes their imports and exports, so all modules share one scope there. Two with the same name in it are an error. Commit the generated file together with source changes. Increment its `@version` for releases and push the rebuilt bundle to `master`. Both `@updateURL` and `@downloadURL` point to the raw GitHub userscript, so installed userscript managers can detect and download newer versions. `make check` verifies the bundle in the working tree matches its source, and `make clean` preserves it.
 
-`src/youtube.js` holds everything that depends on YouTube's pages, with fallbacks for when they change. `src/server.js` talks to the clip server, and `src/range.js` calculates which times a clip can have. `src/trimmer.js` is the bar and the fields that choose them, `src/clips.js` is the list of clips above it and the number on the button, and `src/app.js` has the button and the shortcuts.
+| Module | |
+|---|---|
+| `youtube.js` | Everything that depends on YouTube's pages, with fallbacks for when they change |
+| `server.js` | Requests to the clip server, and the stored server and key |
+| `range.js` | Which times a clip can have, and how they are written |
+| `dom.js`, `styles.js` | Helpers to make nodes, and the stylesheet |
+| `trimmer.js` | The bar and the fields that choose the times |
+| `preview.js` | Plays the chosen part in YouTube's player, and undoes that |
+| `clips.js` | The list of clips above the bar, and the number on the button |
+| `settings.js` | Dialogs for the key and the server |
+| `app.js` | The button and the shortcuts, which put all this together |
+
+Parts of the page with a state are made by a `create…` function, which returns its nodes and what others can do with it. Everything else is a plain function.
 
 Unit tests use Node's built-in test runner and cover the first three. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
 

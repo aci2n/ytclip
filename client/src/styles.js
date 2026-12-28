@@ -52,7 +52,7 @@ export const STYLES = `
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
-  #ytclip-bubble {
+  #ytclip-overlay {
     position: fixed;
     left: 16px;
     right: 16px;
@@ -73,12 +73,12 @@ export const STYLES = `
     pointer-events: none;
   }
 
-  #ytclip-bubble.ytclip-corner {
+  #ytclip-overlay.ytclip-corner {
     right: 16px;
     bottom: 20px;
   }
 
-  #ytclip-bubble > #ytclip-button {
+  #ytclip-overlay > #ytclip-button {
     order: 1;
     width: 48px;
     height: 48px;
@@ -176,13 +176,13 @@ export const STYLES = `
     accent-color: #3ea6ff;
   }
 
-  #ytclip-list .ytclip-failed,
+  .ytclip-failed,
   #ytclip-problem,
   #ytclip-refusal {
     color: #ff8a80;
   }
 
-  .ytclip-clip.ytclip-failed {
+  .ytclip-failed {
     flex-wrap: wrap;
     padding: 8px 10px 8px 0;
   }
@@ -312,7 +312,6 @@ export const STYLES = `
     background: none;
     color: inherit;
     font: inherit;
-    text-decoration: none;
     cursor: pointer;
   }
 

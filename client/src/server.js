@@ -26,7 +26,7 @@ export function setServer(value) {
   GM_setValue("server", origin);
 }
 
-export function request(method, path, data) {
+function request(method, path, data) {
   return new Promise((resolve, reject) => {
     const key = getKey();
     GM_xmlhttpRequest({
@@ -55,6 +55,16 @@ export function request(method, path, data) {
       ontimeout: () => reject(Error("Request timed out")),
     });
   });
+}
+
+// The latest clips of the key, including those that are not finished.
+export async function listClips() {
+  const { jobs } = await request("GET", "/api/jobs?limit=100");
+  return jobs;
+}
+
+export function deleteClip(id) {
+  return request("DELETE", `/api/jobs/${id}`);
 }
 
 // The share page of a finished clip.

@@ -6,14 +6,14 @@ export function element(tag, properties, ...children) {
   return node;
 }
 
-// Lines on a grid of 24 by 24.
-export function icon(lines) {
+// Drawn on a grid of 24 by 24.
+export function icon(path) {
   const svg = "http://www.w3.org/2000/svg";
   const node = document.createElementNS(svg, "svg");
-  const path = document.createElementNS(svg, "path");
+  const shape = document.createElementNS(svg, "path");
   node.setAttribute("viewBox", "0 0 24 24");
-  path.setAttribute("d", lines);
-  node.append(path);
+  shape.setAttribute("d", path);
+  node.append(shape);
   return node;
 }
 
@@ -27,21 +27,11 @@ export function keepFocus(event) {
   }
 }
 
-export function action(content, properties) {
+// A button whose clicks do that.
+export function action(properties, ...children) {
   return element(
     "button",
     { type: "button", onmousedown: keepFocus, ...properties },
-    content,
+    ...children,
   );
-}
-
-export function link(textContent, href, properties) {
-  return element("a", {
-    href,
-    target: "_blank",
-    rel: "noopener noreferrer",
-    textContent,
-    onmousedown: keepFocus,
-    ...properties,
-  });
 }

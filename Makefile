@@ -6,7 +6,7 @@ LOG_LINES ?= 200
 # Reinstall system packages in the image at least once a week.
 PATCH_DATE ?= $(shell date +%G-W%V)
 # Each module comes after those that it imports.
-CLIENT_MODULES := $(addprefix client/src/,youtube.js server.js range.js styles.js dom.js trimmer.js clips.js app.js)
+CLIENT_MODULES := $(addprefix client/src/,youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js settings.js app.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js
 # Put the modules into one script, without their imports and exports. In strict
 # mode, a block with two functions of the same name is an error.

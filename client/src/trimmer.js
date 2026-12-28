@@ -1,7 +1,7 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
-// typing times. A button plays that part from its start, and the video pauses at
-// its end.
+// typing times, and plays it meanwhile.
 import { action, element, icon, keepFocus } from "./dom.js";
+import { createPreview } from "./preview.js";
 import {
   LONGEST,
   clamp,
@@ -13,23 +13,14 @@ import {
   suggestRange,
   viewAround,
 } from "./range.js";
-import { adPlaying, currentPage, findVideo } from "./youtube.js";
+import { currentPage } from "./youtube.js";
 
-export function createTrimmer(clips, ...buttons) {
-  // How much of a clip to play again after its end moves, in seconds.
-  const LEAD = 3;
-  // YouTube plays the next video at the end of one. Pause before that, with
-  // time for two updates of the playback position.
-  const MARGIN = 0.5;
-  // Nobody notices when less than this is skipped or played again, in seconds.
-  const GAP = 0.5;
-
+// Other nodes can be above the bar, and other buttons next to the times.
+export function createTrimmer(above, buttons) {
   // While open, the chosen start and end, the page and duration of the video,
-  // the view of it in the bar, whether something is held, where the video is and
-  // whether it is paused, and the same without the preview: resume and playing.
+  // the view of it in the bar, and whether something there is held.
   let selection = null;
-  // Where to go once the video has finished seeking.
-  let destination = null;
+  let preview = null;
 
   const track = element(
     "div",
@@ -37,42 +28,39 @@ export function createTrimmer(clips, ...buttons) {
     element("div", { id: "ytclip-selected" }),
     element("div", { id: "ytclip-playhead" }),
   );
-  const handles = { start: handle("start"), end: handle("end") };
-  const fields = { start: field("start", "S"), end: field("end", "E") };
-  const length = element("span", { id: "ytclip-length" });
-  const preview = action(icon("M7 5v14l11-7z"), {
-    id: "ytclip-preview",
-    title: "Preview",
-    onclick() {
-      selection.paused = false;
-      seek(selection.start);
-      play();
+  draggable(track, {
+    take({ offsetX }) {
+      const time = selection.view.from + offsetX * secondsPerPixel();
+      preview.seek(time);
+      return time;
     },
+    move: (time) => preview.seek(time),
   });
-  preview.append(length);
+  const fields = { start: field("start", "S"), end: field("end", "E") };
+  const length = element("span");
   const node = element(
     "div",
     { id: "ytclip-trimmer", hidden: true },
-    clips,
-    element("div", { id: "ytclip-bar" }, track, handles.start, handles.end),
+    ...above,
+    element("div", { id: "ytclip-bar" }, track, handle("start"), handle("end")),
     element(
       "div",
       { id: "ytclip-times" },
       fields.start,
       "–",
       fields.end,
-      preview,
+      action(
+        {
+          id: "ytclip-preview",
+          title: "Preview",
+          onclick: () => preview.start(),
+        },
+        icon("M7 5v14l11-7z"),
+        length,
+      ),
       ...buttons,
     ),
   );
-  draggable(track, {
-    take({ offsetX }) {
-      const time = selection.view.from + offsetX * secondsPerPixel();
-      seek(time);
-      return time;
-    },
-    move: seek,
-  });
 
   function handle(edge) {
     const node = element("div", {
@@ -117,7 +105,7 @@ export function createTrimmer(clips, ...buttons) {
         if (event.key === " ") {
           // Times have no spaces, so this does the same as everywhere else.
           event.preventDefault();
-          if (!event.repeat) playOrPause();
+          if (!event.repeat) preview.toggle();
         }
         if (event.key === "Escape") render();
         if (["Enter", "Escape"].includes(event.key)) node.blur();
@@ -126,16 +114,13 @@ export function createTrimmer(clips, ...buttons) {
     return node;
   }
 
-  // Let the pointer take something on the bar and move it to other times. The
-  // video is paused until then, to show the frame at each time.
+  // Let the pointer take something on the bar and move it to other times.
   function draggable(node, { take, move, drop }) {
     node.onpointerdown = (down) => {
       if (down.button !== 0) return;
       // This also takes over a time that is still being typed.
       keepFocus(down);
-      const video = findVideo();
-      const { paused } = video;
-      video.pause();
+      preview.hold();
       selection.held = true;
       const taken = take(down);
       node.setPointerCapture(down.pointerId);
@@ -148,44 +133,11 @@ export function createTrimmer(clips, ...buttons) {
       node.onlostpointercapture = () => {
         node.onpointermove = null;
         if (!selection) return;
-        if (!paused) play();
         selection.held = false;
+        preview.release();
         drop?.();
       };
     };
-  }
-
-  function play() {
-    // This fails if the video is paused again before it could start.
-    findVideo().play().catch(() => {});
-  }
-
-  function playOrPause() {
-    const video = findVideo();
-    if (video.paused) play();
-    else video.pause();
-  }
-
-  // Whether the player still shows the video that this was opened for. The
-  // address changes before the video, and ads play in the same element.
-  function matches() {
-    const difference = findVideo()?.duration - selection.duration;
-    return Math.abs(difference) < 1 && !adPlaying();
-  }
-
-  function jump(time) {
-    const last = selection.duration - 2 * MARGIN;
-    if (matches()) {
-      selection.position = Math.min(time, last);
-      findVideo().currentTime = selection.position;
-    }
-    destination = null;
-  }
-
-  // Frames only appear once the video has finished seeking, so let it.
-  function seek(time) {
-    if (findVideo().seeking) destination = time;
-    else jump(time);
   }
 
   // Move one end as far as the other one allows.
@@ -197,8 +149,7 @@ export function createTrimmer(clips, ...buttons) {
   // Move one end anywhere. The other one can follow.
   function move(edge, time) {
     if (time === selection[edge]) return;
-    const { duration } = selection;
-    const moved = moveEdge(selection, edge, time, duration);
+    const moved = moveEdge(selection, edge, time, selection.duration);
     Object.assign(selection, moved);
     show(edge);
   }
@@ -207,16 +158,11 @@ export function createTrimmer(clips, ...buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    move(edge, round(playhead()));
+    move(edge, round(preview.time()));
   }
 
-  // Go to the end that has changed or, to hear it, play what leads to it.
   function show(edge) {
-    const { start, end, held, playing } = selection;
-    // The video can have paused at the end of the clip.
-    if (playing && !held) play();
-    const lead = edge === "end" && !findVideo().paused;
-    seek(lead ? Math.max(start, end - LEAD) : selection[edge]);
+    preview.show(edge);
     render();
   }
 
@@ -241,29 +187,15 @@ export function createTrimmer(clips, ...buttons) {
     fields.start.value = formatTime(start);
     fields.end.value = formatTime(end);
     const seconds = roundTime(end - start);
-    const full = seconds === LONGEST ? " max" : "";
-    length.textContent = `${seconds} s${full}`;
-  }
-
-  // Where the video is, or is about to go.
-  function playhead() {
-    return destination ?? findVideo().currentTime;
+    length.textContent = `${seconds} s${seconds === LONGEST ? " max" : ""}`;
   }
 
   function open(now, videoDuration) {
     // The clip must not end after the video, not even by a fraction.
     const duration = Math.floor(videoDuration * 1000) / 1000;
-    const { paused } = findVideo();
-    selection = {
-      ...suggestRange(now, duration),
-      duration,
-      page: currentPage(),
-      // After the end of the clip, this pauses the video at once.
-      position: -Infinity,
-      resume: now,
-      paused,
-      playing: !paused,
-    };
+    const page = currentPage();
+    selection = { ...suggestRange(now, duration), page, duration };
+    preview = createPreview(selection, now);
     node.hidden = false;
     render();
   }
@@ -272,69 +204,26 @@ export function createTrimmer(clips, ...buttons) {
   function update(event) {
     if (!selection) return;
     if (currentPage() !== selection.page) return close();
-    if (!matches()) return;
-    follow(event);
-    place("--now", playhead());
-  }
-
-  // Notice what the user does, and pause at the end of the clip.
-  function follow(event) {
-    const { currentTime, seeking, paused } = findVideo();
-    if (destination !== null && !seeking) return jump(destination);
-    const { end, duration, held, position, resume } = selection;
-    // The preview sets this before it plays or pauses. This was the user.
-    if (paused !== selection.paused && !held) {
-      selection.paused = paused;
-      selection.playing = !paused;
-    }
-    selection.position = currentTime;
-    if (seeking || event?.type === "seeking") {
-      // Likewise, it sets the position before it jumps.
-      if (Math.abs(currentTime - position) > GAP) {
-        selection.resume = currentTime;
-        destination = null;
-      }
-      return;
-    }
-    // Everything since the last position was played.
-    if (position < resume + GAP) {
-      selection.resume = Math.max(resume, currentTime);
-    }
-    // The user can still play on from there, to look for another end.
-    const last = Math.min(end, duration - MARGIN);
-    if (!paused && position <= last && currentTime > last) {
-      selection.paused = true;
-      findVideo().pause();
-    }
+    if (!preview.matches()) return;
+    preview.update(event);
+    place("--now", preview.time());
   }
 
   function close() {
+    preview.undo();
     selection = null;
-    destination = null;
+    preview = null;
     node.hidden = true;
-  }
-
-  // Close, and undo what the preview did.
-  function leave() {
-    if (!selection) return;
-    if (matches()) {
-      follow();
-      const { position, resume, playing } = selection;
-      if (Math.abs(position - resume) > GAP) jump(resume);
-      if (playing) play();
-      else findVideo().pause();
-    }
-    close();
   }
 
   return {
     node,
     open,
     update,
-    matches,
     moveHere,
     close,
-    leave,
+    // Whether the selection belongs to the video in the player.
+    matches: () => Boolean(preview?.matches()),
     get selection() {
       return selection;
     },

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {
   getKey,
   getServer,
+  listClips,
   prepareClip,
-  request,
   requestClip,
   setServer,
   shareLink,
@@ -68,10 +68,10 @@ async function clip(...lists) {
 
 test("requests go to the default server with the key", async () => {
   respond = (request) => reply(request, 200, { jobs: [] });
-  await request("GET", "/api/jobs");
+  await listClips();
   const [{ method, url, headers, data }] = requests;
   assert.equal(method, "GET");
-  assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs");
+  assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs?limit=100");
   assert.equal(headers.Authorization, "Bearer secret");
   assert.equal(data, undefined);
 });
