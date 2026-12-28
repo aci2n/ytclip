@@ -66,7 +66,7 @@
   document.querySelector("#fullscreen").onclick = () =>
     document.querySelector("#movie_player").requestFullscreen();
 
-  // Polling takes seconds, and hovering half of one. Let them pass faster.
+  // Polling takes seconds. Let them pass faster.
   const { setTimeout: wait } = window;
   window.setTimeout = (callback, delay, ...args) =>
     wait(callback, delay < 500 ? delay : delay / 10, ...args);

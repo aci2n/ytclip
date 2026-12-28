@@ -11,11 +11,14 @@
   const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
-    // The tooltip shows this, so there is no title.
+    title: "Clip (x)",
+    // Without this, the number on it would be its name.
     ariaLabel: "Clip (x)",
     onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
   });
+  const clips = createClips(button);
   const trimmer = createTrimmer(
+    clips.list,
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
@@ -25,22 +28,13 @@
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
-  // Above the bar, so that nothing else moves when it appears.
-  trimmer.node.prepend(refusal);
-  const clips = createClips(button, trimmer);
-  const bubble = element(
-    "div",
-    { id: "ytclip-bubble" },
-    trimmer.node,
-    clips.list,
-  );
+  // Above the bar, which stays where it is when this appears.
+  clips.list.after(refusal);
+  const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
 
+  // Moving a node that is already in place would interrupt clicks on it.
   function place(node, parent, method) {
-    // Moving it would interrupt clicks on it.
-    if (node.parentElement === parent) return;
-    // The browser does not notice that the pointer leaves a node like this.
-    clips.hide();
-    parent[method](node);
+    if (node.parentElement !== parent) parent[method](node);
   }
 
   // Follow the page and the video.
@@ -54,7 +48,6 @@
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
     button.hidden = !video;
-    if (button.hidden) clips.hide();
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
@@ -73,7 +66,6 @@
   }
 
   function open() {
-    clips.hide();
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;

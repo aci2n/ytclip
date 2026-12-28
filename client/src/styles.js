@@ -26,7 +26,7 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-badge:empty,
-  #ytclip-list:not(:has(.ytclip-clip, #ytclip-note:not(:empty))),
+  #ytclip-note:empty,
   #ytclip-refusal:empty,
   #ytclip-trimmer[hidden] {
     display: none;
@@ -46,11 +46,6 @@ const ClipStyles = `
     color: #0f0f0f;
     font: bold 11px / 16px Roboto, Arial, sans-serif;
     text-align: center;
-  }
-
-  #ytclip-badge.ytclip-failed {
-    background: #e00;
-    color: #fff;
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
@@ -96,7 +91,7 @@ const ClipStyles = `
     box-sizing: border-box;
     width: 480px;
     max-width: 100%;
-    padding: 16px;
+    padding: 0 16px 16px;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
@@ -106,26 +101,39 @@ const ClipStyles = `
     margin-bottom: 12px;
   }
 
-  /* A tooltip above the button, which the browser puts on top of everything.
-     Percentages are of the space there. */
+  /* The clips are above the triangle, which stays under the pointer. */
   #ytclip-list {
-    position-anchor: --ytclip;
-    position-area: top span-left;
-    box-sizing: border-box;
-    max-width: min(480px, 100vw);
-    max-height: min(280px, 100% - 28px);
-    margin: 0 0 20px;
-    padding: 8px 6px 8px 16px;
+    display: flex;
+    flex-direction: column-reverse;
+  }
+
+  #ytclip-list summary {
+    display: block;
+    margin: 0 -16px;
+    color: #aaa;
+    font-size: 12px;
+    line-height: 24px;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  #ytclip-list summary:hover {
+    color: #3ea6ff;
+  }
+
+  #ytclip-list[open] summary {
+    rotate: 180deg;
+  }
+
+  #ytclip-list[open]::details-content {
+    max-height: min(200px, var(--space, 100vh) - 40px);
+    margin: 8px -10px 0 0;
+    overflow-y: auto;
     overscroll-behavior: contain;
-    border: 0;
-    border-radius: 12px;
-    background: rgb(28 28 28 / 90%);
-    color: inherit;
-    pointer-events: auto;
   }
 
   #ytclip-note {
-    margin-right: 10px;
+    padding: 8px 0;
   }
 
   .ytclip-clip {
@@ -278,8 +286,7 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
-  #ytclip-trimmer button,
-  .ytclip-clip button {
+  #ytclip-trimmer button {
     flex: none;
     padding: 6px 10px;
     border: 0;
@@ -291,8 +298,7 @@ const ClipStyles = `
     cursor: pointer;
   }
 
-  #ytclip-trimmer button:hover,
-  .ytclip-clip button:hover {
+  #ytclip-trimmer button:hover {
     background: rgb(255 255 255 / 15%);
   }
 

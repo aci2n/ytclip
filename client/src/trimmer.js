@@ -1,7 +1,7 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times. Meanwhile the video repeats that part, so YouTube's own controls
-// play and pause the preview.
-function createTrimmer(...buttons) {
+// play and pause the preview. Whenever this opens, the clips above are collapsed.
+function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
   // YouTube plays the next video at the end of one. Start over before that,
@@ -30,6 +30,7 @@ function createTrimmer(...buttons) {
   const node = element(
     "div",
     { id: "ytclip-trimmer", hidden: true },
+    clips,
     element("div", { id: "ytclip-bar" }, track, handles.start, handles.end),
     element(
       "div",
@@ -254,6 +255,7 @@ function createTrimmer(...buttons) {
     selection = null;
     destination = null;
     node.hidden = true;
+    clips.open = false;
   }
 
   // Close, and undo the jumps of the preview.

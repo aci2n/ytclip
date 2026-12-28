@@ -133,25 +133,19 @@ async function connect(url) {
     throw Error(`Timed out: ${callback} ${JSON.stringify(args)}`);
   }
 
-  /** Move the pointer to the middle of a node, or to the corner of the window.
-   * Then do more from there. */
-  async function hover(node, ...more) {
-    const origin = node ? { type: "element", element: node } : "viewport";
-    const actions = [{ type: "pointerMove", x: 0, y: 0, origin }, ...more];
-    const mouse = { type: "pointer", id: "mouse", actions };
-    await send("input.performActions", { context, actions: [mouse] });
-  }
-
   /** Press the middle of a node and release after moving to the right. */
-  function drag(node, x) {
+  async function drag({ sharedId }, x) {
+    const origin = { type: "element", element: { sharedId } };
     const last = Math.sign(x);
-    return hover(
-      node,
+    const actions = [
+      { type: "pointerMove", x: 0, y: 0, origin },
       { type: "pointerDown", button: 0 },
       { type: "pointerMove", x: x - last, y: 0, origin: "pointer" },
       { type: "pointerMove", x: last, y: 0, origin: "pointer" },
       { type: "pointerUp", button: 0 },
-    );
+    ];
+    const mouse = { type: "pointer", id: "mouse", actions };
+    await send("input.performActions", { context, actions: [mouse] });
   }
 
   return {
@@ -159,7 +153,6 @@ async function connect(url) {
     dialogs,
     run,
     wait,
-    hover,
     drag,
     open(url) {
       errors.length = 0;

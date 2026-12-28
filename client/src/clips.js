@@ -1,85 +1,56 @@
-// The clips, in a tooltip of the button: those being made, those that failed
-// and the latest finished ones. A badge on the button counts the first.
-function createClips(button, trimmer) {
-  // The clips being made, and whether another one was finished since the list
-  // was last open.
+// A list of the clips that expands on a click: those being made, those that
+// failed and the latest finished ones. A badge on the button counts the first.
+function createClips(button) {
+  // The IDs of the clips being made.
   const making = new Set();
-  let news = false;
-  let timer;
 
   const badge = element("span", { id: "ytclip-badge" });
   button.append(badge);
   // The clips being made, and those that failed until this has been seen.
   const unfinished = element("div");
-  const finished = element("div");
-  // Why the finished clips could not be loaded, or the button's name.
+  // Says that there are no clips, or why they could not be loaded.
   const note = element("div", { id: "ytclip-note" });
+  const finished = element("div");
   const list = element(
-    "div",
-    {
-      id: "ytclip-list",
-      popover: "hint",
-      onbeforetoggle({ newState }) {
-        if (newState === "open") load();
-        else forget();
-      },
-    },
+    "details",
+    { id: "ytclip-list", ontoggle: () => (list.open ? expand() : forget()) },
+    element("summary", { title: "Recent clips", onmousedown: keepFocus }, "▲"),
     unfinished,
     note,
     finished,
   );
 
-  // Browsers cannot open a popover on hover by themselves yet.
-  function toggle(open, delay) {
-    clearTimeout(timer);
-    timer = setTimeout(() => list.togglePopover(open), delay);
+  function count() {
+    badge.textContent = making.size || "";
   }
 
-  function hide() {
-    clearTimeout(timer);
-    list.hidePopover();
+  function expand() {
+    // The stylesheet cannot know how much space there is above.
+    const { bottom } = list.getBoundingClientRect();
+    list.style.setProperty("--space", `${bottom}px`);
+    load();
   }
 
-  for (const node of [button, list]) {
-    // The list would be on top of the trimmer.
-    node.onmouseenter = () => trimmer.selection || toggle(true, 500);
-    // Leave some time to get from the button to the list.
-    node.onmouseleave = () => toggle(false, 300);
-  }
-
-  function mark() {
-    const failed = Boolean(unfinished.querySelector(".ytclip-failed"));
-    badge.textContent = failed ? "!" : making.size || (news ? "✓" : "");
-    badge.classList.toggle("ytclip-failed", failed);
-  }
-
-  // The user has seen what is new.
   function forget() {
-    news = false;
     for (const row of unfinished.querySelectorAll(".ytclip-failed")) {
       row.remove();
     }
-    mark();
   }
 
   async function load() {
-    note.textContent = "";
-    note.className = "";
+    let problem = "";
     try {
-      // The button asks for the key. Pointing at it is not enough for that.
-      const { jobs } = ClipServer.key()
-        ? await ClipServer.request("GET", "/api/jobs?limit=100")
-        : { jobs: [] };
+      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
       finished.replaceChildren(...clips.map(withLink));
     } catch ({ message }) {
-      note.textContent = message;
-      note.className = "ytclip-failed";
+      problem = message;
     }
-    // Without any clips, this is an ordinary tooltip.
-    if (!list.textContent) note.textContent = button.ariaLabel;
+    const empty = !list.querySelector(".ytclip-clip");
+    note.textContent = problem || (empty ? "No clips yet" : "");
+    note.classList.toggle("ytclip-failed", Boolean(problem));
   }
 
   const name = ({ title }) => title || "Untitled video";
@@ -109,13 +80,15 @@ function createClips(button, trimmer) {
         if (!confirm(`${question} Its link will stop working.`)) return;
         try {
           await ClipServer.request("DELETE", `/api/jobs/${clip.id}`);
+          row.remove();
         } catch (error) {
           alert(error.message);
         }
         load();
       },
     });
-    return describe(clip, link(name(clip), url, { title }), copy, remove);
+    const row = describe(clip, link(name(clip), url, { title }), copy, remove);
+    return row;
   }
 
   // Add a clip without a link, and its progress or what went wrong.
@@ -123,13 +96,13 @@ function createClips(button, trimmer) {
     const title = element("a", { textContent: name(clip) });
     const row = describe(clip, title, status);
     unfinished.prepend(row);
+    note.textContent = "";
     return row;
   }
 
   function fail(clip, message) {
     const row = add(clip, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
-    mark();
     GM_notification({ title: "Clip failed", text: message });
   }
 
@@ -139,20 +112,19 @@ function createClips(button, trimmer) {
     const progress = element("progress", { max: 100 });
     const row = add(clip, progress);
     making.add(id);
-    mark();
+    count();
     try {
       const done = await ClipServer.finish(id, (n) => (progress.value = n));
       GM_setClipboard(ClipServer.link(done));
       GM_notification({ title: "Link copied", text: name(clip) });
       finished.prepend(withLink(done));
-      news = true;
     } catch ({ message }) {
       fail(clip, message);
     }
     making.delete(id);
     row.remove();
-    mark();
+    count();
   }
 
-  return { list, follow, fail, hide };
+  return { list, follow, fail };
 }

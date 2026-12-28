@@ -296,7 +296,7 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-badge:empty,
-  #ytclip-list:not(:has(.ytclip-clip, #ytclip-note:not(:empty))),
+  #ytclip-note:empty,
   #ytclip-refusal:empty,
   #ytclip-trimmer[hidden] {
     display: none;
@@ -316,11 +316,6 @@ const ClipStyles = `
     color: #0f0f0f;
     font: bold 11px / 16px Roboto, Arial, sans-serif;
     text-align: center;
-  }
-
-  #ytclip-badge.ytclip-failed {
-    background: #e00;
-    color: #fff;
   }
 
   /* Above the button. Without it, or in old browsers, near the corner. */
@@ -366,7 +361,7 @@ const ClipStyles = `
     box-sizing: border-box;
     width: 480px;
     max-width: 100%;
-    padding: 16px;
+    padding: 0 16px 16px;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
@@ -376,26 +371,39 @@ const ClipStyles = `
     margin-bottom: 12px;
   }
 
-  /* A tooltip above the button, which the browser puts on top of everything.
-     Percentages are of the space there. */
+  /* The clips are above the triangle, which stays under the pointer. */
   #ytclip-list {
-    position-anchor: --ytclip;
-    position-area: top span-left;
-    box-sizing: border-box;
-    max-width: min(480px, 100vw);
-    max-height: min(280px, 100% - 28px);
-    margin: 0 0 20px;
-    padding: 8px 6px 8px 16px;
+    display: flex;
+    flex-direction: column-reverse;
+  }
+
+  #ytclip-list summary {
+    display: block;
+    margin: 0 -16px;
+    color: #aaa;
+    font-size: 12px;
+    line-height: 24px;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  #ytclip-list summary:hover {
+    color: #3ea6ff;
+  }
+
+  #ytclip-list[open] summary {
+    rotate: 180deg;
+  }
+
+  #ytclip-list[open]::details-content {
+    max-height: min(200px, var(--space, 100vh) - 40px);
+    margin: 8px -10px 0 0;
+    overflow-y: auto;
     overscroll-behavior: contain;
-    border: 0;
-    border-radius: 12px;
-    background: rgb(28 28 28 / 90%);
-    color: inherit;
-    pointer-events: auto;
   }
 
   #ytclip-note {
-    margin-right: 10px;
+    padding: 8px 0;
   }
 
   .ytclip-clip {
@@ -548,8 +556,7 @@ const ClipStyles = `
     white-space: nowrap;
   }
 
-  #ytclip-trimmer button,
-  .ytclip-clip button {
+  #ytclip-trimmer button {
     flex: none;
     padding: 6px 10px;
     border: 0;
@@ -561,8 +568,7 @@ const ClipStyles = `
     cursor: pointer;
   }
 
-  #ytclip-trimmer button:hover,
-  .ytclip-clip button:hover {
+  #ytclip-trimmer button:hover {
     background: rgb(255 255 255 / 15%);
   }
 
@@ -625,8 +631,8 @@ function link(textContent, href, properties) {
 }
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times. Meanwhile the video repeats that part, so YouTube's own controls
-// play and pause the preview.
-function createTrimmer(...buttons) {
+// play and pause the preview. Whenever this opens, the clips above are collapsed.
+function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
   // YouTube plays the next video at the end of one. Start over before that,
@@ -655,6 +661,7 @@ function createTrimmer(...buttons) {
   const node = element(
     "div",
     { id: "ytclip-trimmer", hidden: true },
+    clips,
     element("div", { id: "ytclip-bar" }, track, handles.start, handles.end),
     element(
       "div",
@@ -879,6 +886,7 @@ function createTrimmer(...buttons) {
     selection = null;
     destination = null;
     node.hidden = true;
+    clips.open = false;
   }
 
   // Close, and undo the jumps of the preview.
@@ -905,88 +913,59 @@ function createTrimmer(...buttons) {
     },
   };
 }
-// The clips, in a tooltip of the button: those being made, those that failed
-// and the latest finished ones. A badge on the button counts the first.
-function createClips(button, trimmer) {
-  // The clips being made, and whether another one was finished since the list
-  // was last open.
+// A list of the clips that expands on a click: those being made, those that
+// failed and the latest finished ones. A badge on the button counts the first.
+function createClips(button) {
+  // The IDs of the clips being made.
   const making = new Set();
-  let news = false;
-  let timer;
 
   const badge = element("span", { id: "ytclip-badge" });
   button.append(badge);
   // The clips being made, and those that failed until this has been seen.
   const unfinished = element("div");
-  const finished = element("div");
-  // Why the finished clips could not be loaded, or the button's name.
+  // Says that there are no clips, or why they could not be loaded.
   const note = element("div", { id: "ytclip-note" });
+  const finished = element("div");
   const list = element(
-    "div",
-    {
-      id: "ytclip-list",
-      popover: "hint",
-      onbeforetoggle({ newState }) {
-        if (newState === "open") load();
-        else forget();
-      },
-    },
+    "details",
+    { id: "ytclip-list", ontoggle: () => (list.open ? expand() : forget()) },
+    element("summary", { title: "Recent clips", onmousedown: keepFocus }, "▲"),
     unfinished,
     note,
     finished,
   );
 
-  // Browsers cannot open a popover on hover by themselves yet.
-  function toggle(open, delay) {
-    clearTimeout(timer);
-    timer = setTimeout(() => list.togglePopover(open), delay);
+  function count() {
+    badge.textContent = making.size || "";
   }
 
-  function hide() {
-    clearTimeout(timer);
-    list.hidePopover();
+  function expand() {
+    // The stylesheet cannot know how much space there is above.
+    const { bottom } = list.getBoundingClientRect();
+    list.style.setProperty("--space", `${bottom}px`);
+    load();
   }
 
-  for (const node of [button, list]) {
-    // The list would be on top of the trimmer.
-    node.onmouseenter = () => trimmer.selection || toggle(true, 500);
-    // Leave some time to get from the button to the list.
-    node.onmouseleave = () => toggle(false, 300);
-  }
-
-  function mark() {
-    const failed = Boolean(unfinished.querySelector(".ytclip-failed"));
-    badge.textContent = failed ? "!" : making.size || (news ? "✓" : "");
-    badge.classList.toggle("ytclip-failed", failed);
-  }
-
-  // The user has seen what is new.
   function forget() {
-    news = false;
     for (const row of unfinished.querySelectorAll(".ytclip-failed")) {
       row.remove();
     }
-    mark();
   }
 
   async function load() {
-    note.textContent = "";
-    note.className = "";
+    let problem = "";
     try {
-      // The button asks for the key. Pointing at it is not enough for that.
-      const { jobs } = ClipServer.key()
-        ? await ClipServer.request("GET", "/api/jobs?limit=100")
-        : { jobs: [] };
+      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
       finished.replaceChildren(...clips.map(withLink));
     } catch ({ message }) {
-      note.textContent = message;
-      note.className = "ytclip-failed";
+      problem = message;
     }
-    // Without any clips, this is an ordinary tooltip.
-    if (!list.textContent) note.textContent = button.ariaLabel;
+    const empty = !list.querySelector(".ytclip-clip");
+    note.textContent = problem || (empty ? "No clips yet" : "");
+    note.classList.toggle("ytclip-failed", Boolean(problem));
   }
 
   const name = ({ title }) => title || "Untitled video";
@@ -1016,13 +995,15 @@ function createClips(button, trimmer) {
         if (!confirm(`${question} Its link will stop working.`)) return;
         try {
           await ClipServer.request("DELETE", `/api/jobs/${clip.id}`);
+          row.remove();
         } catch (error) {
           alert(error.message);
         }
         load();
       },
     });
-    return describe(clip, link(name(clip), url, { title }), copy, remove);
+    const row = describe(clip, link(name(clip), url, { title }), copy, remove);
+    return row;
   }
 
   // Add a clip without a link, and its progress or what went wrong.
@@ -1030,13 +1011,13 @@ function createClips(button, trimmer) {
     const title = element("a", { textContent: name(clip) });
     const row = describe(clip, title, status);
     unfinished.prepend(row);
+    note.textContent = "";
     return row;
   }
 
   function fail(clip, message) {
     const row = add(clip, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
-    mark();
     GM_notification({ title: "Clip failed", text: message });
   }
 
@@ -1046,22 +1027,21 @@ function createClips(button, trimmer) {
     const progress = element("progress", { max: 100 });
     const row = add(clip, progress);
     making.add(id);
-    mark();
+    count();
     try {
       const done = await ClipServer.finish(id, (n) => (progress.value = n));
       GM_setClipboard(ClipServer.link(done));
       GM_notification({ title: "Link copied", text: name(clip) });
       finished.prepend(withLink(done));
-      news = true;
     } catch ({ message }) {
       fail(clip, message);
     }
     making.delete(id);
     row.remove();
-    mark();
+    count();
   }
 
-  return { list, follow, fail, hide };
+  return { list, follow, fail };
 }
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
@@ -1076,11 +1056,14 @@ function createClips(button, trimmer) {
   const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
-    // The tooltip shows this, so there is no title.
+    title: "Clip (x)",
+    // Without this, the number on it would be its name.
     ariaLabel: "Clip (x)",
     onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
   });
+  const clips = createClips(button);
   const trimmer = createTrimmer(
+    clips.list,
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
@@ -1090,22 +1073,13 @@ function createClips(button, trimmer) {
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
-  // Above the bar, so that nothing else moves when it appears.
-  trimmer.node.prepend(refusal);
-  const clips = createClips(button, trimmer);
-  const bubble = element(
-    "div",
-    { id: "ytclip-bubble" },
-    trimmer.node,
-    clips.list,
-  );
+  // Above the bar, which stays where it is when this appears.
+  clips.list.after(refusal);
+  const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
 
+  // Moving a node that is already in place would interrupt clicks on it.
   function place(node, parent, method) {
-    // Moving it would interrupt clicks on it.
-    if (node.parentElement === parent) return;
-    // The browser does not notice that the pointer leaves a node like this.
-    clips.hide();
-    parent[method](node);
+    if (node.parentElement !== parent) parent[method](node);
   }
 
   // Follow the page and the video.
@@ -1119,7 +1093,6 @@ function createClips(button, trimmer) {
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
     button.hidden = !video;
-    if (button.hidden) clips.hide();
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
@@ -1138,7 +1111,6 @@ function createClips(button, trimmer) {
   }
 
   function open() {
-    clips.hide();
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;

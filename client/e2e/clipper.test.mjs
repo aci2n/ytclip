@@ -75,7 +75,6 @@ beforeEach(async () => {
   jobs = [];
   refusal = "";
   firefox.answer(undefined);
-  await leave();
   await open("/watch?v=abcdefghijk");
 });
 
@@ -103,10 +102,9 @@ const find = (selector) =>
 
 const clickButton = async () => firefox.click(await find("#ytclip-button"));
 
-const hoverButton = async () => firefox.hover(await find("#ytclip-button"));
-
-/** Move the pointer to the corner of the window, away from everything. */
-const leave = () => firefox.hover(null);
+/** Expand the list above the trimmer, or collapse it. */
+const toggleList = async () =>
+  firefox.click(await find("#ytclip-list summary"));
 
 /** Click something in the trimmer or in the list. */
 const click = async (text) =>
@@ -156,19 +154,18 @@ const selects = (...expected) =>
     expected,
   );
 
-/** Wait until the list shows these clips and errors, or is closed. */
+/** Wait until the list shows these clips and errors, or is collapsed. */
 const lists = (...expected) =>
   becomes(
     () =>
-      firefox.run(() => {
-        const list = document.querySelector("#ytclip-list");
-        if (!list.checkVisibility()) return [];
-        const rows = "#ytclip-note:not(:empty), .ytclip-clip";
-        return [...list.querySelectorAll(rows)].map((row) => {
-          const progress = row.querySelector("progress");
-          return row.textContent + (progress ? ` ${progress.value}%` : "");
-        });
-      }),
+      firefox.run(() =>
+        [...document.querySelectorAll("#ytclip-note, .ytclip-clip")]
+          .filter((row) => row.checkVisibility())
+          .map((row) => {
+            const progress = row.querySelector("progress");
+            return row.textContent + (progress ? ` ${progress.value}%` : "");
+          }),
+      ),
     expected,
   );
 
@@ -258,7 +255,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
   ]);
 
   complete("clip1");
-  await marks("✓");
+  await marks("");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/clip1`]);
   const notified = await firefox.run(() => notified);
   assert.deepEqual(notified, [["Link copied", "Example video"]]);
@@ -525,8 +522,8 @@ test("the trimmer is above the button while that is in view", async () => {
   await near("button", 0, 20);
 });
 
-test("the button counts the clips being made and shows results", async () => {
-  // Only the fullscreen element and what the browser puts on top are visible.
+test("clips being made are counted, and listed above the trimmer", async () => {
+  // Only this element is visible then.
   await firefox.click(await find("#fullscreen"));
   await firefox.wait(() => document.fullscreenElement);
   for (const [time, start, end, count] of [
@@ -540,41 +537,36 @@ test("the button counts the clips being made and shows results", async () => {
     await firefox.press("x");
     await marks(count);
   }
-  // The list can learn this before the button does. It has each clip once.
+  // The list can learn this before the number does. It has each clip once.
   jobs.at(-1).share_url = "/c/clip1";
   const first = "Example video0:11–0:41";
   const second = "Example video0:21–0:51";
   const third = "Example video0:31–1:01";
-  await hoverButton();
+  await firefox.press("x");
+  await lists();
+  await toggleList();
   await lists(`${third} 42%`, `${second} 42%`, `${first} 42%`);
-  const seen = await firefox.run(() => {
-    const list = document.querySelector("#ytclip-list");
-    const { left, top } = list.getBoundingClientRect();
-    return list.contains(document.elementFromPoint(left + 20, top + 20));
-  });
-  assert.equal(seen, true);
   complete("clip1");
   await marks("2");
   const buttons = "CopyDelete";
   await lists(`${third} 42%`, `${second} 42%`, first + buttons);
-  // The reason stays until it has been seen.
-  await leave();
-  await lists();
-  await marks("2");
+  await clickButton();
   const error = "The clip took too long";
   Object.assign(jobs[1], { state: "failed", error });
-  await marks("!");
+  await marks("1");
   const failure = await firefox.run(() => notified.at(-1));
   assert.deepEqual(failure, ["Clip failed", error]);
   complete("clip3");
-  await firefox.wait(() => copied.length === 2);
-  await marks("!");
-  await hoverButton();
-  await lists(second + error, third + buttons, first + buttons);
-  await leave();
-  await lists();
   await marks("");
-  await hoverButton();
+  // The trimmer opens without the list. The reason stays until it was there.
+  await firefox.press("x");
+  await selects("0:31", "1:01", "30 s");
+  await lists();
+  await toggleList();
+  await lists(second + error, third + buttons, first + buttons);
+  await toggleList();
+  await lists();
+  await toggleList();
   await lists(third + buttons, first + buttons);
 });
 
@@ -586,18 +578,15 @@ test("the list has the latest clips and what to do with them", async () => {
     return { ...clip, id, start_ms, end_ms, share_url: `/c/${id}` };
   });
   jobs.push({ ...clip, state: "running", share_url: null });
-  await hoverButton();
+  await clickButton();
+  const triangle = () =>
+    document.querySelector("#ytclip-list summary").getBoundingClientRect().top;
+  const before = await firefox.run(triangle);
+  await toggleList();
   const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
   await lists(...rows);
-  // It is above the button, and both end on the same side.
-  const gaps = await firefox.run(() => {
-    const [button, list] = ["#ytclip-button", "#ytclip-list"].map((selector) =>
-      document.querySelector(selector).getBoundingClientRect(),
-    );
-    const gaps = [button.top - list.bottom, button.right - list.right];
-    return gaps.map(Math.round);
-  });
-  assert.deepEqual(gaps, [20, 0]);
+  // It expands upwards, so the pointer is still there to collapse it.
+  assert.equal(await firefox.run(triangle), before);
   const link = await firefox.run(() => {
     const { href, title } = document.querySelector("#ytclip-list a");
     return { href, title };
@@ -608,7 +597,8 @@ test("the list has the latest clips and what to do with them", async () => {
   // YouTube's shortcuts would not work on a link or button with the focus.
   const focusable = () => {
     const press = () => new MouseEvent("mousedown", { cancelable: true });
-    return [...document.querySelectorAll("[id^=ytclip] :is(a, button)")]
+    const nodes = "[id^=ytclip] :is(a, button, summary)";
+    return [...document.querySelectorAll(nodes)]
       .filter((node) => node.dispatchEvent(press()))
       .map((node) => node.textContent);
   };
@@ -622,81 +612,8 @@ test("the list has the latest clips and what to do with them", async () => {
   await click("Delete");
   await lists(rows[1]);
   await click("Delete");
-  await lists("Clip (x)");
+  await lists("No clips yet");
   assert.equal(jobs.length, 1);
-});
-
-test("the list only opens when it does not get in the way", async () => {
-  await firefox.run(() => {
-    const list = document.querySelector("#ytclip-list");
-    list.dataset.toggles = "";
-    list.addEventListener("toggle", ({ newState }) => {
-      list.dataset.toggles += `${newState} `;
-    });
-  });
-  const toggles = async (expected) => {
-    // This is longer than it takes to open and to close.
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const read = () => document.querySelector("#ytclip-list").dataset.toggles;
-    assert.equal(await firefox.run(read), expected);
-  };
-  /** Enter or leave these nodes, each followed by some milliseconds. */
-  const move = (...steps) =>
-    firefox.run(async (...steps) => {
-      for (const [type, selector, delay] of steps) {
-        const event = new MouseEvent(`mouse${type}`);
-        document.querySelector(selector).dispatchEvent(event);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }, ...steps);
-  // The pointer only passes over the button. Half a second is 50 ms here.
-  await move(["enter", "#ytclip-button", 30], ["leave", "#ytclip-button", 0]);
-  await toggles("");
-  // Quick clicks, and a pointer that arrives while the trimmer is open.
-  await firefox.run(() => {
-    const button = document.querySelector("#ytclip-button");
-    button.dispatchEvent(new MouseEvent("mouseenter"));
-    button.click();
-  });
-  await selects("0:00", "0:30", "30 s");
-  await hoverButton();
-  await firefox.press("Escape");
-  await selects();
-  await toggles("");
-  // The pointer can take a moment to get from the button to the list.
-  await leave();
-  await hoverButton();
-  await lists("Clip (x)");
-  await move(["leave", "#ytclip-button", 200], ["enter", "#ytclip-list", 0]);
-  await toggles("open ");
-  // X replaces the list with the trimmer.
-  await firefox.press("x");
-  await selects("0:00", "0:30", "30 s");
-  await lists();
-  await firefox.press("Escape");
-  await leave();
-  await hoverButton();
-  await lists("Clip (x)");
-  await firefox.press("Escape");
-  await lists();
-  // The browser does not say that the pointer has left a button that moves.
-  await leave();
-  await hoverButton();
-  await lists("Clip (x)");
-  await firefox.run(() => {
-    document.querySelector(".ytp-right-controls").style.display = "none";
-  });
-  await seek(5);
-  await lists();
-  // Without a video there is no button, so there is no place for its list.
-  await leave();
-  await hoverButton();
-  await lists("Clip (x)");
-  await firefox.run(() => {
-    history.pushState(null, "", "/");
-    document.dispatchEvent(new Event("yt-navigate-finish"));
-  });
-  await lists();
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
@@ -814,24 +731,12 @@ test("the key is requested when it is missing or wrong", async () => {
   await marks("1");
   assert.equal(posted("/api/jobs")[0].key, "Bearer secret");
   complete("clip1");
-  await marks("✓");
-  const row = "Example video0:00–0:30CopyDelete";
-  await hoverButton();
-  await lists(row);
-  // Pointing at the button does not ask for it.
-  const { length } = firefox.dialogs;
-  for (const [key, ...rows] of [
-    ["wrong", "invalid API key", row],
-    ["", "Clip (x)"],
-  ]) {
-    await leave();
-    await lists();
-    await firefox.run((key) => (storage.key = key), key);
-    await hoverButton();
-    await lists(...rows);
-  }
-  assert.equal(firefox.dialogs.length, length);
-  assert.ok(requests.every(({ key }) => key !== "Bearer "));
+  await marks("");
+  await firefox.press("x");
+  await selects("0:00", "0:30", "30 s");
+  await firefox.run(() => (storage.key = "wrong"));
+  await toggleList();
+  await lists("invalid API key", "Example video0:00–0:30CopyDelete");
 });
 
 test("a refused clip stays selected with the reason", async () => {
@@ -858,11 +763,11 @@ test("a refused clip stays selected with the reason", async () => {
   refusal = JSON.stringify({ error: reason });
   await firefox.press("x");
   await pressAtOnce("x", "Escape");
-  await marks("!");
+  await firefox.wait(() => notified.length);
   await selects();
   assert.equal(ranges().length, 4);
-  await leave();
-  await hoverButton();
+  await firefox.press("x");
+  await toggleList();
   const clip = "Example video0:21–0:51";
   await lists(clip + reason, `${clip} 42%`);
 });
