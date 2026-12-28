@@ -258,6 +258,8 @@ test("the handles move the ends and show their frames", async () => {
   await isAt(51);
   // The bar starts at 0:11.
   await draws(40, 90, 40);
+  await seek(61);
+  await draws(40, 90, 50);
   await drag("end", 9);
   await selects("0:51", "1:50", "59 s");
   await isAt(110);
@@ -361,6 +363,11 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await firefox.press("Escape");
   await selects();
   await isAt(71);
+  // Outside of the clip, the user has chosen another place.
+  await firefox.press("x");
+  await seek(20);
+  await firefox.press("Escape");
+  await isAt(20);
   // Near the start, the clip has parts that were not played yet.
   await seek(5);
   await firefox.press("x");
