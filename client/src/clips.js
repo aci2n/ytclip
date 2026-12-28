@@ -20,7 +20,7 @@ function createClips() {
   });
   const node = element(
     "details",
-    { id: "ytclip-list" },
+    { id: "ytclip-list", open: true },
     element(
       "summary",
       { title: "Recent clips", onmousedown: keepFocus },
@@ -131,8 +131,13 @@ function createClips() {
     count();
     try {
       const done = await waitForClip(id, (n) => (progress.value = n));
-      GM_setClipboard(shareLink(done));
-      GM_notification({ title: "Link copied", text: name(clip) });
+      const href = shareLink(done);
+      GM_setClipboard(href);
+      GM_notification({
+        title: "Link copied",
+        text: `${name(clip)}\n${href}`,
+        onclick: () => GM_openInTab(href, { active: true }),
+      });
       finished.prepend(withLink(done));
     } catch ({ message }) {
       fail(clip, message);

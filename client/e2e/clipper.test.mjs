@@ -265,6 +265,7 @@ test("the trimmer clips the current moment and copies the link", async () => {
   await seek(50.4);
   await clickButton();
   await selects("0:35", "1:05", "30 s");
+  await lists("No clips yet");
   // The video goes on from there.
   await isAt(50.4);
   assert.equal(posted("/api/lookups").length, 1);
@@ -295,7 +296,9 @@ test("the trimmer clips the current moment and copies the link", async () => {
   await marks("");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/clip1`]);
   const notified = await firefox.run(() => notified);
-  assert.deepEqual(notified, [["Link copied", "Example video"]]);
+  assert.deepEqual(notified, [["Link copied", `Example video\n${origin}/c/clip1`]]);
+  await firefox.run(() => notificationClicks.at(-1)());
+  assert.deepEqual(await firefox.run(() => opened), [`${origin}/c/clip1`]);
   assert.deepEqual(firefox.errors, []);
 });
 
@@ -595,8 +598,6 @@ test("clips being made are counted, and listed above the trimmer", async () => {
   const second = "Example video0:21–0:51";
   const third = "Example video0:31–1:01";
   await firefox.press("x");
-  await lists();
-  await toggleList();
   await lists(`${third} 42%`, `${second} 42%`, `${first} 42%`);
   complete("clip1");
   await marks("2");
@@ -635,13 +636,15 @@ test("the list has the latest clips and what to do with them", async () => {
   });
   jobs.push({ ...clip, state: "running", share_url: null });
   await clickButton();
-  // They are there before the list is expanded.
-  await firefox.wait(() => document.querySelectorAll(".ytclip-clip").length);
+  const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
+  await lists(...rows);
   const arrow = () =>
     document.querySelector("#ytclip-list summary").getBoundingClientRect().top;
   const before = await firefox.run(arrow);
   await toggleList();
-  const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
+  await lists();
+  assert.equal(await firefox.run(arrow), before);
+  await toggleList();
   await lists(...rows);
   // It expands upwards, so the pointer is still there to collapse it.
   assert.equal(await firefox.run(arrow), before);
@@ -834,7 +837,6 @@ test("the key is requested when it is missing or wrong", async () => {
   });
   await firefox.press("x");
   await refuses("invalid API key");
-  await toggleList();
   await lists("invalid API key", "Example video0:00–0:30CopyDelete");
 });
 
@@ -866,7 +868,6 @@ test("a refused clip stays selected with the reason", async () => {
   await selects();
   assert.equal(ranges().length, 4);
   await firefox.press("x");
-  await toggleList();
   const clip = "Example video0:21–0:51";
   await lists(`${clip} 42%`, clip + reason);
 });
