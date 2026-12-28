@@ -1,6 +1,9 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times, and plays it meanwhile.
 
+// How far the arrow keys seek, in seconds. This is the same as YouTube's.
+const SEEK = 5;
+
 // Other nodes can be above the bar, and other buttons next to the times. The
 // last function handles letters and returns whether it knows them.
 function createTrimmer(above, buttons, press) {
@@ -85,6 +88,13 @@ function createTrimmer(above, buttons, press) {
           node.onchange();
           const step = event.shiftKey ? 0.1 : 1;
           slide(edge, selection[edge] + direction * step);
+        }
+        const side = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (side && event.shiftKey) {
+          // Without Shift, they move the cursor.
+          event.preventDefault();
+          const time = preview.playhead() + side * SEEK;
+          preview.seek(clamp(time, 0, selection.duration));
         }
         if (event.key === " ") {
           // Times have no spaces, so this does the same as everywhere else.

@@ -32,6 +32,7 @@ Principles: little on the screen, few concepts, native elements, and instant rea
 | **P** | Play the clip from its start | The same, after applying what was typed |
 | **Esc** | Close the clipper | Undo typing |
 | **↑**, **↓** | YouTube's | Move by a second, or a tenth with **Shift** |
+| **Shift+←**, **Shift+→** | YouTube's | Seek by 5 seconds, like **←** and **→** outside |
 | **Space** | YouTube's | Play or pause |
 
 Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.

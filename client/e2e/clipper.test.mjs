@@ -472,6 +472,15 @@ test("shortcuts work while typing times", async () => {
   await type(1, "1:35");
   await firefox.press("Control", "e");
   await selects("1:23", "1:35", "8 s");
+  // The video can be moved without losing what was typed.
+  await type(0, "1:2");
+  await seek(90);
+  await firefox.press("Shift", "ArrowRight");
+  await isAt(95);
+  for (let i = 0; i < 2; i++) await firefox.press("Shift", "ArrowLeft");
+  await isAt(85);
+  await selects("1:2", "1:35", "12 s");
+  await firefox.press("Escape");
   // P plays what was typed as either end.
   for (const [index, text, ...times] of [
     [0, "1:27", "1:27", "1:35", "8 s"],

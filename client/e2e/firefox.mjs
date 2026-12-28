@@ -10,6 +10,8 @@ const TIMEOUT = 5000;
 const KEYS = {
   Alt: "\uE00A",
   ArrowDown: "\uE015",
+  ArrowLeft: "\uE012",
+  ArrowRight: "\uE014",
   ArrowUp: "\uE013",
   Control: "\uE009",
   Enter: "\uE007",
