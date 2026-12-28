@@ -39,7 +39,7 @@ You only need to configure the key once. Keep it private.
 1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on and then repeats them.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag, and plays the clip when you let go.
 3. Click **Clip**. The video then goes on from where you were. If you changed your mind, click the scissors again instead.
-4. The number on the scissors tells how many clips are being made. When it turns into a ✓, the link is copied for you: just paste it.
+4. The number on the scissors tells how many clips are being made. A notification tells you when the link has been copied: just paste it.
 
 YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or go to another part of the video. There are also shortcuts to choose the times:
 
@@ -52,7 +52,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 
 You can also type a time, such as 1:23 or 1:23.5.
 
-To see your clips, rest the pointer on the scissors for a moment. The list starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If the scissors show a red **!**, a clip could not be made, and the list says why.
+To see your clips, rest the pointer on the scissors for a moment. The list starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. The scissors show a ✓ when all clips are done, or a red **!** if one could not be made. The list says why.
 
 While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be in the list once it is finished. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 

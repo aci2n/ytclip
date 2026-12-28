@@ -32,7 +32,7 @@ The preview is YouTube's own player, so its controls play and pause it. Playing 
 
 CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there.
 
-Everything about the clips is on the button, so nothing covers the video unless the user asks for it. A badge counts the clips being made. Then it shows that they are done or that one has failed, until the list was open, because YouTube hides its controls while a video plays and the user could miss it.
+Everything about the clips is on the button, so nothing covers the video unless the user asks for it. A badge counts the clips being made. Then it shows that they are done or that one has failed, until the list was open. YouTube hides its controls while a video plays, and the user can be in another window by then, so there is also a native notification.
 
 The list is a popover, so the browser puts it on top of everything, also in fullscreen, and closes it with Escape or a click somewhere else. Firefox cannot open one on hover by itself yet (the `interestfor` attribute), so a timer does. The list is the button's only tooltip, because the browser would show a `title` as well. It must not get in the way of the trimmer: it stays closed after a click and for a pointer that arrives while the trimmer is open. The finished clips are loaded whenever it opens, but not without a key, because pointing at something must not open a dialog.
 

@@ -122,9 +122,11 @@ function createClips(button, trimmer) {
     const row = add(clip, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
     mark();
+    GM_notification({ title: "Clip failed", text: message });
   }
 
-  // Show how a clip is made and copy its link.
+  // Show how a clip is made and copy its link. By then, the user can be doing
+  // something else.
   async function follow(id, clip) {
     const progress = element("progress", { max: 100 });
     const row = add(clip, progress);
@@ -133,6 +135,7 @@ function createClips(button, trimmer) {
     try {
       const done = await ClipServer.finish(id, (n) => (progress.value = n));
       GM_setClipboard(ClipServer.link(done));
+      GM_notification({ title: "Link copied", text: name(clip) });
       finished.prepend(withLink(done));
       news = true;
     } catch ({ message }) {

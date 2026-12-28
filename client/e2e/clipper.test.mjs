@@ -262,6 +262,8 @@ test("the trimmer clips the current moment and copies the link", async () => {
   complete("clip1");
   await marks("✓");
   assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/clip1`]);
+  const notified = await firefox.run(() => notified);
+  assert.deepEqual(notified, [["Link copied", "Example video"]]);
   assert.deepEqual(firefox.errors, []);
 });
 
@@ -564,6 +566,8 @@ test("the button counts the clips being made and shows results", async () => {
   const error = "The clip took too long";
   Object.assign(jobs[1], { state: "failed", error });
   await marks("!");
+  const failure = await firefox.run(() => notified.at(-1));
+  assert.deepEqual(failure, ["Clip failed", error]);
   complete("clip3");
   await firefox.wait(() => copied.length === 2);
   await marks("!");
