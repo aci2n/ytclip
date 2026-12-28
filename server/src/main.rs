@@ -6,6 +6,7 @@ mod cookies;
 mod downloads;
 mod failure;
 mod invites;
+mod jobs;
 mod lookup;
 mod media;
 mod model;

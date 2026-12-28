@@ -1,0 +1,228 @@
+//! Lets the devices of an account submit, list and delete its clips.
+use crate::{
+    api::{error, internal, read_body, too_many, ApiResult, App},
+    auth::Caller,
+    model,
+};
+use axum::{
+    extract::{Path, Query, Request, State},
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::{postgres::PgRow, Row};
+use std::time::Duration;
+use uuid::Uuid;
+
+/// Queue a clip, unless a quota or the server's capacity is reached.
+pub async fn create(State(app): State<App>, caller: Caller, request: Request) -> ApiResult {
+    let mut request: model::Request = read_body(request).await?;
+    request
+        .validate(app.config.max_clip_ms)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
+
+    // Limit admissions before they can occupy database connections.
+    let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
+    let Ok(_permit) = wait.await else {
+        return Ok(too_many(1, "submission capacity reached"));
+    };
+
+    let mut tx = app.pool.begin().await.map_err(internal)?;
+    // Serialize admissions globally: queue limits must hold across accounts.
+    sqlx::query("SELECT pg_advisory_xact_lock(789632)")
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    // The key can have been revoked while this waited.
+    caller.recheck(&mut tx).await?;
+    for outdated in [
+        "DELETE FROM submissions WHERE created_at < now() - INTERVAL '24 hours'",
+        "DELETE FROM jobs WHERE failed_at < now() - INTERVAL '7 days'",
+    ] {
+        sqlx::query(outdated)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    }
+    let usage = sqlx::query(
+        r#"
+        SELECT COUNT(*) FILTER (
+            WHERE created_at > now() - INTERVAL '1 minute'
+        ) AS recent,
+        COALESCE(SUM(duration_ms), 0)::bigint AS duration
+        FROM submissions
+        WHERE account_id = $1
+        "#,
+    )
+    .bind(caller.account)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE account_id=$1 AND state IN ('queued','running')",
+    )
+    .bind(caller.account)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let duration = request.end_ms - request.start_ms;
+    if usage.get::<i64, _>("recent") >= app.config.account_jobs_per_minute {
+        let limit = app.config.account_jobs_per_minute;
+        return Ok(too_many(
+            60,
+            &format!("Limit of {limit} clips per minute reached. Wait a minute"),
+        ));
+    }
+    if pending >= app.config.account_pending_jobs {
+        let limit = app.config.account_pending_jobs;
+        return Ok(too_many(
+            60,
+            &format!("Limit of {limit} unfinished clips reached. Wait for one to finish"),
+        ));
+    }
+    if usage.get::<i64, _>("duration") + duration > app.config.account_daily_ms {
+        let minutes = app.config.account_daily_ms / 60_000;
+        return Ok(too_many(
+            3600,
+            &format!("Limit of {minutes} clip minutes in 24 hours reached. Try again later"),
+        ));
+    }
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued','running')")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if queued >= app.config.max_pending_jobs {
+        return Ok(too_many(60, "server capacity reached"));
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,title)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        "#,
+    )
+    .bind(id)
+    .bind(&request.url)
+    .bind(request.start_ms)
+    .bind(request.end_ms)
+    .bind(&request.mode)
+    .bind(caller.account)
+    .bind(&request.title)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query("INSERT INTO submissions(id,account_id,duration_ms) VALUES ($1,$2,$3)")
+        .bind(id)
+        .bind(caller.account)
+        .bind(duration)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    app.submitted.notify_one();
+    Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response())
+}
+
+#[derive(Deserialize)]
+struct LookupRequest {
+    url: String,
+}
+
+/// Look up a video that the caller may clip soon, so that the clip starts faster.
+pub async fn prepare(State(app): State<App>, caller: Caller, request: Request) -> ApiResult {
+    let request: LookupRequest = read_body(request).await?;
+    let url = model::video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
+    if !app.lookups.prepare(caller.account, &url) {
+        return Ok(too_many(60, "too many lookups"));
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
+}
+
+fn job_json(row: &PgRow) -> serde_json::Value {
+    let id: Uuid = row.get("id");
+    let state: String = row.get("state");
+    let share_url = (state == "completed").then(|| format!("/c/{id}"));
+    json!({
+        "id": id,
+        "state": state,
+        "mode": row.get::<String, _>("mode"),
+        "phase": row.get::<String, _>("phase"),
+        "progress": row.get::<Option<f64>, _>("progress"),
+        "error": row.get::<Option<String>, _>("error"),
+        "created_at": row.get::<DateTime<Utc>, _>("created_at"),
+        "views": row.get::<Option<i64>, _>("views"),
+        "share_url": share_url,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct ListOptions {
+    limit: Option<i64>,
+}
+
+/// List the jobs and clips of the caller's account, newest first.
+pub async fn list(
+    State(app): State<App>,
+    caller: Caller,
+    Query(options): Query<ListOptions>,
+) -> ApiResult {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, state, phase, progress, error, NULL::bigint AS views,
+               mode, title, url, start_ms, end_ms, created_at
+        FROM jobs
+        WHERE account_id = $1
+        UNION ALL
+        SELECT id, 'completed'::text, 'completed'::text, 100::double precision, NULL::text, views,
+               mode, title, url, start_ms, end_ms, created_at
+        FROM clips
+        WHERE account_id = $1
+        ORDER BY created_at DESC, id
+        LIMIT $2
+        "#,
+    )
+    .bind(caller.account)
+    .bind(options.limit.unwrap_or(20).clamp(1, 100))
+    .fetch_all(&app.pool)
+    .await
+    .map_err(internal)?;
+    let jobs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let mut job = job_json(row);
+            job["title"] = json!(row.get::<Option<String>, _>("title"));
+            job["url"] = json!(row.get::<String, _>("url"));
+            job["start_ms"] = json!(row.get::<i64, _>("start_ms"));
+            job["end_ms"] = json!(row.get::<i64, _>("end_ms"));
+            job
+        })
+        .collect();
+    Ok(Json(json!({ "jobs": jobs })).into_response())
+}
+
+/// Delete a clip, or cancel it: the worker stops when a running job disappears.
+/// Quotas still count it.
+pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> ApiResult {
+    let mut deleted = 0;
+    // In this order, because finishing a job replaces it with a clip.
+    for query in [
+        "DELETE FROM jobs WHERE id = $1 AND account_id = $2",
+        "DELETE FROM clips WHERE id = $1 AND account_id = $2",
+    ] {
+        deleted += sqlx::query(query)
+            .bind(id)
+            .bind(caller.account)
+            .execute(&app.pool)
+            .await
+            .map_err(internal)?
+            .rows_affected();
+    }
+    if deleted == 0 {
+        return Err(error(StatusCode::NOT_FOUND, "job not found"));
+    }
+    Ok(Json(json!({ "id": id })).into_response())
+}
