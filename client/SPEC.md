@@ -1,6 +1,6 @@
 # What the clipper does
 
-This describes everything that users see. The [client guide](README.md) explains how it is built, and [spec.txt](../spec.txt) covers the server, accounts and limits.
+This describes the features of the clipper. The [client guide](README.md) explains how it is built, and [spec.txt](../spec.txt) covers the server, accounts and limits.
 
 Principles: little on the screen, few concepts, native elements, and instant reactions. Playback, the focus and all other keys stay with YouTube.
 
@@ -8,21 +8,21 @@ Principles: little on the screen, few concepts, native elements, and instant rea
 
 - One button in the player's control bar opens and closes the clipper. Without a control bar, as on Shorts, it is in the corner of the window.
 - A badge counts the clips being made. After the last one, it shows **✓**, or **!** if any failed, until the clipper opens. Clips that end while the clipper is open leave no mark.
-- During ads and on livestreams it is disabled, and its tooltip says why.
+- During ads and on livestreams it is disabled, and its tooltip says why. An open clipper is dimmed too, and so it is while the server is asked for a clip. **X** and **Esc** still close it.
 
 ## Clipper
 
 - It opens above the scissors, or in the corner of the window while these are out of view. It also works in fullscreen, and the Tab key reaches it from the scissors.
-- It starts with 30 seconds: 20 before the current moment and 10 after it, or the first or last 30 of the video near its ends.
+- It starts with 30 seconds: 20 before the current moment and 10 after it, or the first or last 30 of the video near its ends. Shorter videos are selected whole.
 - From top to bottom, it has the list of clips, the reason if the server refused a clip, the bar, and a row with both times, ▶ with the length, **Clip** and **Cancel**.
 - The scissors, **Cancel**, **X**, **Esc**, a click outside the player and the clipper, and another video close it. The video stays where it is, playing or paused.
 
 ## Choosing the times
 
 - A clip has 1 to 120 seconds.
-- **Bar:** it shows 150 seconds around the selection and the playback position. A click or drag on it seeks. The handles at both ends move by whole seconds and stop at each other, at the longest clip and at the edge of the bar, which moves on when they are dropped there.
-- **Fields:** they accept times such as 83, 1:23 or 1:23.5. **Enter** or leaving the field applies them.
-- **Shortcuts:** see below. For these and typed times, the other end follows if the clip would be too short or too long.
+- **Bar:** it shows 150 seconds around the selection, and a line at the playback position. A click or drag on it seeks. The handles at both ends move by whole seconds and stop at each other, at the longest clip and at the edge of the bar, which moves on when they are dropped there.
+- **Fields:** they accept times such as 83, 1:23 or 1:23.5. **Enter** or leaving the field applies them, and anything else becomes the previous time again.
+- **Shortcuts:** see below. After **S**, **E** and typed times, the other end follows if the clip would be too short or too long. The arrow keys stop there.
 
 | Key | Anywhere on the page | In a time field |
 |---|---|---|
@@ -40,7 +40,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 - While the clipper is open, the video pauses when it reaches the end of the clip, or just before its own end, where YouTube would play the next one. The user can play on from there or seek anywhere.
 - ▶ plays the clip from its start.
 - Dragging pauses the video and shows the frame at each time.
-- After a change, the video goes to the new start or end. If it was playing, it goes on from the start, or from 3 seconds before the new end.
+- After a change, the video goes to the new start or end. If it was playing, or had paused at the end of the clip, it goes on from the start, or from 3 seconds before the new end.
 
 ## Making a clip
 
