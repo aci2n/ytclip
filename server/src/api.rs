@@ -46,7 +46,7 @@ pub fn internal(e: sqlx::Error) -> ApiError {
     tracing::error!(error=%e, "database operation failed");
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "database operation failed",
+        "The server could not complete the request",
     )
 }
 
@@ -68,7 +68,7 @@ async fn limit_requests(
     next: axum::middleware::Next,
 ) -> Response {
     let Ok(_permit) = app.requests.try_acquire() else {
-        let (status, body) = error(StatusCode::SERVICE_UNAVAILABLE, "server is busy");
+        let (status, body) = error(StatusCode::SERVICE_UNAVAILABLE, "The server is busy");
         return (status, [("retry-after", "1")], body).into_response();
     };
     next.run(request).await

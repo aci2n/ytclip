@@ -97,7 +97,10 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     // Limit admissions before they can occupy database connections.
     let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
     let Ok(_permit) = wait.await else {
-        return Ok(too_many(1, "submission capacity reached"));
+        return Ok(too_many(
+            1,
+            "Too many clips are being submitted. Try again in a moment",
+        ));
     };
 
     let mut tx = app.pool.begin().await.map_err(internal)?;
@@ -166,7 +169,10 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
             .await
             .map_err(internal)?;
     if queued >= app.config.max_pending_jobs {
-        return Ok(too_many(60, "server capacity reached"));
+        return Ok(too_many(
+            60,
+            "Too many clips are waiting on the server. Try again later",
+        ));
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -291,7 +297,7 @@ pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .rows_affected();
     }
     if deleted == 0 {
-        return Err(error(StatusCode::NOT_FOUND, "job not found"));
+        return Err(error(StatusCode::NOT_FOUND, "The clip was already deleted"));
     }
     Ok(Json(json!({ "id": id })).into_response())
 }
