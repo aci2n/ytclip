@@ -210,12 +210,13 @@ pub fn router(app: App) -> Router {
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
             }),
         )
-        // Everything under /c is public, and everything under /api needs a key.
+        // Share pages and the invite guide are public. Invite enrollment uses
+        // an invite code; the clip API uses an API key.
         .route("/c/{id}", get(share::page))
         .route("/c/{id}/image.jpg", get(share::image))
         .route("/c/{id}/{file}", get(share::clip))
         .route("/invite", get(invites::page))
-        .route("/invite/redeem", post(invites::redeem))
+        .route("/api/invites/redeem", post(invites::redeem))
         .route("/api/jobs", get(list).post(create))
         .route("/api/jobs/{id}", axum::routing::delete(delete))
         .route("/api/lookups", post(prepare))

@@ -60,15 +60,15 @@ Requirements:
 - keys can also be manually issued/revoked by the server admin CLI: `ytclip key issue NAME`, `ytclip key list` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
 - initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed, cancelled and deleted jobs still count toward submission/duration quotas. Name the reached quota in the response.
-- authenticate before reading request bodies, and limit bodies to 16 KiB and 10 seconds. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
+- authenticate API-key requests before reading their bodies; invite enrollment authenticates with the code in the request body. Limit bodies to 16 KiB and 10 seconds. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
 - limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
 - global configurable defaults: 100 pending jobs, 10 GB of stored clips, 16 concurrent public downloads, at most half of them for one clip.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
 - do not expose API-key information on share pages. Set no-referrer on responses. Keep credentials in userscript storage/native settings dialogs, outside YouTube's page DOM.
 
 ## API and media
-- everything under /c is public; everything under /api requires an API key.
-- GET /invite serves an embedded HTML installation guide. POST /invite/redeem accepts an invite code and returns an API key only once (201), or 404 for invalid codes and 410 for expired, revoked or redeemed codes. Both routes are outside /api and inherit the request limits and no-store/no-referrer headers.
+- everything under /c is public; all endpoints under /api require an API key except /api/invites, whose endpoints require an invite code.
+- GET /invite serves an embedded HTML installation guide. POST /api/invites/redeem accepts an invite code and returns an API key only once (201), or 404 for invalid codes and 410 for expired, revoked or redeemed codes. The guide is public and redemption is authorized by the invite code. Both routes inherit the request limits and no-store/no-referrer headers.
 - POST /api/jobs accepts URL, integer start_ms/end_ms, mode (`video`/`audio`), and an optional title. Return HTTP 202 with the UUID.
 - POST /api/lookups accepts a URL and looks the video up in advance, so that a clip of it starts faster. Return HTTP 202, or 429 beyond 60 per key and hour (configurable) or while another lookup is unfinished. Clips work without it.
 - GET /api/jobs lists the jobs and clips of the caller's API key, newest first, including the optional client-supplied title and the source URL.

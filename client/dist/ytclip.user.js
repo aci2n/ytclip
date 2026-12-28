@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.6.2
+// @version      0.6.3
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -139,7 +139,7 @@ async function redeemInvite(origin, code) {
   const key = await new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
       method: "POST",
-      url: origin + "/invite/redeem",
+      url: origin + "/api/invites/redeem",
       headers: { "Content-Type": "application/json" },
       data: JSON.stringify({ code }),
       anonymous: true,

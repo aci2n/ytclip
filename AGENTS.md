@@ -8,7 +8,7 @@ Keep browser tests few and fast: make test-browser runs the userscript in headle
 Commit cohesive, verified changes atomically. Obtain independent subagent reviews after every three implementation steps and address findings.
 Never log database passwords or introduce authentication without a requirement.
 Creation now requires issued API keys with per-key quotas (user-approved clarification).
-Everything under /c is public and shareable through UUID v4 URLs; everything under /api requires an API key. Share pages show the source video; never expose key details under /c.
+Everything under /c is public and shareable through UUID v4 URLs; all endpoints under /api require an API key except /api/invites, whose endpoints require an invite code. The /invite guide is public. Share pages show the source video; never expose key details under /c.
 HTTP byte-range support must retain bounded chunk reads and hold concurrency permits until response-body drop.
 
 Construct the userscript UI with DOM APIs (`createElement`, `append`, `textContent`). YouTube enforces Trusted Types and rejects HTML injection sinks such as `innerHTML`.

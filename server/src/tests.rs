@@ -619,7 +619,7 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
         .unwrap()
         .contains("ytclip-invite-activate"));
     let redeem = |code: &str| {
-        Request::post("/invite/redeem")
+        Request::post("/api/invites/redeem")
             .header("content-type", "application/json")
             .body(Body::from(serde_json::json!({ "code": code }).to_string()))
             .unwrap()
@@ -638,6 +638,20 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
             .get("key")
             .is_none());
     }
+    // The invite code authorizes enrollment, but it cannot authenticate a clip API request.
+    let list_with_invite = Request::get("/api/jobs")
+        .header("authorization", format!("Bearer {code}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(list_with_invite)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
     let (first, second) = tokio::join!(
         router.clone().oneshot(redeem(&code)),
         router.clone().oneshot(redeem(&code)),
@@ -656,6 +670,8 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     let token = body["key"].as_str().unwrap();
     assert!(auth::valid_token(token));
     assert_ne!(token, code);
+    let redeem_with_key = router.clone().oneshot(redeem(token)).await.unwrap();
+    assert_eq!(redeem_with_key.status(), StatusCode::NOT_FOUND);
     let stored: (String, String, String) = sqlx::query_as(
         "SELECT invites.digest, api_keys.digest, api_keys.name FROM invites
          JOIN api_keys ON key_id=api_keys.id WHERE invites.id=$1 AND redeemed_at IS NOT NULL",

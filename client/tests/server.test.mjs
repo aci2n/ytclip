@@ -218,7 +218,7 @@ test("redeeming an invite configures its server without sending the old key", as
   await redeemInvite("https://clips.example", code);
   const [request] = requests;
   assert.equal(request.method, "POST");
-  assert.equal(request.url, "https://clips.example/invite/redeem");
+  assert.equal(request.url, "https://clips.example/api/invites/redeem");
   assert.equal(request.headers.Authorization, undefined);
   assert.deepEqual(JSON.parse(request.data), { code });
   assert.equal(getServer(), "https://clips.example");

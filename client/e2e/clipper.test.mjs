@@ -41,7 +41,7 @@ const server = createServer(async (request, response) => {
       : "";
     return response.end(invitePage.replace("</body>", injected + "</body>"));
   }
-  if (method === "POST" && url === "/invite/redeem") {
+  if (method === "POST" && url === "/api/invites/redeem") {
     let body = "";
     for await (const chunk of request) body += chunk;
     requests.push({
@@ -875,7 +875,7 @@ test("a refused clip stays selected with the reason", async () => {
 });
 
 test("the invite guide detects installation and activates only on a real click", async () => {
-  const redeemed = () => requests.filter(({ url }) => url === "/invite/redeem");
+  const redeemed = () => requests.filter(({ url }) => url === "/api/invites/redeem");
   scriptInstalled = false;
   inviteRefusal = "";
   await firefox.open(`${origin}/invite#${inviteCode}`);
@@ -907,7 +907,7 @@ test("the invite guide detects installation and activates only on a real click",
   await firefox.wait(() => !document.querySelector("#ytclip-invite-success").hidden);
   assert.deepEqual(redeemed(), Array.from({ length: 2 }, () => ({
     method: "POST",
-    url: "/invite/redeem",
+    url: "/api/invites/redeem",
     key: undefined,
     body: { code: inviteCode },
   })));

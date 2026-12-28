@@ -46,7 +46,7 @@ async function redeemInvite(origin, code) {
   const key = await new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
       method: "POST",
-      url: origin + "/invite/redeem",
+      url: origin + "/api/invites/redeem",
       headers: { "Content-Type": "application/json" },
       data: JSON.stringify({ code }),
       anonymous: true,

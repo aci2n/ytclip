@@ -49,7 +49,7 @@ make run RUN_ARGS='invite revoke INVITE_UUID'
 
 The default validity period is seven days. `--expires-in` accepts 1–365 days. To issue a link on the deployed server, use `make invite-issue NAME=alice` (and optionally `HOST=...`). Send the displayed link to the recipient. Its code is only displayed once and only its SHA-256 digest is stored.
 
-The guide at `/invite` detects ytclip and explains installation. On activation, the userscript sends the code from the URL fragment to `/invite/redeem` and stores the returned API key and server origin in its private storage. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired.
+The guide at `/invite` detects ytclip and explains installation. On activation, the userscript sends the code from the URL fragment to `/api/invites/redeem` and stores the returned API key and server origin in its private storage. The fragment is retained during installation and removed from the current history entry after activation. Treat invitations as credentials until used or expired. Use userscript version 0.6.3 or newer with the server that provides this redemption endpoint. Deploy both together. Previously issued keys and invitation links remain valid.
 
 Redemption creates a named API key and marks the invite redeemed in one transaction. `invite list` reports the invite status and the resulting key ID. Use `key revoke` for a redeemed invitation's API key. If redemption succeeds but the recipient loses the response or cannot save the key, revoke that key and issue a fresh invitation.
 
@@ -57,7 +57,7 @@ The invite guide is embedded from `templates/invite.html`; no template engine is
 
 ## HTTP API
 
-Everything under `/c` is public; everything under `/api` requires an API key.
+Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites`, whose endpoints require an invite code.
 
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id`.
 - `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after `KEY_LOOKUPS_PER_HOUR` or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
@@ -67,7 +67,7 @@ Everything under `/c` is public; everything under `/api` requires an API key.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /invite`: public installation guide for invite recipients. It does not consume an invitation.
-- `POST /invite/redeem`: JSON `{ "code": "INVITE_CODE" }`. Returns `201` with `{ "key": "API_KEY" }` only once; `404` for invalid or unknown codes, `410` for redeemed, revoked or expired invites. The code authorizes this operation, independent of API keys.
+- `POST /api/invites/redeem`: JSON `{ "code": "INVITE_CODE" }`. Returns `201` with `{ "key": "API_KEY" }` only once; `404` for invalid or unknown codes, `410` for redeemed, revoked or expired invites. The code authorizes this operation, independent of API keys.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.
 
 Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or unfinished clips, or deleting another key's job; `408` or `413` for slow or large request bodies; `429` for creation quota/capacity limits or full download slots; `503` when 64 requests are already being handled. Quota messages name the limit that was reached, and all these responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; raw errors appear only in the logs.
