@@ -67,7 +67,7 @@ async fn monitor(
 }
 
 /// Everything yt-dlp needs to download one section of a video that was looked up.
-fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -> Vec<String> {
+fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
     // YouTube reports whole seconds.
     let mut filter = format!("duration >= {} & !is_live", job.end.floor());
     if authenticated {
@@ -101,12 +101,9 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
         // Quiet mode, implied by --print, would also hide FFmpeg's errors.
         "--no-quiet",
         "--no-progress",
+        // YouTube throttles long plain requests. FFmpeg 8.1 and later can split them.
         "--downloader-args",
-        if split_requests {
-            "ffmpeg_i:-rw_timeout 20000000 -threads 2 -request_size 10M"
-        } else {
-            "ffmpeg_i:-rw_timeout 20000000 -threads 2"
-        },
+        "ffmpeg_i:-rw_timeout 20000000 -threads 2 -request_size 10M",
         "--downloader-args",
         &output_arguments,
         "--download-sections",
@@ -149,8 +146,7 @@ async fn download(
     progress: &watch::Sender<Option<f64>>,
 ) -> Result<String, Failure> {
     cookies::write_private(&dir.join(INFO_FILE), &info.json).await?;
-    let split_requests = media::supports_request_size().await;
-    let args = arguments(job, limit, info.authenticated, split_requests);
+    let args = arguments(job, limit, info.authenticated);
     let download = Download {
         seconds: job.end - job.start,
         progress,

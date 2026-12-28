@@ -12,17 +12,16 @@ fn arguments_keep_safety_filters() {
         end: 50.5,
         format: Format::find("video").unwrap(),
     };
-    let arguments = |authenticated, split| arguments(&job, 1000, authenticated, split).join(" ");
-    let anonymous = arguments(false, false);
+    let arguments = |authenticated| arguments(&job, 1000, authenticated).join(" ");
+    let anonymous = arguments(false);
     assert!(anonymous.starts_with("--ignore-config "));
     assert!(anonymous.contains("*42.817-50.5"));
     assert!(anonymous.contains("duration >= 50 & !is_live"));
     assert!(anonymous.ends_with("--load-info-json info.json"));
-    assert!(!anonymous.contains("-request_size"));
-    let authenticated = arguments(true, true);
+    assert!(anonymous.contains("-threads 2 -request_size 10M"));
+    let authenticated = arguments(true);
     assert!(authenticated.contains("& availability = public"));
     assert!(!authenticated.contains("--cookies"));
-    assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
 #[tokio::test]

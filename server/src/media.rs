@@ -64,15 +64,6 @@ impl Format {
     }
 }
 
-/// YouTube throttles long plain requests, which FFmpeg 8.1 and later can split.
-pub async fn supports_request_size() -> bool {
-    tokio::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-h", "protocol=http"])
-        .output()
-        .await
-        .is_ok_and(|help| String::from_utf8_lossy(&help.stdout).contains("-request_size"))
-}
-
 pub async fn probe(path: &Path, limit: u64) -> Result<serde_json::Value, Failure> {
     let args = [
         "-v".into(),
