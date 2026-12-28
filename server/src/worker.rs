@@ -299,7 +299,7 @@ async fn run_inner(
         r#"
         UPDATE jobs
         SET state = 'failed',
-            error = 'server restarted during processing',
+            error = 'The server restarted while making this clip. Try again',
             failed_at = now()
         WHERE state = 'running'
         "#,
