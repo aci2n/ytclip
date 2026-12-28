@@ -219,9 +219,12 @@ function createTrimmer(clips, ...buttons) {
   }
 
   // The video's events come only about four times a second, so look at every
-  // frame.
+  // frame. Tabs in the background have none, where those events have to do.
   function draw() {
-    if (YouTube.video() && !YouTube.adPlaying()) place("--now", playhead());
+    if (YouTube.video() && !YouTube.adPlaying()) {
+      update();
+      place("--now", playhead());
+    }
     frame = requestAnimationFrame(draw);
   }
 
@@ -244,7 +247,7 @@ function createTrimmer(clips, ...buttons) {
   // Follow the playback position, and start over at the end of the clip.
   function update(event) {
     if (!selection) return;
-    const { currentTime, seeking, paused, playbackRate } = YouTube.video();
+    const { currentTime, seeking, paused } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
     const { start, end, duration, position, resume } = selection;
     selection.position = currentTime;
@@ -262,11 +265,7 @@ function createTrimmer(clips, ...buttons) {
     }
     const last = Math.min(end, duration - MARGIN);
     // The user can still go past the end, to look for another one.
-    if (paused || position > last) return;
-    const left = (last - currentTime) / playbackRate;
-    if (left < 0) jump(start);
-    // The next event can be a quarter of a second away, which is too late.
-    else if (left < 0.3) setTimeout(update, left * 1000 + 5);
+    if (!paused && position <= last && currentTime > last) jump(start);
   }
 
   function close() {
