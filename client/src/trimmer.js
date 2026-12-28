@@ -186,11 +186,9 @@ function createTrimmer(above, buttons) {
     render();
   }
 
-  // Follow the page and the video.
+  // Follow the video.
   function update(event) {
-    if (!selection) return;
-    if (currentPage() !== selection.page) return close();
-    if (!preview.matches()) return;
+    if (!preview?.matches()) return;
     preview.update(event);
     place("--now", preview.playhead());
   }

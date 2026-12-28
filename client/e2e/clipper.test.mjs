@@ -745,8 +745,16 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await firefox.press("x");
   await firefox.press("x");
   await marks("1");
+  // Another clip fails, which the user sees.
+  const reason = "Too many clips";
+  refusal = JSON.stringify({ error: reason });
+  await firefox.press("x");
+  await pressAtOnce("x", "Escape");
+  await firefox.wait(() => notified.length);
   await firefox.press("x");
   await selects("0:11", "0:41", "30 s");
+  const clip = "Example video0:11–0:41";
+  await lists(`${clip} 42%`, clip + reason);
   // Leave a time half typed, which has no effect afterwards.
   await firefox.click(await find("#ytclip-times input"));
   await firefox.type("5");
@@ -757,6 +765,8 @@ test("another video closes the trimmer but keeps the clips", async () => {
   await selects();
   await firefox.click(await find("#search"));
   await marks("1");
+  await clickButton();
+  await lists(`${clip} 42%`);
   assert.deepEqual(firefox.errors, []);
   await firefox.run(() => {
     history.pushState(null, "", "/");

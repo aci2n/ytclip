@@ -1040,11 +1040,9 @@ function createTrimmer(above, buttons) {
     render();
   }
 
-  // Follow the page and the video.
+  // Follow the video.
   function update(event) {
-    if (!selection) return;
-    if (currentPage() !== selection.page) return close();
-    if (!preview.matches()) return;
+    if (!preview?.matches()) return;
     preview.update(event);
     place("--now", preview.playhead());
   }
@@ -1361,13 +1359,20 @@ function setupApp() {
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
     for (const part of trimmer.node.children) part.inert = button.disabled;
+    follow(event);
+  }
+
+  // The trimmer belongs to one video, and closes when the user leaves that.
+  function follow(event) {
+    const { selection } = trimmer;
+    if (selection && selection.page !== currentPage()) close();
     trimmer.update(event);
   }
 
   // The video's events come only about four times a second, so look at every
   // frame. Tabs in the background have none, where those events have to do.
   function everyFrame() {
-    trimmer.update();
+    follow();
     clips.fit();
     if (trimmer.selection) frame = requestAnimationFrame(everyFrame);
   }
