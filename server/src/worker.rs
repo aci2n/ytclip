@@ -55,7 +55,7 @@ async fn monitor(
                 .rows_affected()
                 > 0
         } else {
-            sqlx::query_scalar("SELECT EXISTS (SELECT FROM jobs WHERE id=$1)")
+            sqlx::query_scalar("SELECT EXISTS (SELECT FROM jobs WHERE id = $1)")
                 .bind(id)
                 .fetch_one(pool)
                 .await?
