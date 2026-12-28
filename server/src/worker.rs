@@ -5,7 +5,7 @@ use crate::{
     lookup::{Info, Lookups},
     media::{self, Format},
     storage::{self, Clip},
-    subprocess::{self, Download, Status},
+    subprocess::{self, Download},
 };
 use sqlx::{postgres::PgRow, PgPool, Row};
 use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
@@ -35,28 +35,27 @@ impl From<PgRow> for Job {
     }
 }
 
-/// Store the status of a running job as it changes. This never returns
+/// Store the progress of a running job as it changes. This never returns
 /// successfully: it fails when the job no longer exists.
 async fn monitor(
     pool: &PgPool,
     id: Uuid,
-    mut status: watch::Receiver<Status>,
+    mut progress: watch::Receiver<Option<f64>>,
 ) -> Result<Infallible, Failure> {
     let mut interval = tokio::time::interval(Duration::from_secs(1));
     loop {
         interval.tick().await;
-        let exists = if status.has_changed().unwrap_or(false) {
-            let Status { phase, progress } = *status.borrow_and_update();
-            sqlx::query("UPDATE jobs SET phase=$2, progress=$3 WHERE id=$1 AND state='running'")
+        let exists = if progress.has_changed().unwrap_or(false) {
+            let progress = *progress.borrow_and_update();
+            sqlx::query("UPDATE jobs SET progress = $2 WHERE id = $1 AND state = 'running'")
                 .bind(id)
-                .bind(phase)
                 .bind(progress)
                 .execute(pool)
                 .await?
                 .rows_affected()
                 > 0
         } else {
-            sqlx::query_scalar("SELECT EXISTS (SELECT FROM jobs WHERE id=$1)")
+            sqlx::query_scalar("SELECT EXISTS (SELECT FROM jobs WHERE id = $1)")
                 .bind(id)
                 .fetch_one(pool)
                 .await?
@@ -68,7 +67,7 @@ async fn monitor(
 }
 
 /// Everything yt-dlp needs to download one section of a video that was looked up.
-fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -> Vec<String> {
+fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
     // YouTube reports whole seconds.
     let mut filter = format!("duration >= {} & !is_live", job.end.floor());
     if authenticated {
@@ -93,7 +92,7 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
         "http:exp=1:8",
         "--color",
         "never",
-        // Validate before downloading and announce entry into the download phase.
+        // Validate before downloading and report the video's duration.
         "--match-filters",
         &filter,
         "--print",
@@ -102,12 +101,9 @@ fn arguments(job: &Job, limit: u64, authenticated: bool, split_requests: bool) -
         // Quiet mode, implied by --print, would also hide FFmpeg's errors.
         "--no-quiet",
         "--no-progress",
+        // YouTube throttles long plain requests. FFmpeg 8.1 and later can split them.
         "--downloader-args",
-        if split_requests {
-            "ffmpeg_i:-rw_timeout 20000000 -threads 2 -request_size 10M"
-        } else {
-            "ffmpeg_i:-rw_timeout 20000000 -threads 2"
-        },
+        "ffmpeg_i:-rw_timeout 20000000 -threads 2 -request_size 10M",
         "--downloader-args",
         &output_arguments,
         "--download-sections",
@@ -147,14 +143,13 @@ async fn download(
     downloader: &str,
     limit: u64,
     info: &Info,
-    status: &watch::Sender<Status>,
+    progress: &watch::Sender<Option<f64>>,
 ) -> Result<String, Failure> {
     cookies::write_private(&dir.join(INFO_FILE), &info.json).await?;
-    let split_requests = media::supports_request_size().await;
-    let args = arguments(job, limit, info.authenticated, split_requests);
+    let args = arguments(job, limit, info.authenticated);
     let download = Download {
         seconds: job.end - job.start,
-        status,
+        progress,
     };
     let download = Some(download);
     let output =
@@ -174,31 +169,31 @@ async fn create(
     downloader: &str,
     config: &Config,
     lookups: &Lookups,
-    status: &watch::Sender<Status>,
+    progress: &watch::Sender<Option<f64>>,
 ) -> Result<Clip, Failure> {
     let limit = config.clip_bytes;
     let seconds = job.end - job.start;
     let reported = match lookups.saved(&job.url).await {
-        Some(info) => match download(job, dir, downloader, limit, &info, status).await {
+        Some(info) => match download(job, dir, downloader, limit, &info, progress).await {
             Ok(reported) => reported,
             // The addresses may have stopped working, or a live stream ended.
             Err(failure) => {
                 tracing::warn!(job_id = %job.id, detail = failure.detail, "retrying");
                 tokio::fs::remove_dir_all(dir).await?;
                 tokio::fs::create_dir(dir).await?;
-                status.send_replace(Status::phase("extracting"));
+                progress.send_replace(None);
                 let info = lookups.fresh(&job.url).await?;
-                download(job, dir, downloader, limit, &info, status).await?
+                download(job, dir, downloader, limit, &info, progress).await?
             }
         },
         None => {
             let info = lookups.fresh(&job.url).await?;
-            download(job, dir, downloader, limit, &info, status).await?
+            download(job, dir, downloader, limit, &info, progress).await?
         }
     };
     let path = dir.join(job.format.source_file);
     check_size(&path, limit).await?;
-    status.send_replace(Status::phase("verifying"));
+    progress.send_replace(None);
     let path = media::trim(&path, job.format, seconds, limit).await?;
     check_size(&path, limit).await?;
     let probe = media::probe(&path, limit).await?;
@@ -240,7 +235,7 @@ async fn next_job(pool: &PgPool) -> Result<Option<Job>, sqlx::Error> {
             WHERE accounts.id = next.account_id
         )
         UPDATE jobs
-        SET state = 'running', phase = 'extracting'
+        SET state = 'running'
         FROM next
         WHERE jobs.id = next.id
         RETURNING jobs.*
@@ -260,16 +255,12 @@ async fn process(
     lookups: &Lookups,
 ) -> Result<(), Failure> {
     tokio::fs::create_dir(dir).await?;
-    let (status, updates) = watch::channel(Status::phase("extracting"));
+    let (progress, updates) = watch::channel(None);
     // Dropping the unfinished branch also kills its subprocesses.
     let clip = tokio::select! {
-        clip = create(job, dir, downloader, config, lookups, &status) => clip?,
+        clip = create(job, dir, downloader, config, lookups, &progress) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
-    sqlx::query("UPDATE jobs SET phase='storing' WHERE id=$1")
-        .bind(job.id)
-        .execute(pool)
-        .await?;
     storage::publish(pool, job.id, &clip, config.storage_bytes).await
 }
 
@@ -308,8 +299,7 @@ async fn run_inner(
         r#"
         UPDATE jobs
         SET state = 'failed',
-            phase = 'failed',
-            error = 'server restarted during processing',
+            error = 'The server restarted while making this clip. Try again',
             failed_at = now()
         WHERE state = 'running'
         "#,
@@ -367,7 +357,6 @@ pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<
         r#"
         UPDATE jobs
         SET state = 'failed',
-            phase = 'failed',
             error = $2,
             failed_at = now()
         WHERE id = $1 AND state = 'running'

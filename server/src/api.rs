@@ -105,7 +105,6 @@ fn job_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "id": id,
         "state": state,
         "mode": row.get::<String, _>("mode"),
-        "phase": row.get::<String, _>("phase"),
         "progress": row.get::<Option<f64>, _>("progress"),
         "error": row.get::<Option<String>, _>("error"),
         "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
@@ -127,12 +126,12 @@ async fn list(
 ) -> ApiResult {
     let rows = sqlx::query(
         r#"
-        SELECT id, state, phase, progress, error, NULL::bigint AS views,
+        SELECT id, state, progress, error, NULL::bigint AS views,
                mode, title, url, start_ms, end_ms, created_at
         FROM jobs
         WHERE account_id = $1
         UNION ALL
-        SELECT id, 'completed'::text, 'completed'::text, 100::double precision, NULL::text, views,
+        SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
                mode, title, url, start_ms, end_ms, created_at
         FROM clips
         WHERE account_id = $1

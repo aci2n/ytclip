@@ -12,17 +12,16 @@ fn arguments_keep_safety_filters() {
         end: 50.5,
         format: Format::find("video").unwrap(),
     };
-    let arguments = |authenticated, split| arguments(&job, 1000, authenticated, split).join(" ");
-    let anonymous = arguments(false, false);
+    let arguments = |authenticated| arguments(&job, 1000, authenticated).join(" ");
+    let anonymous = arguments(false);
     assert!(anonymous.starts_with("--ignore-config "));
     assert!(anonymous.contains("*42.817-50.5"));
     assert!(anonymous.contains("duration >= 50 & !is_live"));
     assert!(anonymous.ends_with("--load-info-json info.json"));
-    assert!(!anonymous.contains("-request_size"));
-    let authenticated = arguments(true, true);
+    assert!(anonymous.contains("-threads 2 -request_size 10M"));
+    let authenticated = arguments(true);
     assert!(authenticated.contains("& availability = public"));
     assert!(!authenticated.contains("--cookies"));
-    assert!(authenticated.contains("-threads 2 -request_size 10M"));
 }
 
 #[tokio::test]
@@ -139,8 +138,8 @@ esac
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,account_id)
-        VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, mode, state, account_id)
+        VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running', $2)
         "#,
     )
     .bind(stale)
@@ -153,7 +152,7 @@ esac
     for (minute, (id, account)) in queued.iter().enumerate() {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,created_at)
+            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id, created_at)
             VALUES ($1, '', 0, 1000, 'video', $2, now() + make_interval(mins => $3))
             "#,
         )
@@ -169,7 +168,7 @@ esac
         assert_eq!(job.id, queued[expected].0);
     }
     assert!(next_job(&pool).await.unwrap().is_none());
-    sqlx::query("DELETE FROM jobs WHERE id<>$1")
+    sqlx::query("DELETE FROM jobs WHERE id <> $1")
         .bind(stale)
         .execute(&pool)
         .await
@@ -177,8 +176,8 @@ esac
     for mode in ["video", "audio"] {
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
-            VALUES ($1,'https://youtu.be/abcdefghijk', 0, 1000, $2, $3)
+            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
+            VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, $2, $3)
             "#,
         )
         .bind(Uuid::new_v4())
@@ -190,8 +189,8 @@ esac
     }
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
-        VALUES ($1,'https://youtu.be/failfailfai', 0, 1000, 'video', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
+        VALUES ($1, 'https://youtu.be/failfailfai', 0, 1000, 'video', $2)
         "#,
     )
     .bind(Uuid::new_v4())
@@ -202,8 +201,8 @@ esac
     let rejected = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
-        VALUES ($1,'https://youtu.be/rejectrejec', 0, 1000, 'video', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
+        VALUES ($1, 'https://youtu.be/rejectrejec', 0, 1000, 'video', $2)
         "#,
     )
     .bind(rejected)
@@ -214,8 +213,8 @@ esac
     let cancelled = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,created_at,account_id)
-        VALUES ($1,'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, mode, created_at, account_id)
+        VALUES ($1, 'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour', $2)
         "#,
     )
     .bind(cancelled)
@@ -235,7 +234,7 @@ esac
         lookups.saved(url).await.unwrap();
         sqlx::query(
             r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id)
+            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
             VALUES ($1, $2, 0, 1000, 'video', $3)
             "#,
         )
@@ -265,13 +264,13 @@ esac
     let outcome = tokio::time::timeout(Duration::from_secs(20), async {
         // Deleting a running job must stop its downloader and free the worker.
         loop {
-            let (phase, progress): (String, Option<f64>) =
-                sqlx::query_as("SELECT phase, progress FROM jobs WHERE id=$1")
+            let progress: Option<f64> =
+                sqlx::query_scalar("SELECT progress FROM jobs WHERE id = $1")
                     .bind(cancelled)
                     .fetch_one(&pool)
                     .await
                     .unwrap();
-            if phase == "downloading" && progress == Some(50.) {
+            if progress == Some(50.) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -279,7 +278,7 @@ esac
         let pid = tokio::fs::read_to_string(&cancelled_pid).await.unwrap();
         let process = PathBuf::from(format!("/proc/{}", pid.trim()));
         assert!(process.exists());
-        sqlx::query("DELETE FROM jobs WHERE id=$1")
+        sqlx::query("DELETE FROM jobs WHERE id = $1")
             .bind(cancelled)
             .execute(&pool)
             .await
@@ -288,22 +287,24 @@ esac
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         loop {
-            let running: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='running' AND id<>$1")
-                    .bind(stale)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
+            let running: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM jobs WHERE state = 'running' AND id <> $1",
+            )
+            .bind(stale)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
             assert!(running <= 1);
 
             let complete: i64 = sqlx::query_scalar("SELECT count(*) FROM clips")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            let failed: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state='failed'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+            let failed: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state = 'failed'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             if complete == 4 && failed == 3 {
                 break;
             }
@@ -313,7 +314,10 @@ esac
         // An idle worker starts a new job at once when told about it.
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'failfailfai',0,1,'video',$2)",
+            r#"
+            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
+            VALUES ($1, 'failfailfai', 0, 1, 'video', $2)
+            "#,
         )
         .bind(id)
         .bind(account)
@@ -323,7 +327,7 @@ esac
         submitted.notify_one();
         let failed = async {
             loop {
-                let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+                let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1")
                     .bind(id)
                     .fetch_one(&pool)
                     .await
@@ -334,14 +338,16 @@ esac
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(3), failed).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), failed)
+            .await
+            .unwrap();
     })
     .await;
     worker.abort();
     let _ = worker.await;
     tokio::fs::remove_dir_all(root).await.unwrap();
     outcome.unwrap();
-    let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id=$1")
+    let state: String = sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1")
         .bind(stale)
         .fetch_one(&pool)
         .await

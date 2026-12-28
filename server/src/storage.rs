@@ -21,8 +21,8 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
     let published = sqlx::query(
         r#"
         WITH job AS (DELETE FROM jobs WHERE id = $1 RETURNING *)
-        INSERT INTO clips(id, account_id, url, start_ms, end_ms, mode, title, created_at,
-                          bytes, thumbnail)
+        INSERT INTO clips (id, account_id, url, start_ms, end_ms, mode, title, created_at,
+                           bytes, thumbnail)
         SELECT id, account_id, url, start_ms, end_ms, mode, title, created_at, $2, $3
         FROM job
         "#,
@@ -44,7 +44,7 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
         if chunk.is_empty() {
             break;
         }
-        sqlx::query("INSERT INTO clip_chunks(clip_id,n,content) VALUES ($1,$2,$3)")
+        sqlx::query("INSERT INTO clip_chunks (clip_id, n, content) VALUES ($1, $2, $3)")
             .bind(id)
             .bind(n)
             .bind(chunk)

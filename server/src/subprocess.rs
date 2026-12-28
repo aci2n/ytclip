@@ -6,25 +6,11 @@ use tokio::{
     sync::watch,
 };
 
-#[derive(Clone, Copy)]
-pub struct Status {
-    pub phase: &'static str,
-    pub progress: Option<f64>,
-}
-
-impl Status {
-    pub fn phase(phase: &'static str) -> Self {
-        Self {
-            phase,
-            progress: None,
-        }
-    }
-}
-
 /// How to follow a yt-dlp run that downloads `seconds` of media.
 pub struct Download<'a> {
     pub seconds: f64,
-    pub status: &'a watch::Sender<Status>,
+    /// In percent, once known.
+    pub progress: &'a watch::Sender<Option<f64>>,
 }
 
 /// Videos with many audio tracks have long lists of formats.
@@ -82,12 +68,6 @@ pub async fn run(
                 if output.len() + line.len() > MAX_OUTPUT {
                     return Err(Failure::internal("downloader output too large"));
                 }
-                if let Some(download) = &download {
-                    if line.starts_with("CLIP_READY ") {
-                        // FFmpeg's progress, on the other pipe, can arrive first.
-                        download.status.send_modify(|status| status.phase = "downloading");
-                    }
-                }
                 output.push_str(&line);
                 output.push('\n');
             }
@@ -98,7 +78,7 @@ pub async fn run(
                 };
                 if let Some(download) = &download {
                     if let Some(progress) = ffmpeg_progress(&line, download.seconds) {
-                        download.status.send_modify(|status| status.progress = Some(progress));
+                        download.progress.send_replace(Some(progress));
                         continue;
                     }
                 }
@@ -304,10 +284,10 @@ mod tests {
             ),
         ] {
             let script = format!("echo 'ERROR: {error} https://example.test/secret' >&2; exit 7");
-            let (status, _) = watch::channel(Status::phase("extracting"));
+            let (progress, _) = watch::channel(None);
             let download = Download {
                 seconds: 1.,
-                status: &status,
+                progress: &progress,
             };
             let args = ["-c".into(), script];
             let failure = run("/bin/sh", &args, &dir, 100, authenticated, Some(download))
@@ -318,24 +298,6 @@ mod tests {
             assert!(!failure.detail.contains("secret"));
             assert_eq!(failure.detail.contains("private"), !authenticated);
         }
-        tokio::fs::remove_dir_all(dir).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn progress_read_before_the_ready_line_is_kept() {
-        let dir = temporary_directory();
-        let (status, updates) = watch::channel(Status::phase("extracting"));
-        let download = Download {
-            seconds: 2.,
-            status: &status,
-        };
-        let script = "echo out_time_us=1000000 >&2; sleep 0.2; echo CLIP_READY 10";
-        let args = ["-c".into(), script.into()];
-        run("/bin/sh", &args, &dir, 100, false, Some(download))
-            .await
-            .unwrap();
-        let Status { phase, progress } = *updates.borrow();
-        assert_eq!((phase, progress), ("downloading", Some(50.)));
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
