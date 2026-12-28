@@ -1,13 +1,12 @@
-use crate::api::{error, internal, too_many, ApiError, ApiResult, App};
+use crate::api::{error, internal, ApiError, App};
 use axum::{
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
-    response::IntoResponse,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
-use std::time::Duration;
 use uuid::Uuid;
+
 pub fn digest(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
@@ -27,7 +26,7 @@ pub async fn issue(
     token: &str,
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO api_keys(id,account_id,digest) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO api_keys (id, account_id, digest) VALUES ($1, $2, $3)")
         .bind(id)
         .bind(account)
         .bind(digest(token))
@@ -84,112 +83,4 @@ impl FromRequestParts<App> for Caller {
             key: key.get("id"),
         })
     }
-}
-
-pub async fn submit(app: &App, caller: &Caller, request: &crate::model::Request) -> ApiResult {
-    // Limit admissions before they can occupy database connections.
-    let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
-    let Ok(_permit) = wait.await else {
-        return Ok(too_many(1, "submission capacity reached"));
-    };
-
-    let mut tx = app.pool.begin().await.map_err(internal)?;
-    // Serialize admissions globally: queue limits must hold across accounts.
-    sqlx::query("SELECT pg_advisory_xact_lock(789632)")
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    // The key can have been revoked while this waited.
-    caller.recheck(&mut tx).await?;
-    for outdated in [
-        "DELETE FROM submissions WHERE created_at < now() - INTERVAL '24 hours'",
-        "DELETE FROM jobs WHERE failed_at < now() - INTERVAL '7 days'",
-    ] {
-        sqlx::query(outdated)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-    }
-    let usage = sqlx::query(
-        r#"
-        SELECT COUNT(*) FILTER (
-            WHERE created_at > now() - INTERVAL '1 minute'
-        ) AS recent,
-        COALESCE(SUM(duration_ms), 0)::bigint AS duration
-        FROM submissions
-        WHERE account_id = $1
-        "#,
-    )
-    .bind(caller.account)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(internal)?;
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM jobs WHERE account_id=$1 AND state IN ('queued','running')",
-    )
-    .bind(caller.account)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(internal)?;
-    let duration = request.end_ms - request.start_ms;
-    if usage.get::<i64, _>("recent") >= app.config.account_jobs_per_minute {
-        let limit = app.config.account_jobs_per_minute;
-        return Ok(too_many(
-            60,
-            &format!("Limit of {limit} clips per minute reached. Wait a minute"),
-        ));
-    }
-    if pending >= app.config.account_pending_jobs {
-        let limit = app.config.account_pending_jobs;
-        return Ok(too_many(
-            60,
-            &format!("Limit of {limit} unfinished clips reached. Wait for one to finish"),
-        ));
-    }
-    if usage.get::<i64, _>("duration") + duration > app.config.account_daily_ms {
-        let minutes = app.config.account_daily_ms / 60_000;
-        return Ok(too_many(
-            3600,
-            &format!("Limit of {minutes} clip minutes in 24 hours reached. Try again later"),
-        ));
-    }
-    let queued: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM jobs WHERE state IN ('queued','running')")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(internal)?;
-    if queued >= app.config.max_pending_jobs {
-        return Ok(too_many(60, "server capacity reached"));
-    }
-    let id = Uuid::new_v4();
-    sqlx::query(
-        r#"
-        INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id,title)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)
-        "#,
-    )
-    .bind(id)
-    .bind(&request.url)
-    .bind(request.start_ms)
-    .bind(request.end_ms)
-    .bind(&request.mode)
-    .bind(caller.account)
-    .bind(&request.title)
-    .execute(&mut *tx)
-    .await
-    .map_err(internal)?;
-    sqlx::query("INSERT INTO submissions(id,account_id,duration_ms) VALUES ($1,$2,$3)")
-        .bind(id)
-        .bind(caller.account)
-        .bind(duration)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    tx.commit().await.map_err(internal)?;
-    app.submitted.notify_one();
-    Ok((
-        StatusCode::ACCEPTED,
-        axum::Json(serde_json::json!({"id": id})),
-    )
-        .into_response())
 }

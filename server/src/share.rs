@@ -2,7 +2,6 @@
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
     media::Format,
-    model,
     storage::CHUNK_BYTES,
 };
 use axum::{
@@ -113,11 +112,7 @@ pub async fn clip(
     };
     let range = headers.get("range");
     let (start, end) = if let Some(range) = range {
-        match range
-            .to_str()
-            .ok()
-            .and_then(|r| model::byte_range(r, size).ok())
-        {
+        match range.to_str().ok().and_then(|r| byte_range(r, size).ok()) {
             Some(r) => r,
             None => {
                 return Ok((
@@ -152,7 +147,11 @@ pub async fn clip(
             let bytes: Vec<u8> = tokio::time::timeout_at(
                 deadline,
                 sqlx::query_scalar(
-                    "SELECT substring(content FROM $3 FOR $4) FROM clip_chunks WHERE clip_id=$1 AND n=$2",
+                    r#"
+                    SELECT substring(content FROM $3 FOR $4)
+                    FROM clip_chunks
+                    WHERE clip_id = $1 AND n = $2
+                    "#,
                 )
                 .bind(id)
                 .bind((offset / chunk) as i32)
@@ -203,6 +202,32 @@ pub async fn clip(
     Ok(response)
 }
 
+/// One HTTP byte range. Multiple ranges are deliberately unsupported.
+fn byte_range(header: &str, size: u64) -> Result<(u64, u64), &'static str> {
+    let value = header.strip_prefix("bytes=").ok_or("invalid range")?;
+    let (start, end) = value.split_once('-').ok_or("invalid range")?;
+    if size == 0 || value.contains(',') {
+        return Err("unsatisfiable range");
+    }
+    if start.is_empty() {
+        let n: u64 = end.parse().map_err(|_| "invalid suffix")?;
+        if n == 0 {
+            return Err("empty suffix");
+        }
+        return Ok((size.saturating_sub(n), size - 1));
+    }
+    let start: u64 = start.parse().map_err(|_| "invalid start")?;
+    let end = if end.is_empty() {
+        size - 1
+    } else {
+        end.parse::<u64>().map_err(|_| "invalid end")?.min(size - 1)
+    };
+    if start >= size || end < start {
+        return Err("unsatisfiable range");
+    }
+    Ok((start, end))
+}
+
 /// Name downloads after the video. `filename*` is percent-encoded UTF-8.
 fn disposition(id: Uuid, title: Option<&str>, extension: &str) -> String {
     let mut header = format!("inline; filename=\"{id}.{extension}\"");
@@ -226,13 +251,14 @@ struct Source {
     end_ms: i64,
 }
 
-/// Format like the userscript: 01:23, 01:23.5 or 01:02:03.
+/// Format like the userscript: 1:23, 0:42.817 or 1:02:03.
 fn timestamp(ms: i64) -> String {
     let (hours, minutes, seconds) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
-    let mut time = format!("{minutes:02}:{seconds:02}");
-    if hours > 0 {
-        time = format!("{hours:02}:{time}");
-    }
+    let mut time = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
     if ms % 1000 > 0 {
         let fraction = format!("{:03}", ms % 1000);
         time = format!("{time}.{}", fraction.trim_end_matches('0'));
@@ -306,7 +332,6 @@ fn document(title: &str, metadata: &str, body: &str) -> String {
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex">
     <title>{title}</title>{metadata}
     <style>
       body {{
@@ -353,6 +378,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ranges() {
+        assert_eq!(byte_range("bytes=2-5", 10), Ok((2, 5)));
+        assert_eq!(byte_range("bytes=-3", 10), Ok((7, 9)));
+        assert_eq!(byte_range("bytes=8-", 10), Ok((8, 9)));
+        assert_eq!(byte_range("bytes=0-100", 10), Ok((0, 9)));
+        for value in ["bytes=10-", "bytes=4-2", "bytes=-0", "bytes=0-1,3-4", "x"] {
+            assert!(byte_range(value, 10).is_err());
+        }
+    }
+
+    #[test]
     fn titles_are_escaped_everywhere() {
         let page = clip_page(
             Uuid::nil(),
@@ -370,7 +406,7 @@ mod tests {
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);
         assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
         assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
-        assert!(page.contains("00:42.817–01:02:03.5 from"));
+        assert!(page.contains("0:42.817–1:02:03.5 from"));
         let source = "https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s";
         assert!(page.contains(&format!(r#"href="{source}""#)));
         assert!(page.contains(&format!(">{source}</a>")));

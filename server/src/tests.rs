@@ -11,12 +11,23 @@ use crate::{
 use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
+    response::Response,
+    Router,
 };
+use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+const CLIP_REQUEST: &str = r#"{
+    "url": "https://youtu.be/abcdefghijk",
+    "start_ms": 0,
+    "end_ms": 1000,
+    "mode": "video",
+    "title": "Example"
+}"#;
 
 /// Run a check on a new database, which is dropped even if the check fails.
 pub(crate) async fn with_database<F>(check: impl FnOnce(PgPool) -> F)
@@ -44,18 +55,6 @@ where
     result.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires isolated PostgreSQL; run make test-db"]
-async fn database_api() {
-    with_database(check_api).await;
-}
-
-#[tokio::test]
-#[ignore = "requires isolated PostgreSQL; run make test-db"]
-async fn storage_is_shared_fairly() {
-    with_database(check_storage).await;
-}
-
 /// Create an account with one key.
 pub(crate) async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid {
     let mut connection = pool.acquire().await.unwrap();
@@ -64,94 +63,164 @@ pub(crate) async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid 
     account
 }
 
-async fn check_api(pool: PgPool) {
-    let token = "a".repeat(64);
-    let account = add_account(&pool, "test", &token).await;
-    let config = Arc::new(Config {
-        account_lookups_per_hour: 1,
-        ..Config::default()
-    });
-    let lookups_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    let app = App {
-        pool: pool.clone(),
-        config: config.clone(),
-        lookups: Lookups::new("true".into(), lookups_dir.clone(), config),
-        downloads: Downloads::new(1),
-        admissions: Arc::new(Semaphore::new(16)),
-        requests: Arc::new(Semaphore::new(64)),
-        submitted: Arc::default(),
-    };
-    let admissions = app.admissions.clone();
-    let requests = app.requests.clone();
-    let router = router(app);
-    let body = r#"{
-        "url": "https://youtu.be/abcdefghijk",
-        "start_ms": 0,
-        "end_ms": 1000,
-        "mode": "video",
-        "title": "Example"
-    }"#;
-    let submit = |auth: bool| {
-        let mut r = Request::post("/api/jobs").header("content-type", "application/json");
-        if auth {
-            r = r.header("authorization", format!("Bearer {token}"));
+/// The API on a test database, with one account.
+struct Server {
+    app: App,
+    router: Router,
+    lookups_dir: PathBuf,
+    account: Uuid,
+    token: String,
+}
+
+impl Server {
+    async fn start(pool: &PgPool) -> Self {
+        let token = auth::generate_token();
+        let account = add_account(pool, "test", &token).await;
+        let config = Arc::new(Config {
+            account_lookups_per_hour: 1,
+            ..Config::default()
+        });
+        let lookups_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let app = App {
+            pool: pool.clone(),
+            config: config.clone(),
+            lookups: Lookups::new("true".into(), lookups_dir.clone(), config),
+            downloads: Downloads::new(1),
+            admissions: Arc::new(Semaphore::new(16)),
+            requests: Arc::new(Semaphore::new(64)),
+            submitted: Arc::default(),
+        };
+        Self {
+            router: router(app.clone()),
+            app,
+            lookups_dir,
+            account,
+            token,
         }
-        r.body(Body::from(body)).unwrap()
-    };
-    let list = |token: &str, limit: i32| {
-        Request::get(format!("/api/jobs?limit={limit}"))
-            .header("authorization", format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap()
-    };
-    assert_eq!(
-        router
-            .clone()
-            .oneshot(submit(false))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    // Advance lookups need a key, accept only YouTube videos and are limited.
-    for (token, url, status) in [
-        ("b".repeat(64), "https://youtu.be/abcdefghijk", 401),
-        (token.clone(), "https://example.com/abcdefghijk", 400),
-        (token.clone(), "https://youtu.be/abcdefghijk", 202),
-        (
-            token.clone(),
-            "https://www.youtube.com/shorts/lmnopqrstuv",
-            429,
-        ),
-    ] {
-        let request = Request::post("/api/lookups")
-            .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {token}"))
-            .body(Body::from(format!(r#"{{"url":"{url}"}}"#)))
-            .unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), status, "{url}");
     }
-    let _ = tokio::fs::remove_dir_all(lookups_dir).await;
+
+    async fn send(&self, request: Request<Body>) -> Response {
+        self.router.clone().oneshot(request).await.unwrap()
+    }
+
+    /// Get something public.
+    async fn get(&self, path: &str) -> Response {
+        self.send(request("GET", path, None, "")).await
+    }
+
+    async fn get_with(&self, path: &str, header: &'static str, value: &str) -> Response {
+        let mut request = request("GET", path, None, "");
+        request.headers_mut().insert(header, value.parse().unwrap());
+        self.send(request).await
+    }
+
+    async fn submit(&self) -> Response {
+        self.send(submission(Some(&self.token), CLIP_REQUEST)).await
+    }
+
+    /// The caller's newest jobs and clips.
+    async fn list(&self, token: &str, limit: i32) -> Vec<Value> {
+        let path = format!("/api/jobs?limit={limit}");
+        let response = self.send(request("GET", &path, Some(token), "")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        json_body(response).await["jobs"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    async fn redeem(&self, code: &str, key: &str) -> Response {
+        let body = json!({ "code": code, "key": key }).to_string();
+        self.send(request("POST", "/api/invites/redeem", None, body))
+            .await
+    }
+}
+
+fn request(method: &str, path: &str, token: Option<&str>, body: impl Into<Body>) -> Request<Body> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    request.body(body.into()).unwrap()
+}
+
+fn submission(token: Option<&str>, body: impl Into<Body>) -> Request<Body> {
+    request("POST", "/api/jobs", token, body)
+}
+
+async fn json_body(response: Response) -> Value {
+    let body = to_bytes(response.into_body(), 65536).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+fn code(link: &str) -> &str {
+    link.strip_prefix("https://clips.example/invite#").unwrap()
+}
+
+async fn add_job(pool: &PgPool, account: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, title)
+        VALUES ($1, $2, 'https://www.youtube.com/watch?v=abcdefghijk', 0, 1000, 'video', 'Example')
+        "#,
+    )
+    .bind(id)
+    .bind(account)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Publish a clip. Its chunks must cover the content exactly and in order.
+async fn publish(pool: &PgPool, id: Uuid, content: &[u8]) {
+    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    tokio::fs::write(&path, content).await.unwrap();
+    let clip = storage::Clip {
+        path,
+        thumbnail: Some(b"image".to_vec()),
+    };
+    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
+    tokio::fs::remove_file(clip.path).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn requests_need_a_key_and_capacity() {
+    with_database(check_access).await;
+}
+
+async fn check_access(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let token = Some(server.token.as_str());
+    for anonymous in [
+        submission(None, CLIP_REQUEST),
+        request("GET", "/api/jobs", None, ""),
+    ] {
+        let response = server.send(anonymous).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
     // Invalid keys are rejected without waiting for the body.
-    let mut stalled = submit(false);
-    *stalled.body_mut() =
-        Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
-    let response = tokio::time::timeout(Duration::from_secs(2), router.clone().oneshot(stalled))
+    let body = Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
+    let stalled = server.send(submission(None, body));
+    let response = tokio::time::timeout(Duration::from_secs(2), stalled)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let mut large = submit(true);
-    *large.body_mut() = Body::from(format!("{body}{}", " ".repeat(16 * 1024)));
-    let response = router.clone().oneshot(large).await.unwrap();
+    let large = format!("{CLIP_REQUEST}{}", " ".repeat(16 * 1024));
+    let response = server.send(submission(token, large)).await;
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    let slots = requests.acquire_many_owned(64).await.unwrap();
-    let busy = router.clone().oneshot(submit(true)).await.unwrap();
+
+    let slots = server.app.requests.acquire_many(64).await.unwrap();
+    let busy = server.submit().await;
     assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
     drop(slots);
-    let slots = admissions.clone().acquire_many_owned(16).await.unwrap();
-    let busy = router.clone().oneshot(submit(true)).await.unwrap();
+    let slots = server.app.admissions.acquire_many(16).await.unwrap();
+    let busy = server.submit().await;
     assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(busy.headers()["retry-after"], "1");
     drop(slots);
@@ -162,31 +231,81 @@ async fn check_api(pool: PgPool) {
         .execute(&mut *lock)
         .await
         .unwrap();
-    let invalid = Request::post("/api/jobs")
-        .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {}", "b".repeat(64)))
-        .body(Body::from(body))
-        .unwrap();
-    let response = tokio::time::timeout(Duration::from_secs(2), router.clone().oneshot(invalid))
+    let unknown = auth::generate_token();
+    let invalid = server.send(submission(Some(&unknown), CLIP_REQUEST));
+    let response = tokio::time::timeout(Duration::from_secs(2), invalid)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     lock.rollback().await.unwrap();
 
+    // The key works until its account is revoked.
+    assert_eq!(server.submit().await.status(), StatusCode::ACCEPTED);
+    assert!(accounts::revoke(&pool, server.account).await.unwrap());
+    for revoked in [
+        submission(token, CLIP_REQUEST),
+        request("GET", "/api/jobs?limit=5", token, ""),
+    ] {
+        let response = server.send(revoked).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn advance_lookups_are_limited() {
+    with_database(check_lookups).await;
+}
+
+/// Advance lookups need a key, accept only YouTube videos and are limited.
+async fn check_lookups(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let unknown = auth::generate_token();
+    for (token, url, status) in [
+        (&unknown, "https://youtu.be/abcdefghijk", 401),
+        (&server.token, "https://example.com/abcdefghijk", 400),
+        (&server.token, "https://youtu.be/abcdefghijk", 202),
+        (
+            &server.token,
+            "https://www.youtube.com/shorts/lmnopqrstuv",
+            429,
+        ),
+    ] {
+        let body = json!({ "url": url }).to_string();
+        let response = server
+            .send(request("POST", "/api/lookups", Some(token), body))
+            .await;
+        assert_eq!(response.status(), status, "{url}");
+    }
+    let _ = tokio::fs::remove_dir_all(server.lookups_dir).await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn submissions_are_limited() {
+    with_database(check_submissions).await;
+}
+
+async fn check_submissions(pool: PgPool) {
+    let server = Server::start(&pool).await;
     // Submitting also removes outdated rows.
     for outdated in [
-        "INSERT INTO submissions VALUES (gen_random_uuid(), $1, 9999999, now() - INTERVAL '25 hours')",
-        "INSERT INTO jobs(id,account_id,url,start_ms,end_ms,mode,state,failed_at)
-         VALUES (gen_random_uuid(), $1, '', 0, 1, 'video', 'failed', now() - INTERVAL '8 days')",
+        r#"
+        INSERT INTO submissions (id, account_id, duration_ms, created_at)
+        VALUES (gen_random_uuid(), $1, 9999999, now() - INTERVAL '25 hours')
+        "#,
+        r#"
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, state, failed_at)
+        VALUES (gen_random_uuid(), $1, '', 0, 1, 'video', 'failed', now() - INTERVAL '8 days')
+        "#,
     ] {
         sqlx::query(outdated)
-            .bind(account)
+            .bind(server.account)
             .execute(&pool)
             .await
             .unwrap();
     }
-    let response = router.clone().oneshot(submit(true)).await.unwrap();
+    let response = server.submit().await;
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let rows: (i64, i64) =
         sqlx::query_as("SELECT (SELECT count(*) FROM submissions), (SELECT count(*) FROM jobs)")
@@ -194,38 +313,47 @@ async fn check_api(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(rows, (1, 1));
-    let value: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    let id: Uuid = value["id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(id.get_version_num(), 4);
-    // Accounts list only their own jobs, newest first.
-    let other = "c".repeat(64);
-    let other_account = add_account(&pool, "other", &other).await;
-    let [newer, foreign] = [(); 2].map(|_| Uuid::new_v4());
-    for (job, owner) in [(newer, account), (foreign, other_account)] {
-        sqlx::query(
-            r#"
-            INSERT INTO jobs(id,url,start_ms,end_ms,mode,state,account_id,created_at)
-            VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'failed', $2,
-                    now() + INTERVAL '1 minute')
-            "#,
-        )
-        .bind(job)
-        .bind(owner)
-        .execute(&pool)
-        .await
+    let id: Uuid = json_body(response).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
         .unwrap();
-    }
+    assert_eq!(id.get_version_num(), 4);
+
+    // Four more reach the limit, even at the same time.
+    let responses = futures_util::future::join_all((0..10).map(|_| server.submit())).await;
+    let accepted = responses
+        .iter()
+        .filter(|response| response.status() == StatusCode::ACCEPTED)
+        .count();
+    assert_eq!(accepted, 4);
+    let limited = json_body(server.submit().await).await;
+    let message = limited["error"].as_str().unwrap();
+    assert!(message.contains("5 clips per minute"), "{message}");
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn accounts_manage_only_their_own_jobs() {
+    with_database(check_jobs).await;
+}
+
+async fn check_jobs(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let token = &server.token;
+    let other = &auth::generate_token();
+    let other_account = add_account(&pool, "other", other).await;
+    // Accounts list only their own jobs, newest first.
+    let submitted = json_body(server.submit().await).await;
+    let id: Uuid = submitted["id"].as_str().unwrap().parse().unwrap();
+    let newer = add_job(&pool, server.account).await;
+    let foreign = add_job(&pool, other_account).await;
     for (token, limit, expected) in [
-        (&token, 5, vec![newer, id]),
-        (&token, 1, vec![newer]),
-        (&other, 5, vec![foreign]),
+        (token, 5, vec![newer, id]),
+        (token, 1, vec![newer]),
+        (other, 5, vec![foreign]),
     ] {
-        let response = router.clone().oneshot(list(token, limit)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), 8192).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let jobs = value["jobs"].as_array().unwrap();
+        let jobs = server.list(token, limit).await;
         let ids: Vec<Uuid> = jobs
             .iter()
             .map(|job| job["id"].as_str().unwrap().parse().unwrap())
@@ -237,34 +365,37 @@ async fn check_api(pool: PgPool) {
             assert_eq!(job["end_ms"], 1000);
         }
     }
-    sqlx::query("DELETE FROM jobs WHERE state = 'failed'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    // A finished job stays in the list as a clip.
+    publish(&pool, id, b"clip").await;
+    let jobs = server.list(token, 100).await;
+    let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
+    assert_eq!(job["share_url"], format!("/c/{id}"));
+    assert_eq!(
+        (&job["state"], &job["title"]),
+        (&"completed".into(), &"Example".into())
+    );
+    assert_eq!(job["views"], 0);
     // Only the account that created a job can delete it.
-    let doomed = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'',0,1,'video',$2)",
-    )
-    .bind(doomed)
-    .bind(account)
-    .execute(&pool)
-    .await
-    .unwrap();
     for (token, expected) in [
         (None, StatusCode::UNAUTHORIZED),
-        (Some(&other), StatusCode::NOT_FOUND),
-        (Some(&token), StatusCode::OK),
-        (Some(&token), StatusCode::NOT_FOUND),
+        (Some(other.as_str()), StatusCode::NOT_FOUND),
+        (Some(token.as_str()), StatusCode::OK),
+        (Some(token.as_str()), StatusCode::NOT_FOUND),
     ] {
-        let mut request = Request::delete(format!("/api/jobs/{doomed}"));
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        let request = request.body(Body::empty()).unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
+        let path = format!("/api/jobs/{newer}");
+        let response = server.send(request("DELETE", &path, token, "")).await;
         assert_eq!(response.status(), expected);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn accounts_are_found_from_arguments() {
+    with_database(check_arguments).await;
+}
+
+async fn check_arguments(pool: PgPool) {
+    let account = add_account(&pool, "test", "").await;
     let mut connection = pool.acquire().await.unwrap();
     for (args, valid) in [
         (["example"].as_slice(), true),
@@ -279,32 +410,30 @@ async fn check_api(pool: PgPool) {
         let found = accounts::from_args(&mut connection, &args).await;
         assert_eq!(found.is_ok(), valid, "{args:?}");
     }
-    drop(connection);
-    let anonymous = Request::get("/api/jobs").body(Body::empty()).unwrap();
-    assert_eq!(
-        router.clone().oneshot(anonymous).await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn media_supports_ranges() {
+    with_database(check_media).await;
+}
+
+async fn check_media(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let id = add_job(&pool, server.account).await;
     let path = format!("/c/{id}/clip.mp4");
-    assert_eq!(
-        router
-            .clone()
-            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(server.get(&path).await.status(), StatusCode::NOT_FOUND);
     // Two whole chunks and a partial one.
     let content: Vec<u8> = (0..2 * storage::CHUNK_BYTES + 10)
         .map(|i| (i % 251) as u8)
         .collect();
     let size = content.len();
     publish(&pool, id, &content).await;
+    // A late failure must not affect a published clip.
     worker::mark_failed(&pool, id, "ambiguous commit")
         .await
         .unwrap();
-    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE id=$1")
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE id = $1")
         .bind(id)
         .fetch_one(&pool)
         .await
@@ -312,7 +441,7 @@ async fn check_api(pool: PgPool) {
     assert_eq!(jobs, 0);
     let chunk = storage::CHUNK_BYTES;
     for (range, expected) in [
-        ("bytes=2-5".into(), 2..6),
+        ("bytes=2-5".to_string(), 2..6),
         ("bytes=-3".into(), size - 3..size),
         (format!("bytes={}-", size - 2), size - 2..size),
         (
@@ -322,18 +451,10 @@ async fn check_api(pool: PgPool) {
         (format!("bytes={chunk}-{chunk}"), chunk..chunk + 1),
         ("bytes=0-".into(), 0..size),
     ] {
-        let response = router
-            .clone()
-            .oneshot(
-                Request::get(&path)
-                    .header("range", range)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let response = server.get_with(&path, "range", &range).await;
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(response.headers()["x-robots-tag"], "noindex");
         assert_eq!(
             response.headers()["cache-control"],
             "private, max-age=86400"
@@ -349,76 +470,65 @@ async fn check_api(pool: PgPool) {
             &content[expected]
         );
     }
-    let held = router
-        .clone()
-        .oneshot(Request::get(&path).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let held = server.get(&path).await;
     assert_eq!(held.status(), StatusCode::OK);
     assert_eq!(
         held.headers()["content-disposition"],
         format!("inline; filename=\"{id}.mp4\"; filename*=UTF-8''Example.mp4")
     );
-    assert_eq!(
-        router
-            .clone()
-            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    let refused = server.get(&path).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     drop(held);
-    let r = router
-        .clone()
-        .oneshot(
-            Request::get(&path)
-                .header("range", "bytes=99999999-")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-    assert_eq!(r.headers()["content-range"], format!("bytes */{size}"));
+    let response = server.get_with(&path, "range", "bytes=99999999-").await;
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        response.headers()["content-range"],
+        format!("bytes */{size}")
+    );
     // A clip has one address, and jobs have no public status.
     for (path, expected) in [
         (format!("/c/{id}/clip.opus"), StatusCode::NOT_FOUND),
         (format!("/api/jobs/{id}"), StatusCode::METHOD_NOT_ALLOWED),
     ] {
-        let request = Request::get(path).body(Body::empty()).unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
+        let response = server.get(&path).await;
         assert_eq!(response.status(), expected);
         assert_eq!(response.headers()["referrer-policy"], "no-referrer");
     }
-    let response = router.clone().oneshot(list(&token, 100)).await.unwrap();
-    let body = to_bytes(response.into_body(), 65536).await.unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let jobs = value["jobs"].as_array().unwrap();
-    let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
-    assert_eq!(job["share_url"], format!("/c/{id}"));
-    assert_eq!(
-        (&job["state"], &job["title"]),
-        (&"completed".into(), &"Example".into())
-    );
-    assert_eq!(job["views"], 0);
-    // The share page shows the title, an image and the source.
-    let page = |id: Uuid, agent: &str| {
-        let request = Request::get(format!("/c/{id}"))
-            .header("user-agent", agent)
-            .body(Body::empty())
-            .unwrap();
-        let router = router.clone();
-        async move {
-            let response = router.oneshot(request).await.unwrap();
-            let status = response.status();
-            assert!(response.headers().contains_key("content-security-policy"));
-            assert_eq!(response.headers()["cache-control"], "no-store");
-            let body = to_bytes(response.into_body(), 16384).await.unwrap();
-            (status, String::from_utf8(body.to_vec()).unwrap())
-        }
+    // Deleting a clip also deletes its chunks.
+    sqlx::query("DELETE FROM clips WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(server.get(&path).await.status(), StatusCode::NOT_FOUND);
+    let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM clip_chunks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(chunks, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn share_pages_show_the_clip_and_count_views() {
+    with_database(check_share_page).await;
+}
+
+async fn check_share_page(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let id = add_job(&pool, server.account).await;
+    publish(&pool, id, b"clip").await;
+    let page = async |id: Uuid, agent: &str| {
+        let path = format!("/c/{id}");
+        let response = server.get_with(&path, "user-agent", agent).await;
+        let status = response.status();
+        assert!(response.headers().contains_key("content-security-policy"));
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.headers()["x-robots-tag"], "noindex");
+        let body = to_bytes(response.into_body(), 16384).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
     };
-    let viewed = "SELECT views, last_viewed_at FROM clips WHERE id=$1";
+    let viewed = "SELECT views, last_viewed_at FROM clips WHERE id = $1";
     type Viewed = (i64, chrono::DateTime<chrono::Utc>);
     let before: Viewed = sqlx::query_as(viewed)
         .bind(id)
@@ -441,7 +551,7 @@ async fn check_api(pool: PgPool) {
     assert!(after.0 == 1 && after.1 > before.1);
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<h1>Example</h1>"));
-    assert!(html.contains("00:00–00:01 from"));
+    assert!(html.contains("0:00–0:01 from"));
     assert!(html.contains("watch?v=abcdefghijk&amp;t=0s"));
     let image = format!("/c/{id}/image.jpg");
     assert!(html.contains(&format!("https://clips.example{image}")));
@@ -452,11 +562,11 @@ async fn check_api(pool: PgPool) {
             StatusCode::NOT_FOUND,
         ),
     ] {
-        let request = Request::get(path).body(Body::empty()).unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
+        let response = server.get(&path).await;
         assert_eq!(response.status(), expected);
         if expected == StatusCode::OK {
             assert_eq!(response.headers()["content-type"], "image/jpeg");
+            assert_eq!(response.headers()["x-robots-tag"], "noindex");
             let body = to_bytes(response.into_body(), 1024).await.unwrap();
             assert_eq!(&body[..], b"image");
         }
@@ -465,58 +575,12 @@ async fn check_api(pool: PgPool) {
         page(Uuid::new_v4(), "Firefox").await.0,
         StatusCode::NOT_FOUND
     );
-    let futures = (0..10).map(|_| router.clone().oneshot(submit(true)));
-    let results = futures_util::future::join_all(futures).await;
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| r.as_ref().unwrap().status() == StatusCode::ACCEPTED)
-            .count(),
-        4
-    );
-    let limited = router.clone().oneshot(submit(true)).await.unwrap();
-    let body = to_bytes(limited.into_body(), 4096).await.unwrap();
-    let message = String::from_utf8(body.to_vec()).unwrap();
-    assert!(message.contains("5 clips per minute"), "{message}");
-    assert!(accounts::revoke(&pool, account).await.unwrap());
-    for request in [submit(true), list(&token, 5)] {
-        let response = router.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-    sqlx::query("DELETE FROM clips WHERE id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        router
-            .clone()
-            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM clip_chunks")
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        0
-    );
-    check_invites(&pool, router).await;
 }
 
-/// Publish a clip. Its chunks must cover the content exactly and in order.
-async fn publish(pool: &PgPool, id: Uuid, content: &[u8]) {
-    let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    tokio::fs::write(&path, content).await.unwrap();
-    let clip = storage::Clip {
-        path,
-        thumbnail: Some(b"image".to_vec()),
-    };
-    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
-    tokio::fs::remove_file(clip.path).await.unwrap();
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn storage_is_shared_fairly() {
+    with_database(check_storage).await;
 }
 
 /// Storage is shared fairly by the accounts in use.
@@ -538,7 +602,8 @@ async fn check_storage(pool: PgPool) {
     for (id, (account, bytes, days)) in ids.iter().zip(clips) {
         sqlx::query(
             r#"
-            INSERT INTO clips(id,account_id,url,start_ms,end_ms,mode,bytes,created_at,last_viewed_at)
+            INSERT INTO clips (id, account_id, url, start_ms, end_ms, mode, bytes, created_at,
+                               last_viewed_at)
             VALUES ($1, $2, '', 0, 1, 'audio', $3, now(), now() - make_interval(days => $4))
             "#,
         )
@@ -571,15 +636,7 @@ async fn check_storage(pool: PgPool) {
         assert_eq!(left, expected, "limit {limit}");
     }
     // Publishing makes room by itself.
-    let id = Uuid::new_v4();
-    let insert =
-        "INSERT INTO jobs(id,url,start_ms,end_ms,mode,account_id) VALUES ($1,'',0,1,'audio',$2)";
-    sqlx::query(insert)
-        .bind(id)
-        .bind(b)
-        .execute(pool)
-        .await
-        .unwrap();
+    let id = add_job(pool, b).await;
     let path = std::env::temp_dir().join(id.to_string());
     tokio::fs::write(&path, [0; 20]).await.unwrap();
     let clip = storage::Clip {
@@ -593,17 +650,11 @@ async fn check_storage(pool: PgPool) {
         .unwrap();
     assert_eq!(left, [id, ids[0]]);
     // A clip that cannot stay fails, and leaves its job and other clips alone.
-    let large = Uuid::new_v4();
-    sqlx::query(insert)
-        .bind(large)
-        .bind(b)
-        .execute(pool)
-        .await
-        .unwrap();
+    let large = add_job(pool, b).await;
     tokio::fs::write(&clip.path, [0; 45]).await.unwrap();
     assert!(storage::publish(pool, large, &clip, 50).await.is_err());
     let left: (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM clips), (SELECT count(*) FROM jobs WHERE id=$1)",
+        "SELECT (SELECT count(*) FROM clips), (SELECT count(*) FROM jobs WHERE id = $1)",
     )
     .bind(large)
     .fetch_one(pool)
@@ -616,7 +667,14 @@ async fn check_storage(pool: PgPool) {
     tokio::fs::remove_file(clip.path).await.unwrap();
 }
 
-async fn check_invites(pool: &PgPool, router: axum::Router) {
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn invites_add_one_key() {
+    with_database(check_invites).await;
+}
+
+async fn check_invites(pool: PgPool) {
+    let server = Server::start(&pool).await;
     let mut connection = pool.acquire().await.unwrap();
     let account = accounts::create(&mut connection, "invited user")
         .await
@@ -626,19 +684,14 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
         let (id, link) = invites::issue(&mut connection, account, hours, "https://clips.example")
             .await
             .unwrap();
-        let code = link.strip_prefix("https://clips.example/invite#").unwrap();
-        codes.push((id, code.to_string()));
+        codes.push((id, code(&link).to_string()));
     }
     drop(connection);
     let [(id, code), (revoked_id, revoked), (_, expired)] = codes.try_into().unwrap();
-    invites::admin(pool, &["revoke".into(), revoked_id.to_string()])
+    invites::admin(&pool, &["revoke".into(), revoked_id.to_string()])
         .await
         .unwrap();
-    let page = router
-        .clone()
-        .oneshot(Request::get("/invite").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let page = server.get("/invite").await;
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()["cache-control"], "no-store");
     assert_eq!(page.headers()["referrer-policy"], "no-referrer");
@@ -646,14 +699,6 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     assert!(std::str::from_utf8(&page)
         .unwrap()
         .contains("ytclip-invite-activate"));
-    let redeem = |code: &str, key: &str| {
-        Request::post("/api/invites/redeem")
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({ "code": code, "key": key }).to_string(),
-            ))
-            .unwrap()
-    };
     let token = auth::generate_token();
     for (code, key, expected) in [
         ("invalid", token.as_str(), StatusCode::NOT_FOUND),
@@ -663,30 +708,16 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
         // An unusable key does not use the invite up.
         (&code, "short", StatusCode::BAD_REQUEST),
     ] {
-        let response = router.clone().oneshot(redeem(code, key)).await.unwrap();
+        let response = server.redeem(code, key).await;
         assert_eq!(response.status(), expected);
     }
     // The invite code authorizes enrollment, but it cannot authenticate a clip API request.
-    let list_with_invite = Request::get("/api/jobs")
-        .header("authorization", format!("Bearer {code}"))
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(
-        router
-            .clone()
-            .oneshot(list_with_invite)
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
+    let list_with_invite = request("GET", "/api/jobs", Some(&code), "");
+    let response = server.send(list_with_invite).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     // Two clients cannot share an invite, even at the same time.
     let other = auth::generate_token();
-    let (first, second) = tokio::join!(
-        router.clone().oneshot(redeem(&code, &token)),
-        router.clone().oneshot(redeem(&code, &other)),
-    );
-    let (first, second) = (first.unwrap(), second.unwrap());
+    let (first, second) = tokio::join!(server.redeem(&code, &token), server.redeem(&code, &other));
     let (token, other, accepted, refused) = if first.status() == StatusCode::CREATED {
         (&token, &other, first, second)
     } else {
@@ -697,142 +728,128 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     assert_eq!(accepted.headers()["cache-control"], "no-store");
     // A client that missed the response can repeat its request, even when the
     // invite has expired since.
-    sqlx::query("UPDATE invites SET expires_at=now() WHERE id=$1")
+    sqlx::query("UPDATE invites SET expires_at = now() WHERE id = $1")
         .bind(id)
-        .execute(pool)
+        .execute(&pool)
         .await
         .unwrap();
     for (key, expected) in [(token, StatusCode::CREATED), (other, StatusCode::GONE)] {
-        let response = router.clone().oneshot(redeem(&code, key)).await.unwrap();
+        let response = server.redeem(&code, key).await;
         assert_eq!(response.status(), expected);
     }
-    let redeem_with_key = router.clone().oneshot(redeem(token, token)).await.unwrap();
+    let redeem_with_key = server.redeem(token, token).await;
     assert_eq!(redeem_with_key.status(), StatusCode::NOT_FOUND);
     let stored: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT api_keys.digest, api_keys.account_id FROM invites
-         JOIN api_keys ON key_id = api_keys.id WHERE invites.id = $1",
+        r#"
+        SELECT api_keys.digest, api_keys.account_id
+        FROM invites
+        JOIN api_keys ON key_id = api_keys.id
+        WHERE invites.id = $1
+        "#,
     )
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(stored, [(auth::digest(token), account)]);
-    let list = Request::get("/api/jobs")
-        .header("authorization", format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(
-        router.clone().oneshot(list).await.unwrap().status(),
-        StatusCode::OK
-    );
-    assert!(invites::admin(pool, &["revoke".into(), id.to_string()])
+    assert!(server.list(token, 5).await.is_empty());
+    assert!(invites::admin(&pool, &["revoke".into(), id.to_string()])
         .await
         .is_err());
-    invites::admin(pool, &["list".into()]).await.unwrap();
-    check_devices(pool, &router, account, token).await;
+    invites::admin(&pool, &["list".into()]).await.unwrap();
     // A revoked key cannot be activated again.
-    let repeated = router.oneshot(redeem(&code, token)).await.unwrap();
+    assert!(accounts::revoke(&pool, account).await.unwrap());
+    let repeated = server.redeem(&code, token).await;
     assert_eq!(repeated.status(), StatusCode::GONE);
 }
 
-/// Devices share an account, which can be revoked and restored. Leaves only a new one.
-async fn check_devices(pool: &PgPool, router: &axum::Router, account: Uuid, first: &str) {
-    let send = |path: &str, token: &str, body: serde_json::Value| {
-        let method = if path == "/api/jobs" { "GET" } else { "POST" };
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {token}"))
-            .body(Body::from(body.to_string()))
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn devices_share_an_account() {
+    with_database(check_devices).await;
+}
+
+/// Devices share an account, which can be revoked and restored.
+async fn check_devices(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let account = server.account;
+    let first = &server.token;
+    let invite = |token: &str| server.send(request("POST", "/api/invites", Some(token), ""));
+    let unknown = invite(&auth::generate_token()).await;
+    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+    // Invites from the admin count towards the hourly limit too.
+    let mut connection = pool.acquire().await.unwrap();
+    for _ in 0..3 {
+        invites::issue(&mut connection, account, 24, "https://clips.example")
+            .await
             .unwrap();
-        let router = router.clone();
-        async move {
-            let response = router.oneshot(request).await.unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), 8192).await.unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            (status, body)
-        }
-    };
-    let nothing = serde_json::Value::Null;
-    let unknown = auth::generate_token();
-    let (status, _) = send("/api/invites", &unknown, nothing.clone()).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    drop(connection);
     // A device adds two others.
-    let mut devices = vec![first.to_string()];
+    let mut devices = vec![first.clone()];
     for _ in 0..2 {
-        let (status, body) = send("/api/invites", first, nothing.clone()).await;
-        assert_eq!(status, StatusCode::CREATED);
-        let link = body["url"].as_str().unwrap();
-        let code = link.strip_prefix("https://clips.example/invite#").unwrap();
+        let response = invite(first).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = json_body(response).await;
         let key = auth::generate_token();
-        let body = serde_json::json!({ "code": code, "key": key });
-        let (status, _) = send("/api/invites/redeem", "", body).await;
-        assert_eq!(status, StatusCode::CREATED);
+        let redeemed = server
+            .redeem(code(body["url"].as_str().unwrap()), &key)
+            .await;
+        assert_eq!(redeemed.status(), StatusCode::CREATED);
         devices.push(key);
     }
     let short: bool = sqlx::query_scalar(
-        "SELECT expires_at <= now() + INTERVAL '1 hour' FROM invites
-         ORDER BY created_at DESC LIMIT 1",
+        r#"
+        SELECT expires_at <= now() + INTERVAL '1 hour'
+        FROM invites
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
     )
-    .fetch_one(pool)
+    .fetch_one(&pool)
     .await
     .unwrap();
     assert!(short);
     // All of them see the clips of the account.
-    let clip = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO clips(id,account_id,url,start_ms,end_ms,mode,bytes,created_at)
-         VALUES ($1,$2,'',0,1,'video',1,now())",
-    )
-    .bind(clip)
-    .bind(account)
-    .execute(pool)
-    .await
-    .unwrap();
+    let clip = add_job(&pool, account).await;
+    publish(&pool, clip, b"clip").await;
     for device in &devices {
-        let (status, body) = send("/api/jobs", device, nothing.clone()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["jobs"][0]["id"], clip.to_string());
+        assert_eq!(server.list(device, 5).await[0]["id"], clip.to_string());
     }
-    // This hour, the account already had three invites from the admin.
-    let (status, _) = send("/api/invites", first, nothing.clone()).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // With the three from the admin, these were five invites within an hour.
+    let limited = invite(first).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     sqlx::query("UPDATE invites SET created_at = created_at - INTERVAL '1 hour'")
-        .execute(pool)
+        .execute(&pool)
         .await
         .unwrap();
     // A device can make a link right before it is revoked.
-    let (_, body) = send("/api/invites", &devices[1], nothing.clone()).await;
-    let link = body["url"].as_str().unwrap().to_string();
+    let body = json_body(invite(&devices[1]).await).await;
+    let link = body["url"].as_str().unwrap();
     // Revoking the account leaves none.
-    accounts::admin(pool, &["list".into()]).await.unwrap();
+    accounts::admin(&pool, &["list".into()]).await.unwrap();
     let revoke = |id: Uuid| ["revoke".to_string(), id.to_string()];
-    assert!(accounts::admin(pool, &revoke(Uuid::nil())).await.is_err());
-    accounts::admin(pool, &revoke(account)).await.unwrap();
+    assert!(accounts::admin(&pool, &revoke(Uuid::nil())).await.is_err());
+    accounts::admin(&pool, &revoke(account)).await.unwrap();
     for device in &devices {
-        let (status, _) = send("/api/jobs", device, nothing.clone()).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let response = server
+            .send(request("GET", "/api/jobs", Some(device), ""))
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
-    let code = link.split('#').nth(1).unwrap();
-    let body = serde_json::json!({ "code": code, "key": auth::generate_token() });
-    let (status, _) = send("/api/invites/redeem", "", body).await;
-    assert_eq!(status, StatusCode::GONE);
+    let redeemed = server.redeem(code(link), &auth::generate_token()).await;
+    assert_eq!(redeemed.status(), StatusCode::GONE);
     // Another invite gives access to its clips again.
     let mut connection = pool.acquire().await.unwrap();
     let args = ["--account".to_string(), account.to_string()];
     let (found, name, _) = accounts::from_args(&mut connection, &args).await.unwrap();
-    assert_eq!((found, name.as_str()), (account, "invited user"));
+    assert_eq!((found, name.as_str()), (account, "test"));
     let (_, link) = invites::issue(&mut connection, found, 24, "https://clips.example")
         .await
         .unwrap();
     drop(connection);
-    let code = link.split('#').nth(1).unwrap();
     let key = auth::generate_token();
-    let body = serde_json::json!({ "code": code, "key": key });
-    let (status, _) = send("/api/invites/redeem", "", body).await;
-    assert_eq!(status, StatusCode::CREATED);
-    let (_, body) = send("/api/jobs", &key, nothing).await;
-    assert_eq!(body["jobs"][0]["id"], clip.to_string());
+    let redeemed = server.redeem(code(&link), &key).await;
+    assert_eq!(redeemed.status(), StatusCode::CREATED);
+    assert_eq!(server.list(&key, 5).await[0]["id"], clip.to_string());
 }

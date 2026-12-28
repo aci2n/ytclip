@@ -28,8 +28,10 @@ pub async fn issue(
     let id = Uuid::new_v4();
     let code = auth::generate_token();
     sqlx::query(
-        "INSERT INTO invites(id,account_id,digest,expires_at)
-         VALUES ($1,$2,$3,now() + make_interval(hours => $4))",
+        r#"
+        INSERT INTO invites (id, account_id, digest, expires_at)
+        VALUES ($1, $2, $3, now() + make_interval(hours => $4))
+        "#,
     )
     .bind(id)
     .bind(account)
@@ -120,8 +122,11 @@ pub async fn add_device(State(app): State<App>, caller: Caller) -> ApiResult {
     // A revoked device must not leave an invite behind.
     caller.recheck(&mut tx).await?;
     let recent: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM invites
-         WHERE account_id = $1 AND created_at > now() - INTERVAL '1 hour'",
+        r#"
+        SELECT count(*)
+        FROM invites
+        WHERE account_id = $1 AND created_at > now() - INTERVAL '1 hour'
+        "#,
     )
     .bind(caller.account)
     .fetch_one(&mut *tx)
@@ -160,7 +165,12 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
     let created = || (StatusCode::CREATED, Json(json!({}))).into_response();
     let mut tx = app.pool.begin().await.map_err(internal)?;
     let invite = sqlx::query(
-        "SELECT id, account_id, revoked, key_id, expires_at FROM invites WHERE digest=$1 FOR UPDATE",
+        r#"
+        SELECT id, account_id, revoked, key_id, expires_at
+        FROM invites
+        WHERE digest = $1
+        FOR UPDATE
+        "#,
     )
     .bind(auth::digest(&code))
     .fetch_optional(&mut *tx)
@@ -169,7 +179,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
     .ok_or_else(invalid)?;
     if let Some(key_id) = invite.get::<Option<Uuid>, _>("key_id") {
         let repeated: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM api_keys WHERE id=$1 AND digest=$2 AND NOT revoked)",
+            "SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1 AND digest = $2 AND NOT revoked)",
         )
         .bind(key_id)
         .bind(auth::digest(&key))
@@ -190,7 +200,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
     let key_id = auth::issue(&mut tx, invite.get("account_id"), &key)
         .await
         .map_err(internal)?;
-    sqlx::query("UPDATE invites SET key_id=$1 WHERE id=$2")
+    sqlx::query("UPDATE invites SET key_id = $1 WHERE id = $2")
         .bind(key_id)
         .bind(invite.get::<Uuid, _>("id"))
         .execute(&mut *tx)
