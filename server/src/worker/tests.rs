@@ -265,13 +265,13 @@ esac
     let outcome = tokio::time::timeout(Duration::from_secs(20), async {
         // Deleting a running job must stop its downloader and free the worker.
         loop {
-            let (phase, progress): (String, Option<f64>) =
-                sqlx::query_as("SELECT phase, progress FROM jobs WHERE id=$1")
+            let progress: Option<f64> =
+                sqlx::query_scalar("SELECT progress FROM jobs WHERE id = $1")
                     .bind(cancelled)
                     .fetch_one(&pool)
                     .await
                     .unwrap();
-            if phase == "downloading" && progress == Some(50.) {
+            if progress == Some(50.) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
