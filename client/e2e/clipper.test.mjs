@@ -16,6 +16,8 @@ let requests;
 // What the server answers: its jobs, or an error instead of accepting a clip.
 let jobs;
 let refusal;
+// Answers wait for this.
+let ready;
 
 const server = createServer(async (request, response) => {
   const { method, url } = request;
@@ -37,6 +39,7 @@ const server = createServer(async (request, response) => {
   for await (const chunk of request) body += chunk;
   const key = request.headers.authorization;
   requests.push({ method, url, key, body: body && JSON.parse(body) });
+  await ready;
   if (key === "Bearer wrong") {
     return response.writeHead(401).end('{"error":"invalid API key"}');
   }
@@ -74,9 +77,17 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
+  ready = null;
   firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
 });
+
+/** Hold the answers of the server until the returned function is called. */
+function hold() {
+  let respond;
+  ready = new Promise((resolve) => (respond = resolve));
+  return respond;
+}
 
 const complete = (id) => {
   const job = jobs.find((job) => job.id === id);
@@ -523,7 +534,7 @@ test("the trimmer is above the button while that is in view", async () => {
   await near("button", 0, 20);
 });
 
-test("clips are in YouTube's header, where they do not cover the video", async () => {
+test("clips are in YouTube's header and do not cover the video", async () => {
   await firefox.press("x");
   await firefox.press("x");
   await shows("Clipping 42%");
@@ -628,8 +639,13 @@ test("a small button in YouTube's header lists the recent clips", async () => {
   await lists();
   await clickRecent();
   await lists("No clips yet");
-  // Escape only closes the list, which is on top.
+  // It could be on top of the trimmer.
   await firefox.press("x");
+  await selects("0:11", "0:41", "30 s");
+  await lists();
+  // Escape closes one after the other.
+  await clickRecent();
+  await lists("No clips yet");
   await firefox.press("Escape");
   await lists();
   await selects("0:11", "0:41", "30 s");
@@ -761,9 +777,15 @@ test("the key is requested when it is missing or wrong", async () => {
   firefox.answer("wrong");
   await clickRecent();
   await lists("invalid API key");
+  const { length } = firefox.dialogs;
   await clickRecent();
+  await lists();
+  assert.equal(firefox.dialogs.length, length);
   firefox.answer("secret");
+  const respond = hold();
   await clickRecent();
+  await lists("Loading…");
+  respond();
   await lists("No clips yet");
 });
 

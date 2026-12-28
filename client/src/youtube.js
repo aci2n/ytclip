@@ -61,8 +61,8 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The place for clips that are done or being made. They cannot cover the video
-  // there.
+  // The place for clips that are done or being made. There, they cannot cover
+  // the video.
   header() {
     return document.querySelector(this.headerButtons);
   },

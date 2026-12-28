@@ -48,7 +48,7 @@
   // Remove a result once it has been in view for some seconds.
   function expire(chip, seconds = 8) {
     if (seconds === 0) return chip.remove();
-    const seen = !document.hidden && !header.hidden;
+    const seen = !document.hidden && chip.checkVisibility();
     setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
@@ -98,6 +98,8 @@
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
+    // The list could be on top of the trimmer.
+    recent.list.hidePopover();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);

@@ -82,8 +82,8 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The place for clips that are done or being made. They cannot cover the video
-  // there.
+  // The place for clips that are done or being made. There, they cannot cover
+  // the video.
   header() {
     return document.querySelector(this.headerButtons);
   },
@@ -937,7 +937,8 @@ function createRecent(hasKey) {
   });
 
   async function refresh() {
-    if (!list.hasChildNodes()) list.append("Loading…");
+    // Keep the clips that are already there, but not an old error.
+    if (!list.querySelector("a")) list.replaceChildren("Loading…");
     try {
       const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
       // The others are still being made or have failed.
@@ -1034,7 +1035,7 @@ function createRecent(hasKey) {
   // Remove a result once it has been in view for some seconds.
   function expire(chip, seconds = 8) {
     if (seconds === 0) return chip.remove();
-    const seen = !document.hidden && !header.hidden;
+    const seen = !document.hidden && chip.checkVisibility();
     setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
@@ -1084,6 +1085,8 @@ function createRecent(hasKey) {
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
+    // The list could be on top of the trimmer.
+    recent.list.hidePopover();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);

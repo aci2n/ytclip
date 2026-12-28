@@ -18,7 +18,8 @@ function createRecent(hasKey) {
   });
 
   async function refresh() {
-    if (!list.hasChildNodes()) list.append("Loading…");
+    // Keep the clips that are already there, but not an old error.
+    if (!list.querySelector("a")) list.replaceChildren("Loading…");
     try {
       const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
       // The others are still being made or have failed.
