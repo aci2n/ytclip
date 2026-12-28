@@ -618,25 +618,25 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
     assert!(std::str::from_utf8(&page)
         .unwrap()
         .contains("ytclip-invite-activate"));
-    let redeem = |code: &str| {
+    let redeem = |code: &str, key: &str| {
         Request::post("/api/invites/redeem")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::json!({ "code": code }).to_string()))
+            .body(Body::from(
+                serde_json::json!({ "code": code, "key": key }).to_string(),
+            ))
             .unwrap()
     };
-    for (code, expected) in [
-        ("invalid".to_string(), StatusCode::NOT_FOUND),
-        (auth::generate_token(), StatusCode::NOT_FOUND),
-        (expired, StatusCode::GONE),
-        (revoked, StatusCode::GONE),
+    let token = auth::generate_token();
+    for (code, key, expected) in [
+        ("invalid", token.as_str(), StatusCode::NOT_FOUND),
+        (&auth::generate_token(), &token, StatusCode::NOT_FOUND),
+        (&expired, &token, StatusCode::GONE),
+        (&revoked, &token, StatusCode::GONE),
+        // An unusable key does not use the invite up.
+        (&code, "short", StatusCode::BAD_REQUEST),
     ] {
-        let response = router.clone().oneshot(redeem(&code)).await.unwrap();
+        let response = router.clone().oneshot(redeem(code, key)).await.unwrap();
         assert_eq!(response.status(), expected);
-        let body = to_bytes(response.into_body(), 1024).await.unwrap();
-        assert!(serde_json::from_slice::<serde_json::Value>(&body)
-            .unwrap()
-            .get("key")
-            .is_none());
     }
     // The invite code authorizes enrollment, but it cannot authenticate a clip API request.
     let list_with_invite = Request::get("/api/jobs")
@@ -652,25 +652,33 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    // Two clients cannot share an invite, even at the same time.
+    let other = auth::generate_token();
     let (first, second) = tokio::join!(
-        router.clone().oneshot(redeem(&code)),
-        router.clone().oneshot(redeem(&code)),
+        router.clone().oneshot(redeem(&code, &token)),
+        router.clone().oneshot(redeem(&code, &other)),
     );
     let (first, second) = (first.unwrap(), second.unwrap());
-    let (accepted, refused) = if first.status() == StatusCode::CREATED {
-        (first, second)
+    let (token, other, accepted, refused) = if first.status() == StatusCode::CREATED {
+        (&token, &other, first, second)
     } else {
-        (second, first)
+        (&other, &token, second, first)
     };
     assert_eq!(accepted.status(), StatusCode::CREATED);
     assert_eq!(refused.status(), StatusCode::GONE);
     assert_eq!(accepted.headers()["cache-control"], "no-store");
-    let body = to_bytes(accepted.into_body(), 1024).await.unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let token = body["key"].as_str().unwrap();
-    assert!(auth::valid_token(token));
-    assert_ne!(token, code);
-    let redeem_with_key = router.clone().oneshot(redeem(token)).await.unwrap();
+    // A client that missed the response can repeat its request, even when the
+    // invite has expired since.
+    sqlx::query("UPDATE invites SET expires_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    for (key, expected) in [(token, StatusCode::CREATED), (other, StatusCode::GONE)] {
+        let response = router.clone().oneshot(redeem(&code, key)).await.unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    let redeem_with_key = router.clone().oneshot(redeem(token, token)).await.unwrap();
     assert_eq!(redeem_with_key.status(), StatusCode::NOT_FOUND);
     let stored: (String, String, String) = sqlx::query_as(
         "SELECT invites.digest, api_keys.digest, api_keys.name FROM invites
@@ -705,6 +713,12 @@ async fn check_invites(pool: &PgPool, router: axum::Router) {
         .await
         .is_err());
     invites::admin(pool, &["list".into()]).await.unwrap();
-    let repeated = router.oneshot(redeem(&code)).await.unwrap();
+    // A revoked key cannot be activated again.
+    sqlx::query("UPDATE api_keys SET revoked=true WHERE digest=$1")
+        .bind(auth::digest(token))
+        .execute(pool)
+        .await
+        .unwrap();
+    let repeated = router.oneshot(redeem(&code, token)).await.unwrap();
     assert_eq!(repeated.status(), StatusCode::GONE);
 }

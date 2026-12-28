@@ -211,51 +211,85 @@ test("another key is not used to look for the clip", async () => {
   assert.equal(requests.length, 2);
 });
 
-test("redeeming an invite configures its server without sending the old key", async () => {
+test("an invite registers a new key without sending the old one", async () => {
+  const origin = "https://clips.example";
   const code = "a".repeat(64);
-  const key = "b".repeat(64);
-  respond = (request) => reply(request, 201, { key });
-  await redeemInvite("https://clips.example", code);
+  respond = (request) => {
+    // The key must survive a lost response, so it is saved first.
+    const { key } = JSON.parse(request.data);
+    assert.deepEqual(storage.get("invite"), { origin, code, key });
+    assert.equal(getKey(), "secret");
+    reply(request, 201, {});
+  };
+  await redeemInvite(origin, code);
   const [request] = requests;
   assert.equal(request.method, "POST");
   assert.equal(request.url, "https://clips.example/api/invites/redeem");
   assert.equal(request.headers.Authorization, undefined);
-  assert.deepEqual(JSON.parse(request.data), { code });
+  const { key, ...rest } = JSON.parse(request.data);
+  assert.deepEqual(rest, { code });
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.deepEqual(storage.get("credentials"), { origin, key });
+  assert.equal(storage.get("invite"), null);
+});
+
+test("an older server's own key is used instead", async () => {
+  const key = "b".repeat(64);
+  respond = (request) => reply(request, 201, { key });
+  await redeemInvite("https://clips.example", "a".repeat(64));
   assert.equal(getServer(), "https://clips.example");
   assert.equal(getKey(), key);
 });
 
-test("a failed invite preserves the previous server and key", async () => {
-  for (const [status, body] of [
-    [410, { error: "This invite has already been used" }],
-    [201, { key: "invalid" }],
-    [201, { key: ["b".repeat(64)] }],
-    [201, { error: { toString: null } }],
-    [503, { error: "server is busy" }],
+test("an invite can be tried again with the same key", async () => {
+  const origin = "https://clips.example";
+  const code = "a".repeat(64);
+  for (const fail of [
+    (request) => request.onerror(),
+    (request) => request.ontimeout(),
+    (request) => request.onload({ status: 502, responseText: "<html>" }),
+    (request) => reply(request, 503, { error: "server is busy" }),
+    (request) => reply(request, 410, { error: { toString: null } }),
   ]) {
-    respond = (request) => reply(request, status, body);
-    await assert.rejects(redeemInvite("https://clips.example", "a".repeat(64)));
+    respond = fail;
+    await assert.rejects(redeemInvite(origin, code));
     assert.equal(getServer(), "https://ytclip.i2n.duckdns.org");
     assert.equal(getKey(), "secret");
   }
-  await assert.rejects(redeemInvite("http://clips.example", "a".repeat(64)));
+  await assert.rejects(redeemInvite("http://clips.example", code));
   assert.equal(requests.length, 5);
+  respond = (request) => reply(request, 201, {});
+  await redeemInvite(origin, code);
+  const keys = requests.map(({ data }) => JSON.parse(data).key);
+  assert.equal(new Set(keys).size, 1);
+  assert.equal(getKey(), keys[0]);
+  // Another invite gets another key.
+  await redeemInvite(origin, "b".repeat(64));
+  assert.notEqual(getKey(), keys[0]);
+});
+
+test("a key is only repeated to the server it was made for", async () => {
+  const code = "a".repeat(64);
+  respond = (request) => request.onerror();
+  await assert.rejects(redeemInvite("https://first.example", code));
+  await assert.rejects(redeemInvite("https://second.example", code));
+  const [first, second] = requests.map(({ data }) => JSON.parse(data).key);
+  assert.notEqual(first, second);
 });
 
 test("concurrent invite completions each save a matching server and key", async () => {
-  const firstKey = "a".repeat(64);
-  const secondKey = "b".repeat(64);
   const code = "c".repeat(64);
   respond = () => {};
   const first = redeemInvite("https://first.example", code);
   const second = redeemInvite("https://second.example", code);
-  reply(requests[1], 201, { key: secondKey });
+  const [firstKey, secondKey] = requests.map(({ data }) => JSON.parse(data).key);
+  reply(requests[1], 201, {});
   await second;
   assert.deepEqual(storage.get("credentials"), {
     origin: "https://second.example",
     key: secondKey,
   });
-  reply(requests[0], 201, { key: firstKey });
+  reply(requests[0], 201, {});
   await first;
   assert.deepEqual(storage.get("credentials"), {
     origin: "https://first.example",

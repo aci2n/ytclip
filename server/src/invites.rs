@@ -114,27 +114,42 @@ pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::er
 #[derive(Deserialize)]
 struct Redemption {
     code: String,
+    key: String,
 }
 
+/// Register the key that the client generated and already saved. If it misses
+/// the response, it can repeat the request with the same key.
 pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
-    let Redemption { code } = read_body(request).await?;
+    let Redemption { code, key } = read_body(request).await?;
     let invalid = || error(StatusCode::NOT_FOUND, "Invalid invite link");
     if !auth::valid_token(&code) {
         return Err(invalid());
     }
+    if !auth::valid_token(&key) {
+        return Err(error(StatusCode::BAD_REQUEST, "Invalid API key format"));
+    }
+    let created = || (StatusCode::CREATED, Json(json!({}))).into_response();
     let mut tx = app.pool.begin().await.map_err(internal)?;
     let invite = sqlx::query(
-        "SELECT id, name, revoked, redeemed_at, expires_at FROM invites WHERE digest=$1 FOR UPDATE",
+        "SELECT id, name, revoked, key_id, expires_at FROM invites WHERE digest=$1 FOR UPDATE",
     )
     .bind(auth::digest(&code))
     .fetch_optional(&mut *tx)
     .await
     .map_err(internal)?
     .ok_or_else(invalid)?;
-    if invite
-        .get::<Option<DateTime<Utc>>, _>("redeemed_at")
-        .is_some()
-    {
+    if let Some(key_id) = invite.get::<Option<Uuid>, _>("key_id") {
+        let repeated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM api_keys WHERE id=$1 AND digest=$2 AND NOT revoked)",
+        )
+        .bind(key_id)
+        .bind(auth::digest(&key))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if repeated {
+            return Ok(created());
+        }
         return Err(error(StatusCode::GONE, "This invite has already been used"));
     }
     if invite.get::<bool, _>("revoked") {
@@ -144,7 +159,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
         return Err(error(StatusCode::GONE, "This invite has expired"));
     }
     let name: String = invite.get("name");
-    let (key_id, token) = auth::issue(&mut tx, &name).await.map_err(internal)?;
+    let key_id = auth::issue(&mut tx, &name, &key).await.map_err(internal)?;
     sqlx::query("UPDATE invites SET redeemed_at=now(), key_id=$1 WHERE id=$2")
         .bind(key_id)
         .bind(invite.get::<Uuid, _>("id"))
@@ -152,7 +167,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    Ok((StatusCode::CREATED, Json(json!({ "key": token }))).into_response())
+    Ok(created())
 }
 
 pub async fn page() -> impl IntoResponse {

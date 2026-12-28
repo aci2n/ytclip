@@ -39,16 +39,30 @@ function setServer(value) {
   GM_setValue("credentials", { origin, key: "" });
 }
 
-// Exchange an invite without sending the existing API key. Save credentials
-// only after the server has returned a valid replacement.
+// The key for an invite, saved before the server knows it. If its answer gets
+// lost, activating the invite again sends the same key, even after a reload.
+function inviteKey(origin, code) {
+  const pending = GM_getValue("invite", null);
+  if (pending?.origin === origin && pending.code === code) return pending.key;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  GM_setValue("invite", { origin, code, key });
+  return key;
+}
+
+// Register a new key with an invite, without sending the existing one. Replace
+// that only after the server has accepted the new one.
 async function redeemInvite(origin, code) {
   origin = validateOrigin(origin);
+  const newKey = inviteKey(origin, code);
   const key = await new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
       method: "POST",
       url: origin + "/api/invites/redeem",
       headers: { "Content-Type": "application/json" },
-      data: JSON.stringify({ code }),
+      data: JSON.stringify({ code, key: newKey }),
       anonymous: true,
       timeout: 15000,
       onload: ({ status, responseText }) => {
@@ -58,13 +72,8 @@ async function redeemInvite(origin, code) {
         } catch {
           // A proxy may return an HTML error instead.
         }
-        if (
-          status === 201 &&
-          typeof body?.key === "string" &&
-          /^[a-f0-9]{64}$/i.test(body.key)
-        ) {
-          return resolve(body.key);
-        }
+        // Servers from before 0.6.5 ignore the new key and return their own.
+        if (status === 201) return resolve(body?.key ?? newKey);
         const message = typeof body?.error === "string"
           ? body.error
           : `Server error (HTTP ${status})`;
@@ -75,6 +84,7 @@ async function redeemInvite(origin, code) {
     });
   });
   GM_setValue("credentials", { origin, key });
+  GM_setValue("invite", null);
 }
 
 function request(method, path, data) {

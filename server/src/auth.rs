@@ -20,26 +20,28 @@ pub fn valid_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Store a key, of which the database only keeps the digest.
 pub async fn issue(
     connection: &mut PgConnection,
     name: &str,
-) -> Result<(Uuid, String), sqlx::Error> {
+    token: &str,
+) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::new_v4();
-    let token = generate_token();
     sqlx::query("INSERT INTO api_keys(id,name,digest) VALUES ($1,$2,$3)")
         .bind(id)
         .bind(name)
-        .bind(digest(&token))
+        .bind(digest(token))
         .execute(connection)
         .await?;
-    Ok((id, token))
+    Ok(id)
 }
 
 pub async fn admin(pool: &PgPool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match args.first().map(String::as_str) {
         Some("issue") => {
             let name = args.get(1).ok_or("key issue requires a name")?;
-            let (id, token) = issue(&mut *pool.acquire().await?, name).await?;
+            let token = generate_token();
+            let id = issue(&mut *pool.acquire().await?, name, &token).await?;
             println!("ID: {id}\nAPI key (save now): {token}");
         }
         Some("revoke") => {

@@ -12,7 +12,6 @@ const script = read("../dist/ytclip.user.js");
 const invitePage = read("../../server/templates/invite.html");
 const manager = read("manager.js");
 const inviteCode = "a".repeat(64);
-const inviteKey = "b".repeat(64);
 let scriptInstalled = false;
 // The key that is stored before the script starts.
 let savedKey = "";
@@ -55,7 +54,7 @@ const server = createServer(async (request, response) => {
     if (inviteRefusal) {
       return response.writeHead(503).end(JSON.stringify({ error: inviteRefusal }));
     }
-    return response.writeHead(201).end(JSON.stringify({ key: inviteKey }));
+    return response.writeHead(201).end("{}");
   }
   if (url === "/manager.js") {
     response.setHeader("content-type", "text/javascript");
@@ -931,13 +930,15 @@ test("the invite guide detects installation and activates only on a real click",
   inviteRefusal = "";
   await firefox.click(await find("#ytclip-invite-activate"));
   await firefox.wait(() => !document.querySelector("#ytclip-invite-success").hidden);
+  const inviteKey = await firefox.run(() => storage.credentials.key);
+  assert.match(inviteKey, /^[a-f0-9]{64}$/);
+  // Trying again sends the same key.
   assert.deepEqual(redeemed(), Array.from({ length: 2 }, () => ({
     method: "POST",
     url: "/api/invites/redeem",
     key: undefined,
-    body: { code: inviteCode },
+    body: { code: inviteCode, key: inviteKey },
   })));
-  assert.equal(await firefox.run(() => storage.credentials.key), inviteKey);
   assert.equal(await firefox.run(() => storage.credentials.origin), origin);
   assert.equal(await firefox.run(() => location.hash), "");
   assert.equal(await firefox.run((key) => document.documentElement.outerHTML.includes(key), inviteKey), false);

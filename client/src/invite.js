@@ -1,5 +1,5 @@
 // The invite page and userscript communicate through the guide's DOM. Only
-// this privileged script sees the API key returned by the server.
+// this privileged script sees the API key, which it generates.
 
 function setupInvite() {
   const guide = document.getElementById("ytclip-invite");
@@ -48,7 +48,7 @@ function setupInvite() {
     } catch (error) {
       const advice = error.status === 404 || error.status === 410
         ? "Request a new invitation from your administrator."
-        : "Try again. If the invitation has been used, contact your administrator.";
+        : "Try again.";
       status.textContent = `${error.message}. ${advice}`;
       busy = false;
       if (code() !== invite) update();
