@@ -163,13 +163,11 @@ const lists = (...expected) =>
       firefox.run(() => {
         const list = document.querySelector("#ytclip-list");
         if (!list.checkVisibility()) return [];
-        const rows = "#ytclip-problem, .ytclip-clip, #ytclip-label";
-        return [...list.querySelectorAll(rows)]
-          .filter((row) => row.checkVisibility())
-          .map((row) => {
-            const progress = row.querySelector("progress");
-            return row.textContent + (progress ? ` ${progress.value}%` : "");
-          });
+        const rows = "#ytclip-note:not(:empty), .ytclip-clip";
+        return [...list.querySelectorAll(rows)].map((row) => {
+          const progress = row.querySelector("progress");
+          return row.textContent + (progress ? ` ${progress.value}%` : "");
+        });
       }),
     expected,
   );
@@ -548,7 +546,7 @@ test("the button counts the clips being made and shows results", async () => {
   const second = "Example video0:21–0:51";
   const third = "Example video0:31–1:01";
   await hoverButton();
-  await lists(`${third} 42%`, `${second} 42%`, `${first} 42%`, "Clip (x)");
+  await lists(`${third} 42%`, `${second} 42%`, `${first} 42%`);
   const seen = await firefox.run(() => {
     const list = document.querySelector("#ytclip-list");
     const { left, top } = list.getBoundingClientRect();
@@ -558,7 +556,7 @@ test("the button counts the clips being made and shows results", async () => {
   complete("clip1");
   await marks("2");
   const buttons = "CopyDelete";
-  await lists(`${third} 42%`, `${second} 42%`, first + buttons, "Clip (x)");
+  await lists(`${third} 42%`, `${second} 42%`, first + buttons);
   // The reason stays until it has been seen.
   await leave();
   await lists();
@@ -572,12 +570,12 @@ test("the button counts the clips being made and shows results", async () => {
   await firefox.wait(() => copied.length === 2);
   await marks("!");
   await hoverButton();
-  await lists(second + error, third + buttons, first + buttons, "Clip (x)");
+  await lists(second + error, third + buttons, first + buttons);
   await leave();
   await lists();
   await marks("");
   await hoverButton();
-  await lists(third + buttons, first + buttons, "Clip (x)");
+  await lists(third + buttons, first + buttons);
 });
 
 test("the list has the latest clips and what to do with them", async () => {
@@ -590,7 +588,7 @@ test("the list has the latest clips and what to do with them", async () => {
   jobs.push({ ...clip, state: "running", share_url: null });
   await hoverButton();
   const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
-  await lists(...rows, "Clip (x)");
+  await lists(...rows);
   // It is above the button, and both end on the same side.
   const gaps = await firefox.run(() => {
     const [button, list] = ["#ytclip-button", "#ytclip-list"].map((selector) =>
@@ -622,13 +620,10 @@ test("the list has the latest clips and what to do with them", async () => {
   assert.equal(jobs.length, 3);
   firefox.answer("");
   await click("Delete");
-  await firefox.wait(
-    () => document.querySelectorAll("#ytclip-list a").length === 1,
-  );
-  assert.deepEqual(
-    jobs.map(({ id }) => id),
-    ["b", undefined],
-  );
+  await lists(rows[1]);
+  await click("Delete");
+  await lists("Clip (x)");
+  assert.equal(jobs.length, 1);
 });
 
 test("the list only opens when it does not get in the way", async () => {
@@ -683,6 +678,15 @@ test("the list only opens when it does not get in the way", async () => {
   await hoverButton();
   await lists("Clip (x)");
   await firefox.press("Escape");
+  await lists();
+  // The browser does not say that the pointer has left a button that moves.
+  await leave();
+  await hoverButton();
+  await lists("Clip (x)");
+  await firefox.run(() => {
+    document.querySelector(".ytp-right-controls").style.display = "none";
+  });
+  await seek(5);
   await lists();
   // Without a video there is no button, so there is no place for its list.
   await leave();
@@ -813,15 +817,18 @@ test("the key is requested when it is missing or wrong", async () => {
   await marks("✓");
   const row = "Example video0:00–0:30CopyDelete";
   await hoverButton();
-  await lists(row, "Clip (x)");
+  await lists(row);
   // Pointing at the button does not ask for it.
   const { length } = firefox.dialogs;
-  for (const [key, ...rows] of [["wrong", "invalid API key", row], [""]]) {
+  for (const [key, ...rows] of [
+    ["wrong", "invalid API key", row],
+    ["", "Clip (x)"],
+  ]) {
     await leave();
     await lists();
     await firefox.run((key) => (storage.key = key), key);
     await hoverButton();
-    await lists(...rows, "Clip (x)");
+    await lists(...rows);
   }
   assert.equal(firefox.dialogs.length, length);
   assert.ok(requests.every(({ key }) => key !== "Bearer "));
@@ -857,5 +864,5 @@ test("a refused clip stays selected with the reason", async () => {
   await leave();
   await hoverButton();
   const clip = "Example video0:21–0:51";
-  await lists(clip + reason, `${clip} 42%`, "Clip (x)");
+  await lists(clip + reason, `${clip} 42%`);
 });

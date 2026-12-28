@@ -11,7 +11,7 @@
   const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
-    // This is also in the list, which is the tooltip instead of a title.
+    // The tooltip shows this, so there is no title.
     ariaLabel: "Clip (x)",
     onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
   });
@@ -35,9 +35,12 @@
     clips.list,
   );
 
-  // Moving a node that is already in place would interrupt clicks on it.
   function place(node, parent, method) {
-    if (node.parentElement !== parent) parent[method](node);
+    // Moving it would interrupt clicks on it.
+    if (node.parentElement === parent) return;
+    // The browser does not notice that the pointer leaves a node like this.
+    clips.hide();
+    parent[method](node);
   }
 
   // Follow the page and the video.
@@ -70,10 +73,10 @@
   }
 
   function open() {
+    clips.hide();
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
-    clips.hide();
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);

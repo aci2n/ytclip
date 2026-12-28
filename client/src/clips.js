@@ -11,29 +11,33 @@ function createClips(button, trimmer) {
   button.append(badge);
   // The clips being made, and those that failed until this has been seen.
   const unfinished = element("div");
-  // Why the finished clips could not be loaded.
-  const problem = element("div", { id: "ytclip-problem" });
-  const finished = element("div", { id: "ytclip-finished" });
+  const finished = element("div");
+  // Why the finished clips could not be loaded, or the button's name.
+  const note = element("div", { id: "ytclip-note" });
   const list = element(
     "div",
     {
       id: "ytclip-list",
       popover: "hint",
-      ontoggle({ newState }) {
+      onbeforetoggle({ newState }) {
         if (newState === "open") load();
         else forget();
       },
     },
     unfinished,
-    problem,
+    note,
     finished,
-    element("div", { id: "ytclip-label", textContent: button.ariaLabel }),
   );
 
   // Browsers cannot open a popover on hover by themselves yet.
   function toggle(open, delay) {
     clearTimeout(timer);
     timer = setTimeout(() => list.togglePopover(open), delay);
+  }
+
+  function hide() {
+    clearTimeout(timer);
+    list.hidePopover();
   }
 
   for (const node of [button, list]) {
@@ -59,18 +63,23 @@ function createClips(button, trimmer) {
   }
 
   async function load() {
-    problem.textContent = "";
-    // The button asks for the key. Pointing at it is not enough for that.
-    if (!ClipServer.key()) return finished.replaceChildren();
+    note.textContent = "";
+    note.className = "";
     try {
-      const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
+      // The button asks for the key. Pointing at it is not enough for that.
+      const { jobs } = ClipServer.key()
+        ? await ClipServer.request("GET", "/api/jobs?limit=100")
+        : { jobs: [] };
       // The server can finish a clip before this page notices.
       const others = jobs.filter(({ id }) => !making.has(id));
       const clips = others.filter(({ share_url }) => share_url);
       finished.replaceChildren(...clips.map(withLink));
     } catch ({ message }) {
-      problem.textContent = message;
+      note.textContent = message;
+      note.className = "ytclip-failed";
     }
+    // Without any clips, this is an ordinary tooltip.
+    if (!list.textContent) note.textContent = button.ariaLabel;
   }
 
   const name = ({ title }) => title || "Untitled video";
@@ -100,14 +109,13 @@ function createClips(button, trimmer) {
         if (!confirm(`${question} Its link will stop working.`)) return;
         try {
           await ClipServer.request("DELETE", `/api/jobs/${clip.id}`);
-          row.remove();
         } catch (error) {
           alert(error.message);
         }
+        load();
       },
     });
-    const row = describe(clip, link(name(clip), url, { title }), copy, remove);
-    return row;
+    return describe(clip, link(name(clip), url, { title }), copy, remove);
   }
 
   // Add a clip without a link, and its progress or what went wrong.
@@ -146,5 +154,5 @@ function createClips(button, trimmer) {
     mark();
   }
 
-  return { list, follow, fail, hide: () => toggle(false, 0) };
+  return { list, follow, fail, hide };
 }

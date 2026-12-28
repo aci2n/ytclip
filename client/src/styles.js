@@ -26,7 +26,7 @@ const ClipStyles = `
 
   #ytclip-button[hidden],
   #ytclip-badge:empty,
-  #ytclip-problem:empty,
+  #ytclip-list:not(:has(.ytclip-clip, #ytclip-note:not(:empty))),
   #ytclip-refusal:empty,
   #ytclip-trimmer[hidden] {
     display: none;
@@ -116,6 +116,7 @@ const ClipStyles = `
     max-height: min(280px, 100% - 28px);
     margin: 0 0 20px;
     padding: 8px 6px 8px 16px;
+    overscroll-behavior: contain;
     border: 0;
     border-radius: 12px;
     background: rgb(28 28 28 / 90%);
@@ -123,22 +124,7 @@ const ClipStyles = `
     pointer-events: auto;
   }
 
-  #ytclip-list:popover-open {
-    display: flex;
-    flex-direction: column;
-  }
-
-  #ytclip-finished {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  #ytclip-finished:not(:empty) {
-    margin-bottom: 8px;
-  }
-
-  #ytclip-label {
-    align-self: flex-end;
+  #ytclip-note {
     margin-right: 10px;
   }
 
@@ -175,14 +161,12 @@ const ClipStyles = `
     accent-color: #3ea6ff;
   }
 
-  .ytclip-clip.ytclip-failed,
-  #ytclip-problem,
+  #ytclip-list .ytclip-failed,
   #ytclip-refusal {
     color: #ff8a80;
   }
 
-  .ytclip-clip.ytclip-failed,
-  #ytclip-problem {
+  .ytclip-clip.ytclip-failed {
     flex-wrap: wrap;
     padding: 8px 10px 8px 0;
   }
