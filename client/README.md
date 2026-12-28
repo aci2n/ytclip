@@ -34,6 +34,8 @@ CSS anchor positioning keeps the trimmer above the button. A class moves it to t
 
 The clips being made must not cover the video, which can fill the window in theater mode, so they are beside the buttons in YouTube's header. Where `src/youtube.js` cannot find that, they are in the bottom-left corner of the window. In fullscreen there is no place for them, so they stay hidden until it ends.
 
+Next to them, a small button opens the list of finished clips. That is a popover, so the browser puts it on top of the page and closes it with Escape or a click somewhere else. The button needs YouTube's header. It is grey because that is visible on both light and dark, and YouTube's header can be dark in the light theme.
+
 When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a rejected key, which it forgets and asks for again. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the key's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
 
 To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).

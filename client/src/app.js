@@ -4,30 +4,17 @@
   // Whether the server is being asked for a clip.
   let asking = false;
 
-  function scissors() {
-    const svg = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(svg, "svg");
-    const path = document.createElementNS(svg, "path");
-    const handles =
-      "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
-    const blades = "M8.5 8.5 20 20M8.5 15.5 20 4";
-    icon.setAttribute("viewBox", "0 0 24 24");
-    path.setAttribute("d", handles + blades);
-    icon.append(path);
-    return icon;
-  }
-
-  const button = action("", {
+  const scissors =
+    "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
+    "M8.5 8.5 20 20M8.5 15.5 20 4";
+  const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
     title: "Clip (x)",
     // A double click only opens the trimmer.
     onclick: ({ detail }) => detail < 2 && clip(),
   });
-  button.append(scissors());
-  const recent = createRecent();
   const trimmer = createTrimmer(
-    recent.button,
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
@@ -37,11 +24,19 @@
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
-  // Above the bar, so that nothing else moves when they appear.
-  trimmer.node.prepend(recent.list, refusal);
+  // Above the bar, so that nothing else moves when it appears.
+  trimmer.node.prepend(refusal);
   const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
   // The clips being made, then their links or errors.
   const chips = element("div", { id: "ytclip-chips", role: "status" });
+  const recent = createRecent(hasKey);
+  const header = element(
+    "div",
+    { id: "ytclip-header" },
+    chips,
+    recent.button,
+    recent.list,
+  );
 
   function addChip(...children) {
     const chip = element("div", { className: "ytclip-chip" }, ...children);
@@ -52,7 +47,7 @@
   // Remove a result once it has been in view for some seconds.
   function expire(chip, seconds = 8) {
     if (seconds === 0) return chip.remove();
-    const seen = !document.hidden && !chips.hidden;
+    const seen = !document.hidden && !header.hidden;
     setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
@@ -78,8 +73,8 @@
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
     // Nothing there covers the video. Fullscreen has no such place.
-    place(chips, YouTube.header() ?? document.body, "prepend");
-    chips.hidden = Boolean(fullscreenElement);
+    place(header, YouTube.header() ?? document.body, "prepend");
+    header.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
@@ -102,7 +97,6 @@
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
-    recent.toggle(false);
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);
@@ -142,7 +136,7 @@
       // Another clip may have finished before its link was pasted. In
       // fullscreen, that can be long ago.
       const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
-      GM_setClipboard(chips.hidden ? url : links.join("\n"));
+      GM_setClipboard(header.hidden ? url : links.join("\n"));
       recent.refresh();
     } catch (error) {
       chip.replaceChildren(error.message);
@@ -185,11 +179,12 @@
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
+    // The browser closes the list, which comes first.
+    const listed = recent.list.matches(":popover-open");
     if (key === "x") clip();
-    if (key === "escape") trimmer.leave();
+    if (key === "escape" && !listed) trimmer.leave();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
-    if (key === "r" && trimmer.selection) recent.toggle();
   }
 
   GM_registerMenuCommand("Set API key", setKey);
@@ -198,14 +193,14 @@
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);
-  // Leave the place above the button when that scrolls away, or when the trimmer
-  // with its list open would not fit there. CSS alone would not return to it.
+  // Leave the place above the button when that scrolls away, or when an error
+  // would not fit there. CSS alone would not return to it.
   new IntersectionObserver(
     (changes) => {
       const { isIntersecting } = changes.at(-1);
       bubble.classList.toggle("ytclip-corner", !isIntersecting);
     },
-    { rootMargin: "-380px 0px 0px" },
+    { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
 })();

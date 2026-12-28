@@ -36,7 +36,7 @@ You only need to configure the key once. Keep it private.
 
 ## 4. Create and share clips
 
-1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video goes on, and repeats them.
+1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on and then repeats them.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag, and plays the clip when you let go.
 3. Click **Clip**. If the 30 seconds were right from the beginning, clicking the scissors again is enough.
 4. The top of the page shows the progress, beside YouTube's own buttons. When the clip is done, its link is copied for you: just paste it. Click **Open** to see the clip's page, where anyone can play and download it and find the original video.
@@ -48,14 +48,13 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 | **S** or **E** | Start or end the clip at the current moment |
 | **↑** or **↓** after clicking a time | Move it by a second, or by a tenth of one with **Shift** |
 | **X** | Make the clip |
-| **R** | Show or hide your recent clips |
 | **Esc** | Cancel, or leave fullscreen |
 
 You can also type a time, such as 1:23 or 1:23.5.
 
-Click **Recent** to find your latest clips again. Click the title of one to open its page, or copy its link or delete it.
+To find your latest clips again, click the small clock at the top of the page, beside YouTube's own buttons. Click the title of a clip to open its page, or copy its link or delete it.
 
-While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be under **Recent**. In fullscreen, the progress stays hidden, but the link is copied all the same. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
+While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be in that list. In fullscreen, the progress stays hidden, but the link is copied all the same. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 
 Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an API key. The page's link preview shows the video's title and an image from the clip.
 

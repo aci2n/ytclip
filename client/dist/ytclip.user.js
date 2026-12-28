@@ -82,7 +82,8 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The place for messages, which cannot cover the video there.
+  // The place for clips that are done or being made. They cannot cover the video
+  // there.
   header() {
     return document.querySelector(this.headerButtons);
   },
@@ -91,6 +92,8 @@ const YouTube = {
   // second sign, in case YouTube's own event goes away. Media events do not
   // bubble, so capture them.
   onChange(callback) {
+    // YouTube makes the header after this script starts.
+    window.addEventListener("load", callback);
     document.addEventListener("yt-navigate-finish", callback);
     for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
       document.addEventListener(type, callback, true);
@@ -284,24 +287,26 @@ const ClipStyles = `
     opacity: 0.4;
   }
 
-  #ytclip-button svg {
+  #ytclip-button svg,
+  #ytclip-recent-button svg {
     width: 24px;
     height: 24px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   #ytclip-button[hidden],
-  #ytclip-recent[hidden],
   #ytclip-refusal:empty,
-  #ytclip-chips[hidden],
+  #ytclip-header[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
   #ytclip-bubble,
+  #ytclip-header,
   #ytclip-chips {
     z-index: 9999;
     display: flex;
@@ -360,17 +365,21 @@ const ClipStyles = `
   }
 
   /* Beside the buttons in YouTube's header. Only its search box shrinks. */
-  #end:has(.ytclip-chip),
-  #ytclip-chips,
+  #end:has(#ytclip-header),
+  #ytclip-header,
   .ytclip-chip {
     flex-shrink: 0;
   }
 
-  /* Without that header. */
-  body > #ytclip-chips {
+  /* Without that header, there is only a place for the clips being made. */
+  body > #ytclip-header {
     position: fixed;
     left: 16px;
     bottom: 16px;
+  }
+
+  body > #ytclip-header #ytclip-recent-button {
+    display: none;
   }
 
   .ytclip-chip {
@@ -386,11 +395,44 @@ const ClipStyles = `
     background: #282828;
   }
 
-  /* About four clips. */
+  /* This grey is visible in YouTube's light and dark themes. */
+  #ytclip-recent-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin-right: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: #909090;
+    cursor: pointer;
+  }
+
+  #ytclip-recent-button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  #ytclip-recent-button:hover,
+  #ytclip-recent-button:has(+ :popover-open) {
+    background: rgb(144 144 144 / 25%);
+  }
+
+  /* Below its button. */
   #ytclip-recent {
-    max-height: 150px;
-    margin-bottom: 12px;
-    overflow-y: auto;
+    position-area: bottom span-left;
+    box-sizing: border-box;
+    max-width: min(480px, 100vw - 32px);
+    max-height: min(400px, 100vh - 80px);
+    margin: 8px 0;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 12px;
+    background: #282828;
+    color: inherit;
     overscroll-behavior: contain;
   }
 
@@ -399,6 +441,7 @@ const ClipStyles = `
     align-items: center;
     gap: 6px;
     height: 34px;
+    margin-right: -10px;
   }
 
   .ytclip-clip a {
@@ -522,6 +565,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button,
+  .ytclip-clip button,
   .ytclip-chip a {
     flex: none;
     padding: 6px 10px;
@@ -540,7 +584,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button:hover,
-  #ytclip-recent-button[aria-expanded="true"],
+  .ytclip-clip button:hover,
   .ytclip-chip a:hover {
     background: rgb(255 255 255 / 15%);
   }
@@ -563,6 +607,17 @@ function element(tag, properties, ...children) {
   return node;
 }
 
+// Lines on a grid of 24 by 24.
+function icon(lines) {
+  const svg = "http://www.w3.org/2000/svg";
+  const node = document.createElementNS(svg, "svg");
+  const path = document.createElementNS(svg, "path");
+  node.setAttribute("viewBox", "0 0 24 24");
+  path.setAttribute("d", lines);
+  node.append(path);
+  return node;
+}
+
 // Clicks with this on mousedown leave the focus to YouTube, whose shortcuts do
 // not work on other focused controls. They only end typing.
 function keepFocus(event) {
@@ -573,13 +628,12 @@ function keepFocus(event) {
   }
 }
 
-function action(textContent, properties) {
-  return element("button", {
-    type: "button",
-    textContent,
-    onmousedown: keepFocus,
-    ...properties,
-  });
+function action(content, properties) {
+  return element(
+    "button",
+    { type: "button", onmousedown: keepFocus, ...properties },
+    content,
+  );
 }
 
 function link(textContent, href, properties) {
@@ -851,23 +905,26 @@ function createTrimmer(...buttons) {
     },
   };
 }
-// The latest clips of this key, in a list that is closed until it is needed.
-function createRecent() {
-  const list = element("div", { id: "ytclip-recent", hidden: true });
-  const button = action("Recent", {
+// The latest clips of the key, in a list that a small button opens.
+function createRecent(hasKey) {
+  const clock = "M3.5 4.5v4h4M3.9 8.5a8.8 8.8 0 1 1-.7 3.5M12 7.5V12l3 2";
+  // The browser closes a popover with Escape or a click somewhere else.
+  const list = element("div", {
+    id: "ytclip-recent",
+    popover: "auto",
+    onbeforetoggle(event) {
+      if (event.newState === "closed") return;
+      if (hasKey()) refresh();
+      else event.preventDefault();
+    },
+  });
+  const button = action(icon(clock), {
     id: "ytclip-recent-button",
-    title: "Show or hide your latest clips (r)",
-    onclick: () => toggle(),
+    title: "Recent clips",
+    popoverTargetElement: list,
   });
 
-  function toggle(open = list.hidden) {
-    list.hidden = !open;
-    button.ariaExpanded = open;
-    refresh();
-  }
-
   async function refresh() {
-    if (list.hidden) return;
     if (!list.hasChildNodes()) list.append("Loading…");
     try {
       const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
@@ -913,7 +970,7 @@ function createRecent() {
     refresh();
   }
 
-  return { list, button, toggle, refresh };
+  return { list, button, refresh };
 }
 // One button in YouTube's player. The first click selects the current moment and
 // what surrounds it, which can be adjusted, and the second one makes the clip.
@@ -921,30 +978,17 @@ function createRecent() {
   // Whether the server is being asked for a clip.
   let asking = false;
 
-  function scissors() {
-    const svg = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(svg, "svg");
-    const path = document.createElementNS(svg, "path");
-    const handles =
-      "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
-    const blades = "M8.5 8.5 20 20M8.5 15.5 20 4";
-    icon.setAttribute("viewBox", "0 0 24 24");
-    path.setAttribute("d", handles + blades);
-    icon.append(path);
-    return icon;
-  }
-
-  const button = action("", {
+  const scissors =
+    "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" +
+    "M8.5 8.5 20 20M8.5 15.5 20 4";
+  const button = action(icon(scissors), {
     id: "ytclip-button",
     className: YouTube.buttonClass,
     title: "Clip (x)",
     // A double click only opens the trimmer.
     onclick: ({ detail }) => detail < 2 && clip(),
   });
-  button.append(scissors());
-  const recent = createRecent();
   const trimmer = createTrimmer(
-    recent.button,
     action("Clip", {
       id: "ytclip-clip-button",
       title: "Clip (x)",
@@ -954,11 +998,19 @@ function createRecent() {
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
-  // Above the bar, so that nothing else moves when they appear.
-  trimmer.node.prepend(recent.list, refusal);
+  // Above the bar, so that nothing else moves when it appears.
+  trimmer.node.prepend(refusal);
   const bubble = element("div", { id: "ytclip-bubble" }, trimmer.node);
   // The clips being made, then their links or errors.
   const chips = element("div", { id: "ytclip-chips", role: "status" });
+  const recent = createRecent(hasKey);
+  const header = element(
+    "div",
+    { id: "ytclip-header" },
+    chips,
+    recent.button,
+    recent.list,
+  );
 
   function addChip(...children) {
     const chip = element("div", { className: "ytclip-chip" }, ...children);
@@ -969,7 +1021,7 @@ function createRecent() {
   // Remove a result once it has been in view for some seconds.
   function expire(chip, seconds = 8) {
     if (seconds === 0) return chip.remove();
-    const seen = !document.hidden && !chips.hidden;
+    const seen = !document.hidden && !header.hidden;
     setTimeout(() => expire(chip, seen ? seconds - 1 : seconds), 1000);
   }
 
@@ -995,8 +1047,8 @@ function createRecent() {
     place(bubble, fullscreenElement ?? document.body, "append");
     place(button, YouTube.controls() ?? bubble, "prepend");
     // Nothing there covers the video. Fullscreen has no such place.
-    place(chips, YouTube.header() ?? document.body, "prepend");
-    chips.hidden = Boolean(fullscreenElement);
+    place(header, YouTube.header() ?? document.body, "prepend");
+    header.hidden = Boolean(fullscreenElement);
     button.hidden = !video;
     button.disabled = !playable || asking;
     // Inert nodes let clicks through to the video, so not the whole trimmer.
@@ -1019,7 +1071,6 @@ function createRecent() {
     // The video goes on while a dialog asks for the key.
     const { currentTime, duration } = YouTube.video();
     if (!hasKey()) return;
-    recent.toggle(false);
     refusal.textContent = "";
     trimmer.open(currentTime, duration);
     ClipServer.prepare(location.href).catch(refuse);
@@ -1059,7 +1110,7 @@ function createRecent() {
       // Another clip may have finished before its link was pasted. In
       // fullscreen, that can be long ago.
       const links = [...chips.querySelectorAll("a")].map(({ href }) => href);
-      GM_setClipboard(chips.hidden ? url : links.join("\n"));
+      GM_setClipboard(header.hidden ? url : links.join("\n"));
       recent.refresh();
     } catch (error) {
       chip.replaceChildren(error.message);
@@ -1102,11 +1153,12 @@ function createRecent() {
     if (target.isContentEditable) return;
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
+    // The browser closes the list, which comes first.
+    const listed = recent.list.matches(":popover-open");
     if (key === "x") clip();
-    if (key === "escape") trimmer.leave();
+    if (key === "escape" && !listed) trimmer.leave();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
-    if (key === "r" && trimmer.selection) recent.toggle();
   }
 
   GM_registerMenuCommand("Set API key", setKey);
@@ -1115,14 +1167,14 @@ function createRecent() {
   document.addEventListener("keydown", shortcut);
   document.addEventListener("fullscreenchange", update);
   YouTube.onChange(update);
-  // Leave the place above the button when that scrolls away, or when the trimmer
-  // with its list open would not fit there. CSS alone would not return to it.
+  // Leave the place above the button when that scrolls away, or when an error
+  // would not fit there. CSS alone would not return to it.
   new IntersectionObserver(
     (changes) => {
       const { isIntersecting } = changes.at(-1);
       bubble.classList.toggle("ytclip-corner", !isIntersecting);
     },
-    { rootMargin: "-380px 0px 0px" },
+    { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
 })();

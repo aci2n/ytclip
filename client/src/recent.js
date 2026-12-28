@@ -1,20 +1,23 @@
-// The latest clips of this key, in a list that is closed until it is needed.
-function createRecent() {
-  const list = element("div", { id: "ytclip-recent", hidden: true });
-  const button = action("Recent", {
+// The latest clips of the key, in a list that a small button opens.
+function createRecent(hasKey) {
+  const clock = "M3.5 4.5v4h4M3.9 8.5a8.8 8.8 0 1 1-.7 3.5M12 7.5V12l3 2";
+  // The browser closes a popover with Escape or a click somewhere else.
+  const list = element("div", {
+    id: "ytclip-recent",
+    popover: "auto",
+    onbeforetoggle(event) {
+      if (event.newState === "closed") return;
+      if (hasKey()) refresh();
+      else event.preventDefault();
+    },
+  });
+  const button = action(icon(clock), {
     id: "ytclip-recent-button",
-    title: "Show or hide your latest clips (r)",
-    onclick: () => toggle(),
+    title: "Recent clips",
+    popoverTargetElement: list,
   });
 
-  function toggle(open = list.hidden) {
-    list.hidden = !open;
-    button.ariaExpanded = open;
-    refresh();
-  }
-
   async function refresh() {
-    if (list.hidden) return;
     if (!list.hasChildNodes()) list.append("Loading…");
     try {
       const { jobs } = await ClipServer.request("GET", "/api/jobs?limit=100");
@@ -60,5 +63,5 @@ function createRecent() {
     refresh();
   }
 
-  return { list, button, toggle, refresh };
+  return { list, button, refresh };
 }

@@ -61,7 +61,8 @@ const YouTube = {
     return groups.find((group) => group?.getClientRects().length > 0) ?? null;
   },
 
-  // The place for messages, which cannot cover the video there.
+  // The place for clips that are done or being made. They cannot cover the video
+  // there.
   header() {
     return document.querySelector(this.headerButtons);
   },
@@ -70,6 +71,8 @@ const YouTube = {
   // second sign, in case YouTube's own event goes away. Media events do not
   // bubble, so capture them.
   onChange(callback) {
+    // YouTube makes the header after this script starts.
+    window.addEventListener("load", callback);
     document.addEventListener("yt-navigate-finish", callback);
     for (const type of ["loadedmetadata", "seeking", "timeupdate"]) {
       document.addEventListener(type, callback, true);

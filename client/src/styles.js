@@ -13,24 +13,26 @@ const ClipStyles = `
     opacity: 0.4;
   }
 
-  #ytclip-button svg {
+  #ytclip-button svg,
+  #ytclip-recent-button svg {
     width: 24px;
     height: 24px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   #ytclip-button[hidden],
-  #ytclip-recent[hidden],
   #ytclip-refusal:empty,
-  #ytclip-chips[hidden],
+  #ytclip-header[hidden],
   #ytclip-trimmer[hidden] {
     display: none;
   }
 
   #ytclip-bubble,
+  #ytclip-header,
   #ytclip-chips {
     z-index: 9999;
     display: flex;
@@ -89,17 +91,21 @@ const ClipStyles = `
   }
 
   /* Beside the buttons in YouTube's header. Only its search box shrinks. */
-  #end:has(.ytclip-chip),
-  #ytclip-chips,
+  #end:has(#ytclip-header),
+  #ytclip-header,
   .ytclip-chip {
     flex-shrink: 0;
   }
 
-  /* Without that header. */
-  body > #ytclip-chips {
+  /* Without that header, there is only a place for the clips being made. */
+  body > #ytclip-header {
     position: fixed;
     left: 16px;
     bottom: 16px;
+  }
+
+  body > #ytclip-header #ytclip-recent-button {
+    display: none;
   }
 
   .ytclip-chip {
@@ -115,11 +121,44 @@ const ClipStyles = `
     background: #282828;
   }
 
-  /* About four clips. */
+  /* This grey is visible in YouTube's light and dark themes. */
+  #ytclip-recent-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin-right: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: #909090;
+    cursor: pointer;
+  }
+
+  #ytclip-recent-button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  #ytclip-recent-button:hover,
+  #ytclip-recent-button:has(+ :popover-open) {
+    background: rgb(144 144 144 / 25%);
+  }
+
+  /* Below its button. */
   #ytclip-recent {
-    max-height: 150px;
-    margin-bottom: 12px;
-    overflow-y: auto;
+    position-area: bottom span-left;
+    box-sizing: border-box;
+    max-width: min(480px, 100vw - 32px);
+    max-height: min(400px, 100vh - 80px);
+    margin: 8px 0;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 12px;
+    background: #282828;
+    color: inherit;
     overscroll-behavior: contain;
   }
 
@@ -128,6 +167,7 @@ const ClipStyles = `
     align-items: center;
     gap: 6px;
     height: 34px;
+    margin-right: -10px;
   }
 
   .ytclip-clip a {
@@ -251,6 +291,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button,
+  .ytclip-clip button,
   .ytclip-chip a {
     flex: none;
     padding: 6px 10px;
@@ -269,7 +310,7 @@ const ClipStyles = `
   }
 
   #ytclip-trimmer button:hover,
-  #ytclip-recent-button[aria-expanded="true"],
+  .ytclip-clip button:hover,
   .ytclip-chip a:hover {
     background: rgb(255 255 255 / 15%);
   }
