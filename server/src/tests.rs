@@ -334,6 +334,7 @@ async fn check_api(pool: PgPool) {
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()["accept-ranges"], "bytes");
+        assert_eq!(response.headers()["x-robots-tag"], "noindex");
         assert_eq!(
             response.headers()["cache-control"],
             "private, max-age=86400"
@@ -414,6 +415,7 @@ async fn check_api(pool: PgPool) {
             let status = response.status();
             assert!(response.headers().contains_key("content-security-policy"));
             assert_eq!(response.headers()["cache-control"], "no-store");
+            assert_eq!(response.headers()["x-robots-tag"], "noindex");
             let body = to_bytes(response.into_body(), 16384).await.unwrap();
             (status, String::from_utf8(body.to_vec()).unwrap())
         }
@@ -457,6 +459,7 @@ async fn check_api(pool: PgPool) {
         assert_eq!(response.status(), expected);
         if expected == StatusCode::OK {
             assert_eq!(response.headers()["content-type"], "image/jpeg");
+            assert_eq!(response.headers()["x-robots-tag"], "noindex");
             let body = to_bytes(response.into_body(), 1024).await.unwrap();
             assert_eq!(&body[..], b"image");
         }

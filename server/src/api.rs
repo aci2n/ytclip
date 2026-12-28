@@ -111,6 +111,10 @@ pub fn router(app: App) -> Router {
                 response
                     .headers_mut()
                     .insert("x-content-type-options", "nosniff".parse().unwrap());
+                // Share links are for the people who get them, not for search.
+                response
+                    .headers_mut()
+                    .insert("x-robots-tag", "noindex".parse().unwrap());
                 response
                     .headers_mut()
                     .entry("cache-control")
