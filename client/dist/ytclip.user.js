@@ -404,7 +404,8 @@ const STYLES = `
     text-align: center;
   }
 
-  /* Above the button. Without it, or in old browsers, near the corner. */
+  /* Above the button. Firefox does not find it in the corner in fullscreen, so
+     the defaults are its place there. */
   #ytclip-trimmer {
     inset: auto 16px 80px max(16px, 100% - 496px);
     /* Only the default anchor is followed while the page scrolls. */
@@ -412,7 +413,7 @@ const STYLES = `
     position-visibility: always;
     left: max(16px, anchor(right, calc(100% - 16px)) - 480px);
     right: anchor(right, 16px);
-    bottom: calc(anchor(top, 0px) + 20px);
+    bottom: calc(anchor(top, 68px) + 20px);
     box-sizing: border-box;
     width: auto;
     margin: 0;

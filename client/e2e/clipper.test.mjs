@@ -974,6 +974,20 @@ test("without a control bar, the button is in the corner", async () => {
   await clickButton();
   await selects("0:00", "0:30", "30 s");
   assert.equal(await firefox.run(cornered), true);
+  // The trimmer is above it, also in fullscreen.
+  const between = () => {
+    const [trimmer, button] = ["#ytclip-trimmer", "#ytclip-button"].map((id) =>
+      document.querySelector(id).getBoundingClientRect(),
+    );
+    return Math.round(button.top - trimmer.bottom);
+  };
+  await becomes(() => firefox.run(between), 20);
+  await firefox.click(await find("#fullscreen"));
+  await firefox.wait(() =>
+    document.fullscreenElement?.querySelector("#ytclip-button"),
+  );
+  await clickButton();
+  await becomes(() => firefox.run(between), 20);
   await click("Clip");
   await marks("1");
 });
