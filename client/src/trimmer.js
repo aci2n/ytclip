@@ -177,7 +177,7 @@ function createTrimmer(clips, ...buttons) {
   function moveHere(edge) {
     if (!selection) return;
     const round = edge === "start" ? Math.floor : Math.ceil;
-    move(edge, round(YouTube.video().currentTime));
+    move(edge, round(playhead()));
   }
 
   // Go to the end that has changed or, to hear it, play what leads to it.
@@ -213,13 +213,15 @@ function createTrimmer(clips, ...buttons) {
     length.textContent = `${seconds} s${full}`;
   }
 
-  // Show where the video is, or is about to go. Its events come only about four
-  // times a second, so look at every frame.
+  // Where the video is, or is about to go.
+  function playhead() {
+    return destination ?? YouTube.video().currentTime;
+  }
+
+  // The video's events come only about four times a second, so look at every
+  // frame.
   function draw() {
-    const video = YouTube.video();
-    if (video && !YouTube.adPlaying()) {
-      place("--now", destination ?? video.currentTime);
-    }
+    if (YouTube.video() && !YouTube.adPlaying()) place("--now", playhead());
     frame = requestAnimationFrame(draw);
   }
 
@@ -248,8 +250,10 @@ function createTrimmer(clips, ...buttons) {
     selection.position = currentTime;
     if (seeking || event?.type === "seeking") {
       // The preview sets the position before it jumps. This was the user.
-      const jumped = Math.abs(currentTime - position) > GAP;
-      if (jumped) selection.resume = currentTime;
+      if (Math.abs(currentTime - position) > GAP) {
+        selection.resume = currentTime;
+        destination = null;
+      }
       return;
     }
     // Everything since the last position was played.
