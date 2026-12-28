@@ -71,8 +71,8 @@ function createTrimmer(above, buttons, press) {
       title:
         `Clip ${edge}, such as 1:23 or 1:23.5. ` +
         "Up and Down move it by 1 second, with Shift by 0.1. " +
-        "Shift with Left and Right moves the video by 5. " +
-        `${key} moves it to the playback position, with Shift exactly`,
+        "Shift with Left and Right moves the video by 5 seconds. " +
+        `${key} moves the ${edge} to the playback position, with Shift exactly`,
       onchange() {
         // A video that was left behind can still have a time half typed.
         if (!selection) return;
