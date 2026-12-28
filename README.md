@@ -2,8 +2,6 @@
 
 Create short clips of YouTube videos and share a link that plays directly in the browser. They stay available until the server needs the space.
 
-<img src="doc/clipper.png" width="560" alt="The scissors in the player's control bar, and above them a bar with two handles around the selected part">
-
 ## Get started
 
 1. Ask your ytclip administrator for an invitation and open the link in the browser you use for YouTube.
