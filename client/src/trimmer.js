@@ -1,18 +1,18 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
-// typing times. Meanwhile the video repeats that part, so YouTube's own controls
-// play and pause the preview. Whenever this opens, the clips above are collapsed.
+// typing times. A button plays that part from its start, and the video pauses at
+// its end. Whenever this opens, the clips above are collapsed.
 function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
-  // YouTube plays the next video at the end of one. Start over before that,
-  // with time for two updates of the playback position.
+  // YouTube plays the next video at the end of one. Pause before that, with
+  // time for two updates of the playback position.
   const MARGIN = 0.5;
   // Nobody notices when less than this is skipped or played again, in seconds.
   const GAP = 0.5;
 
   // While open, the chosen start and end, the page and duration of the video,
-  // the view of it in the bar, whether something is held, the playback position
-  // and what it would be without the jumps of the preview.
+  // the view of it in the bar, whether something is held, where the video is and
+  // whether it is paused, and the same without the preview: resume and playing.
   let selection = null;
   // Where to go once the video has finished seeking.
   let destination = null;
@@ -27,6 +27,16 @@ function createTrimmer(clips, ...buttons) {
   const handles = { start: handle("start"), end: handle("end") };
   const fields = { start: field("start", "S"), end: field("end", "E") };
   const length = element("span", { id: "ytclip-length" });
+  const preview = action(icon("M7 5v14l11-7z"), {
+    id: "ytclip-preview",
+    title: "Preview",
+    onclick() {
+      selection.paused = false;
+      seek(selection.start);
+      play();
+    },
+  });
+  preview.append(length);
   const node = element(
     "div",
     { id: "ytclip-trimmer", hidden: true },
@@ -38,7 +48,7 @@ function createTrimmer(clips, ...buttons) {
       fields.start,
       "–",
       fields.end,
-      length,
+      preview,
       ...buttons,
     ),
   );
@@ -124,8 +134,8 @@ function createTrimmer(clips, ...buttons) {
       };
       node.onlostpointercapture = () => {
         node.onpointermove = null;
-        if (!paused) play();
         if (!selection) return;
+        if (!paused) play();
         selection.held = false;
         drop?.();
       };
@@ -182,7 +192,9 @@ function createTrimmer(clips, ...buttons) {
 
   // Go to the end that has changed or, to hear it, play what leads to it.
   function show(edge) {
-    const { start, end } = selection;
+    const { start, end, held, playing } = selection;
+    // The video can have paused at the end of the clip.
+    if (playing && !held) play();
     const lead = edge === "end" && !YouTube.video().paused;
     seek(lead ? Math.max(start, end - LEAD) : selection[edge]);
     render();
@@ -231,28 +243,36 @@ function createTrimmer(clips, ...buttons) {
   function open(now, videoDuration) {
     // The clip must not end after the video, not even by a fraction.
     const duration = Math.floor(videoDuration * 1000) / 1000;
+    const { paused } = YouTube.video();
     selection = {
       ...ClipRange.suggest(now, duration),
       duration,
       page: YouTube.page(),
-      // After the end of the clip, this makes the preview start over at once.
+      // After the end of the clip, this pauses the video at once.
       position: -Infinity,
       resume: now,
+      paused,
+      playing: !paused,
     };
     node.hidden = false;
     render();
     draw();
   }
 
-  // Follow the playback position, and start over at the end of the clip.
+  // Follow the video, and pause it at the end of the clip.
   function update(event) {
     if (!selection) return;
     const { currentTime, seeking, paused } = YouTube.video();
     if (destination !== null && !seeking) return jump(destination);
-    const { start, end, duration, position, resume } = selection;
+    const { end, duration, held, position, resume } = selection;
+    // The preview sets this before it plays or pauses. This was the user.
+    if (paused !== selection.paused && !held) {
+      selection.paused = paused;
+      selection.playing = !paused;
+    }
     selection.position = currentTime;
     if (seeking || event?.type === "seeking") {
-      // The preview sets the position before it jumps. This was the user.
+      // Likewise, it sets the position before it jumps.
       if (Math.abs(currentTime - position) > GAP) {
         selection.resume = currentTime;
         destination = null;
@@ -263,9 +283,12 @@ function createTrimmer(clips, ...buttons) {
     if (position < resume + GAP) {
       selection.resume = Math.max(resume, currentTime);
     }
+    // The user can still play on from there, to look for another end.
     const last = Math.min(end, duration - MARGIN);
-    // The user can still go past the end, to look for another one.
-    if (!paused && position <= last && currentTime > last) jump(start);
+    if (!paused && position <= last && currentTime > last) {
+      selection.paused = true;
+      YouTube.video().pause();
+    }
   }
 
   function close() {
@@ -276,14 +299,17 @@ function createTrimmer(clips, ...buttons) {
     clips.open = false;
   }
 
-  // Close, and undo the jumps of the preview.
+  // Close, and undo what the preview did.
   function leave() {
     if (!selection) return;
+    const video = YouTube.video();
     // The player can already be gone.
-    if (YouTube.video()) {
+    if (video) {
       update();
-      const { position, resume } = selection;
+      const { position, resume, playing } = selection;
       if (Math.abs(position - resume) > GAP) jump(resume);
+      if (playing) play();
+      else video.pause();
     }
     close();
   }

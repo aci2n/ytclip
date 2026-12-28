@@ -285,10 +285,19 @@ const ClipStyles = `
     text-align: center;
   }
 
-  #ytclip-length {
-    margin: 0 auto 0 4px;
+  #ytclip-preview {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  #ytclip-preview svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
   }
 
   #ytclip-trimmer button {

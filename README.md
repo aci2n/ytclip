@@ -36,8 +36,8 @@ You only need to configure the key once. Keep it private.
 
 ## 4. Create and share clips
 
-1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on and then repeats them.
-2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag, and plays the clip when you let go.
+1. When you see something worth sharing, click the scissors or press **X**. This selects 30 seconds with that moment in the middle. The video plays on until the end of the clip.
+2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag. Click **▶** to play the clip from its start.
 3. Click **Clip**. The video then goes on from where you were. If you changed your mind, click the scissors again instead.
 4. The number on the scissors tells how many clips are being made. A notification tells you when the link has been copied: just paste it.
 

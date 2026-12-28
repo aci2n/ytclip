@@ -310,6 +310,11 @@ test("handles pause a playing video, which then plays the change", async () => {
   await drag("start", 5);
   await selects("0:36", "0:51", "15 s");
   await firefox.wait(() => video.currentTime > 36 && video.currentTime < 38);
+  // So does one that has paused at the end of the clip.
+  await seek(50.7);
+  await firefox.wait(() => video.paused);
+  await drag("end", 5);
+  await firefox.wait(() => video.currentTime > 53 && video.currentTime < 55);
 });
 
 test("times can be typed", async () => {
@@ -388,7 +393,7 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await selects();
 });
 
-test("closing the trimmer only undoes the jumps of its preview", async () => {
+test("closing the trimmer only undoes what its preview did", async () => {
   await seek(60.5);
   await clickButton();
   await drag("end", 5);
@@ -408,22 +413,29 @@ test("closing the trimmer only undoes the jumps of its preview", async () => {
     await click("Cancel");
     await isAt(place);
   }
-  // While playing, the video goes on after what was played without a gap.
-  await seek(60);
-  await clickButton();
-  await selects("0:45", "1:15", "30 s");
-  await seek(72);
-  await firefox.run(() => {
-    video.playbackRate = 4;
-    return video.play();
-  });
-  await firefox.wait(() => video.currentTime < 50);
-  await firefox.run(() => (video.playbackRate = 1));
-  await drag("end", 5);
-  await firefox.wait(() => video.currentTime > 77);
-  await click("Cancel");
-  const time = await firefox.run(() => video.currentTime);
-  assert.ok(time > 74.9 && time < 77, `${time}`);
+  // The preview plays and pauses the video, which is undone too.
+  for (const paused of [true, false]) {
+    const goesOnFrom = async (seconds) => {
+      assert.equal(await firefox.run(() => video.paused), paused);
+      const time = await firefox.run(() => video.currentTime);
+      assert.ok(time >= seconds && time < seconds + 1, `${time}`);
+    };
+    await seek(60);
+    if (!paused) await firefox.run(() => video.play());
+    await clickButton();
+    await click("30 s");
+    await firefox.wait(() => video.currentTime > 45 && video.currentTime < 47);
+    await click("Cancel");
+    await goesOnFrom(60);
+    // What was played without a gap is not repeated.
+    await seek(60);
+    await clickButton();
+    await click("30 s");
+    await seek(74.8);
+    await firefox.wait(() => video.paused);
+    await click("Cancel");
+    await goesOnFrom(75);
+  }
 });
 
 test("letters can still be typed and used in browser shortcuts", async () => {
@@ -439,7 +451,7 @@ test("letters can still be typed and used in browser shortcuts", async () => {
   await selects();
 });
 
-test("the video repeats the clip while it is being chosen", async () => {
+test("the preview plays the clip once", async () => {
   await firefox.run(() => {
     video.addEventListener("ended", () => (video.dataset.ended = true));
   });
@@ -448,28 +460,24 @@ test("the video repeats the clip while it is being chosen", async () => {
   await clickButton();
   await selects("2:50", "3:20", "30 s");
   // Reaching the end of the video would make YouTube play the next one.
-  await firefox.wait(() => video.currentTime > 170 && video.currentTime < 172);
+  await firefox.wait(() => video.paused);
   assert.equal(await firefox.run(() => video.dataset.ended), undefined);
+  await click("30 s");
+  await firefox.wait(() => video.currentTime > 170 && video.currentTime < 172);
   await seek(174.5);
   await firefox.press("e");
   await selects("2:50", "2:55", "5 s");
-  // Updates of the playback position are too rare to start over on time.
-  const furthest = await firefox.run(async () => {
-    video.currentTime = 174.7;
-    let last = 0;
-    while (video.currentTime >= last) {
-      last = video.currentTime;
-      await new Promise(requestAnimationFrame);
-    }
-    return last;
-  });
-  assert.ok(furthest < 175.1, `${furthest}`);
-  // Seeking past the end is not undone, to look for another one.
-  await seek(176);
-  await firefox.wait(() => video.currentTime > 176.5);
+  // Updates of the playback position are too rare to pause on time.
+  await seek(174.7);
+  await firefox.wait(() => video.paused);
+  const end = await firefox.run(() => video.currentTime);
+  assert.ok(end >= 175 && end < 175.1, `${end}`);
+  // The user can play on from there, to look for another end.
+  await firefox.run(() => video.play());
+  await firefox.wait(() => video.currentTime > 175.5);
   await click("Cancel");
   await selects();
-  assert.ok(await firefox.run(() => !video.paused && video.currentTime > 176));
+  assert.ok(await firefox.run(() => !video.paused && video.currentTime > 175));
   // A paused video stays where it is, even after the end of the clip.
   await firefox.run(() => video.pause());
   await seek(200.4);
