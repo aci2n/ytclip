@@ -15,7 +15,7 @@
     title: "Clip (x)",
     // Without this, the number on it would be its name.
     ariaLabel: "Clip (x)",
-    onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
+    onclick: () => (trimmer.selection ? close() : clip()),
   });
   const clips = createClips(button);
   const trimmer = createTrimmer(
@@ -25,7 +25,7 @@
       title: "Clip (x)",
       onclick: clip,
     }),
-    action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
+    action("Cancel", { title: "Cancel (Esc)", onclick: close }),
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
@@ -83,6 +83,12 @@
     if (trimmer.selection) frame = requestAnimationFrame(follow);
   }
 
+  function close() {
+    if (!trimmer.selection) return;
+    trimmer.leave();
+    clips.forget();
+  }
+
   // Ask the server for the clip. The trimmer stays open until it accepts.
   async function finish() {
     if (!hasKey()) return;
@@ -98,7 +104,7 @@
     update();
     try {
       clips.follow(await ClipServer.create(clip), clip);
-      trimmer.leave();
+      close();
     } catch (error) {
       if (trimmer.selection) refuse(error);
       // The user has left the video in the meantime.
@@ -148,7 +154,7 @@
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
     if (key === "x") clip();
-    if (key === "escape") trimmer.leave();
+    if (key === "escape") close();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }

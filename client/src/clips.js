@@ -1,25 +1,27 @@
-// A list of the clips that expands on a click: those being made, those that
-// failed and the latest finished ones. A badge on the button counts the first.
+// A list of the clips that expands on a click and stays like that: those being
+// made, those that failed and the latest finished ones. A badge on the button
+// counts the first.
 function createClips(button) {
   // The IDs of the clips being made.
   const making = new Set();
 
   const badge = element("span", { id: "ytclip-badge" });
   button.append(badge);
-  // The clips being made, and those that failed until this has been seen.
   const unfinished = element("div");
+  const failed = element("div");
   // Says that there are no clips, or why they could not be loaded.
   const note = element("div", { id: "ytclip-note" });
   const finished = element("div");
   const list = element(
     "details",
-    { id: "ytclip-list", ontoggle: () => list.open || forget() },
+    { id: "ytclip-list" },
     element(
       "summary",
       { title: "Recent clips", onmousedown: keepFocus },
       icon("M6 15 12 9 18 15"),
     ),
     unfinished,
+    failed,
     note,
     finished,
   );
@@ -35,10 +37,9 @@ function createClips(button) {
     list.style.setProperty("--space", `${bottom}px`);
   }
 
+  // When the trimmer closes, the user has seen what is in the open list.
   function forget() {
-    for (const row of unfinished.querySelectorAll(".ytclip-failed")) {
-      row.remove();
-    }
+    if (list.open) failed.replaceChildren();
   }
 
   async function load() {
@@ -95,18 +96,16 @@ function createClips(button) {
     return row;
   }
 
-  // Add a clip without a link, and its progress or what went wrong.
-  function add(clip, status) {
-    const title = element("a", { textContent: name(clip) });
-    const row = describe(clip, title, status);
-    unfinished.prepend(row);
+  // A clip without a link, with its progress or what went wrong.
+  function withoutLink(clip, status) {
     note.textContent = "";
-    return row;
+    return describe(clip, element("a", { textContent: name(clip) }), status);
   }
 
   function fail(clip, message) {
-    const row = add(clip, element("div", { textContent: message }));
+    const row = withoutLink(clip, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
+    failed.prepend(row);
     GM_notification({ title: "Clip failed", text: message });
   }
 
@@ -114,7 +113,8 @@ function createClips(button) {
   // something else.
   async function follow(id, clip) {
     const progress = element("progress", { max: 100 });
-    const row = add(clip, progress);
+    const row = withoutLink(clip, progress);
+    unfinished.prepend(row);
     making.add(id);
     count();
     try {
@@ -130,5 +130,5 @@ function createClips(button) {
     count();
   }
 
-  return { list, load, fit, follow, fail };
+  return { list, load, fit, forget, follow, fail };
 }

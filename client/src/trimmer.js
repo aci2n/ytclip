@@ -1,6 +1,6 @@
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times. A button plays that part from its start, and the video pauses at
-// its end. Whenever this opens, the clips above are collapsed.
+// its end.
 function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
@@ -298,7 +298,6 @@ function createTrimmer(clips, ...buttons) {
     selection = null;
     destination = null;
     node.hidden = true;
-    clips.open = false;
   }
 
   // Close, and undo what the preview did.

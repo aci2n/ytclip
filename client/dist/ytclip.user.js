@@ -645,7 +645,7 @@ function link(textContent, href, properties) {
 }
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
 // typing times. A button plays that part from its start, and the video pauses at
-// its end. Whenever this opens, the clips above are collapsed.
+// its end.
 function createTrimmer(clips, ...buttons) {
   // How much of a clip to play again after its end moves, in seconds.
   const LEAD = 3;
@@ -943,7 +943,6 @@ function createTrimmer(clips, ...buttons) {
     selection = null;
     destination = null;
     node.hidden = true;
-    clips.open = false;
   }
 
   // Close, and undo what the preview did.
@@ -972,28 +971,30 @@ function createTrimmer(clips, ...buttons) {
     },
   };
 }
-// A list of the clips that expands on a click: those being made, those that
-// failed and the latest finished ones. A badge on the button counts the first.
+// A list of the clips that expands on a click and stays like that: those being
+// made, those that failed and the latest finished ones. A badge on the button
+// counts the first.
 function createClips(button) {
   // The IDs of the clips being made.
   const making = new Set();
 
   const badge = element("span", { id: "ytclip-badge" });
   button.append(badge);
-  // The clips being made, and those that failed until this has been seen.
   const unfinished = element("div");
+  const failed = element("div");
   // Says that there are no clips, or why they could not be loaded.
   const note = element("div", { id: "ytclip-note" });
   const finished = element("div");
   const list = element(
     "details",
-    { id: "ytclip-list", ontoggle: () => list.open || forget() },
+    { id: "ytclip-list" },
     element(
       "summary",
       { title: "Recent clips", onmousedown: keepFocus },
       icon("M6 15 12 9 18 15"),
     ),
     unfinished,
+    failed,
     note,
     finished,
   );
@@ -1009,10 +1010,9 @@ function createClips(button) {
     list.style.setProperty("--space", `${bottom}px`);
   }
 
+  // When the trimmer closes, the user has seen what is in the open list.
   function forget() {
-    for (const row of unfinished.querySelectorAll(".ytclip-failed")) {
-      row.remove();
-    }
+    if (list.open) failed.replaceChildren();
   }
 
   async function load() {
@@ -1069,18 +1069,16 @@ function createClips(button) {
     return row;
   }
 
-  // Add a clip without a link, and its progress or what went wrong.
-  function add(clip, status) {
-    const title = element("a", { textContent: name(clip) });
-    const row = describe(clip, title, status);
-    unfinished.prepend(row);
+  // A clip without a link, with its progress or what went wrong.
+  function withoutLink(clip, status) {
     note.textContent = "";
-    return row;
+    return describe(clip, element("a", { textContent: name(clip) }), status);
   }
 
   function fail(clip, message) {
-    const row = add(clip, element("div", { textContent: message }));
+    const row = withoutLink(clip, element("div", { textContent: message }));
     row.classList.add("ytclip-failed");
+    failed.prepend(row);
     GM_notification({ title: "Clip failed", text: message });
   }
 
@@ -1088,7 +1086,8 @@ function createClips(button) {
   // something else.
   async function follow(id, clip) {
     const progress = element("progress", { max: 100 });
-    const row = add(clip, progress);
+    const row = withoutLink(clip, progress);
+    unfinished.prepend(row);
     making.add(id);
     count();
     try {
@@ -1104,7 +1103,7 @@ function createClips(button) {
     count();
   }
 
-  return { list, load, fit, follow, fail };
+  return { list, load, fit, forget, follow, fail };
 }
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
@@ -1123,7 +1122,7 @@ function createClips(button) {
     title: "Clip (x)",
     // Without this, the number on it would be its name.
     ariaLabel: "Clip (x)",
-    onclick: () => (trimmer.selection ? trimmer.leave() : clip()),
+    onclick: () => (trimmer.selection ? close() : clip()),
   });
   const clips = createClips(button);
   const trimmer = createTrimmer(
@@ -1133,7 +1132,7 @@ function createClips(button) {
       title: "Clip (x)",
       onclick: clip,
     }),
-    action("Cancel", { title: "Cancel (Esc)", onclick: () => trimmer.leave() }),
+    action("Cancel", { title: "Cancel (Esc)", onclick: close }),
   );
   // Why the server refused a clip, which can be tried again.
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
@@ -1191,6 +1190,12 @@ function createClips(button) {
     if (trimmer.selection) frame = requestAnimationFrame(follow);
   }
 
+  function close() {
+    if (!trimmer.selection) return;
+    trimmer.leave();
+    clips.forget();
+  }
+
   // Ask the server for the clip. The trimmer stays open until it accepts.
   async function finish() {
     if (!hasKey()) return;
@@ -1206,7 +1211,7 @@ function createClips(button) {
     update();
     try {
       clips.follow(await ClipServer.create(clip), clip);
-      trimmer.leave();
+      close();
     } catch (error) {
       if (trimmer.selection) refuse(error);
       // The user has left the video in the meantime.
@@ -1256,7 +1261,7 @@ function createClips(button) {
     if (target.matches("input, textarea, select")) return;
     const key = event.key.toLowerCase();
     if (key === "x") clip();
-    if (key === "escape") trimmer.leave();
+    if (key === "escape") close();
     if (key === "s" && !button.disabled) trimmer.moveHere("start");
     if (key === "e" && !button.disabled) trimmer.moveHere("end");
   }

@@ -573,16 +573,20 @@ test("clips being made are counted, and listed above the trimmer", async () => {
   assert.deepEqual(failure, ["Clip failed", error]);
   complete("clip3");
   await marks("");
-  // The trimmer opens without the list. The reason stays until it was there.
-  await firefox.press("x");
+  // The list is as the user left it. The reason stays until it was there.
+  await lists();
+  await clickButton();
+  await lists(second + error, third + buttons, first + buttons);
+  await clickButton();
+  await lists();
+  await clickButton();
+  await lists(third + buttons, first + buttons);
+  await toggleList();
+  await lists();
+  await clickButton();
+  await clickButton();
   await selects("0:31", "1:01", "30 s");
   await lists();
-  await toggleList();
-  await lists(second + error, third + buttons, first + buttons);
-  await toggleList();
-  await lists();
-  await toggleList();
-  await lists(third + buttons, first + buttons);
 });
 
 test("the list has the latest clips and what to do with them", async () => {
@@ -611,6 +615,7 @@ test("the list has the latest clips and what to do with them", async () => {
   await firefox.run((free) => scrollTo(0, free + 40), free);
   await becomes(async () => (await firefox.run(top)) >= 0, true);
   await firefox.run(() => scrollTo(0, 0));
+  await becomes(() => firefox.run(top), free);
   const link = await firefox.run(() => {
     const { href, title } = document.querySelector("#ytclip-list a");
     return { href, title };
@@ -812,5 +817,5 @@ test("a refused clip stays selected with the reason", async () => {
   await firefox.press("x");
   await toggleList();
   const clip = "Example video0:21–0:51";
-  await lists(clip + reason, `${clip} 42%`);
+  await lists(`${clip} 42%`, clip + reason);
 });
