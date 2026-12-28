@@ -284,7 +284,8 @@ const ClipStyles = `
     opacity: 0.4;
   }
 
-  #ytclip-button svg {
+  #ytclip-button svg,
+  #ytclip-list svg {
     width: 24px;
     height: 24px;
     fill: none;
@@ -362,6 +363,7 @@ const ClipStyles = `
     width: 480px;
     max-width: 100%;
     padding: 0 16px 16px;
+    overflow: hidden;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
     pointer-events: auto;
@@ -371,32 +373,34 @@ const ClipStyles = `
     margin-bottom: 12px;
   }
 
-  /* The clips are above the triangle, which stays under the pointer. */
+  /* The clips are above the arrow, which stays under the pointer. */
   #ytclip-list {
     display: flex;
     flex-direction: column-reverse;
   }
 
   #ytclip-list summary {
-    display: block;
-    margin: 0 -16px;
+    display: flex;
+    justify-content: center;
+    margin: 0 -16px 10px;
     color: #aaa;
-    font-size: 12px;
-    line-height: 24px;
-    text-align: center;
     cursor: pointer;
   }
 
   #ytclip-list summary:hover {
-    color: #3ea6ff;
+    background: rgb(255 255 255 / 10%);
   }
 
-  #ytclip-list[open] summary {
+  #ytclip-list svg {
+    height: 20px;
+  }
+
+  #ytclip-list[open] svg {
     rotate: 180deg;
   }
 
   #ytclip-list[open]::details-content {
-    max-height: min(200px, var(--space, 100vh) - 40px);
+    max-height: min(200px, var(--space, 100vh) - 48px);
     margin: 8px -10px 0 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -947,7 +951,11 @@ function createClips(button) {
   const list = element(
     "details",
     { id: "ytclip-list", ontoggle: () => (list.open ? expand() : forget()) },
-    element("summary", { title: "Recent clips", onmousedown: keepFocus }, "▲"),
+    element(
+      "summary",
+      { title: "Recent clips", onmousedown: keepFocus },
+      icon("M6 15 12 9 18 15"),
+    ),
     unfinished,
     note,
     finished,

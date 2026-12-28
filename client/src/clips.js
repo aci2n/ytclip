@@ -14,7 +14,11 @@ function createClips(button) {
   const list = element(
     "details",
     { id: "ytclip-list", ontoggle: () => (list.open ? expand() : forget()) },
-    element("summary", { title: "Recent clips", onmousedown: keepFocus }, "▲"),
+    element(
+      "summary",
+      { title: "Recent clips", onmousedown: keepFocus },
+      icon("M6 15 12 9 18 15"),
+    ),
     unfinished,
     note,
     finished,

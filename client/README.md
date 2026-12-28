@@ -34,7 +34,7 @@ CSS anchor positioning keeps the trimmer above the button. A class moves it to t
 
 Nothing covers the video unless the user asks for it. A number on the button counts the clips being made. YouTube hides its controls while a video plays, and the user can be in another window by then, so a native notification says when a link was copied or why a clip failed.
 
-The list of clips is a native `details` element at the top of the trimmer. It expands upwards, so its triangle stays under the pointer. The script only measures how much space there is, because the browser does not adapt the trimmer's height when the page scrolls. The finished clips are loaded whenever it expands.
+The list of clips is a native `details` element at the top of the trimmer. It expands upwards, so its arrow stays under the pointer. The script only measures how much space there is, because the browser does not adapt the trimmer's height when the page scrolls. The finished clips are loaded whenever it expands.
 
 When the trimmer opens, the script asks the server to look the video up, so that the clip is made faster. It ignores failures other than a rejected key, which it forgets and asks for again. The trimmer closes once the server accepts the clip, so a refused one can be tried again. Then the script polls the key's job list until the clip is ready and copies the link of its share page. It keeps polling across YouTube's navigation but not after a page load, backs off on temporary failures and gives up after a minute of them, or when the key changes. No API key is embedded in links.
 

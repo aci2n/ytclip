@@ -586,14 +586,14 @@ test("the list has the latest clips and what to do with them", async () => {
   });
   jobs.push({ ...clip, state: "running", share_url: null });
   await clickButton();
-  const triangle = () =>
+  const arrow = () =>
     document.querySelector("#ytclip-list summary").getBoundingClientRect().top;
-  const before = await firefox.run(triangle);
+  const before = await firefox.run(arrow);
   await toggleList();
   const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
   await lists(...rows);
   // It expands upwards, so the pointer is still there to collapse it.
-  assert.equal(await firefox.run(triangle), before);
+  assert.equal(await firefox.run(arrow), before);
   const link = await firefox.run(() => {
     const { href, title } = document.querySelector("#ytclip-list a");
     return { href, title };
