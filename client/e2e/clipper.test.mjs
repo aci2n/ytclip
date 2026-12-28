@@ -426,21 +426,23 @@ test("X, S, E and Escape do everything from the keyboard", async () => {
   await firefox.press("x");
   await marks("1");
   assert.deepEqual(ranges(), [[60000, 71000]]);
-  await isAt(70.2);
+  await isAt(71);
+  assert.equal(await firefox.run(() => video.paused), true);
   await firefox.press("x");
-  await selects("0:55", "1:25", "30 s");
+  await selects("0:56", "1:26", "30 s");
   await firefox.press("Escape");
   await selects();
 });
 
-test("closing the trimmer only undoes what its preview did", async () => {
+test("closing the trimmer leaves the video where it is", async () => {
   await seek(60.5);
   await clickButton();
   await drag("end", 5);
   await selects("0:46", "1:21", "35 s");
   await isAt(81);
   await click("Cancel");
-  await isAt(60.5);
+  await isAt(81);
+  assert.equal(await firefox.run(() => video.paused), true);
   await clickButton();
   await seek(0.2);
   await click("Cancel");
@@ -453,29 +455,29 @@ test("closing the trimmer only undoes what its preview did", async () => {
     await click("Cancel");
     await isAt(place);
   }
-  // The preview plays and pauses the video, which is undone too.
-  for (const paused of [true, false]) {
-    const goesOnFrom = async (seconds) => {
-      assert.equal(await firefox.run(() => video.paused), paused);
-      const time = await firefox.run(() => video.currentTime);
-      assert.ok(time >= seconds && time < seconds + 1, `${time}`);
-    };
-    await seek(60);
-    if (!paused) await firefox.run(() => video.play());
-    await clickButton();
-    await click("30 s");
-    await firefox.wait(() => video.currentTime > 45 && video.currentTime < 47);
-    await click("Cancel");
-    await goesOnFrom(60);
-    // What was played without a gap is not repeated.
-    await seek(60);
-    await clickButton();
-    await click("30 s");
-    await seek(74.8);
-    await firefox.wait(() => video.paused);
-    await click("Cancel");
-    await goesOnFrom(75);
-  }
+  // A playing preview keeps playing from its current position.
+  await seek(60);
+  await clickButton();
+  await click("30 s");
+  await firefox.wait(() => video.currentTime > 45 && video.currentTime < 47);
+  const before = await firefox.run(() => video.currentTime);
+  await clickButton();
+  await selects();
+  const after = await firefox.run(() => video.currentTime);
+  assert.ok(after >= before && after < before + 1, `${before} -> ${after}`);
+  assert.equal(await firefox.run(() => video.paused), false);
+  // A preview that reached the end stays paused there.
+  await firefox.run(() => video.pause());
+  await seek(60);
+  await clickButton();
+  await click("30 s");
+  await seek(74.8);
+  await firefox.wait(() => video.paused);
+  const end = await firefox.run(() => video.currentTime);
+  await firefox.press("Escape");
+  await selects();
+  assert.equal(await firefox.run(() => video.paused), true);
+  await isAt(end);
 });
 
 test("letters can still be typed and used in browser shortcuts", async () => {

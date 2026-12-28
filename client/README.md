@@ -23,7 +23,7 @@ The sources in `src/` are plain JavaScript functions and constants. `make bundle
 | `range.js` | Which times a clip can have, and how they are written |
 | `dom.js`, `styles.js` | Helpers to make nodes, and the stylesheet |
 | `trimmer.js` | The bar and the fields that choose the times |
-| `preview.js` | Plays the chosen part in YouTube's player, and undoes that |
+| `preview.js` | Plays the chosen part in YouTube's player |
 | `clips.js` | The list of clips above the bar, and the number on the button |
 | `settings.js` | Dialogs for the key and the server |
 | `invite.js` | Guided setup and private invite activation |
@@ -43,7 +43,7 @@ The script adds one button to the player's control bar. A click opens the trimme
 
 The trimmer borrows what clipping tools have in common: a suggested selection, a bar with two handles, a preview, and times that can be typed. Its bar shows 150 seconds around the selection, because a clip would only be a few pixels wide on the whole timeline of a long video. When a handle is dropped at the edge of the bar, the bar moves on. While dragging, the script waits for the video to finish seeking before it seeks again. Otherwise, few frames would appear.
 
-The preview is YouTube's own player, so its controls play and pause it too. The button with the length plays the selection from its start. The video always pauses when it plays to the end of the selection, and can go on from there. The browser only reports the playback position about four times a second. The script looks at every frame instead, or the preview would include some sound that the clip does not, and the position would not move evenly on the bar. The script stays away from the very end of the video, where YouTube would play the next one. It knows when it has moved, played or paused the video itself, so closing the trimmer undoes that but nothing that the user did. Clicks on the trimmer leave the focus where it is, because YouTube's shortcuts do not work on other focused controls. Keys typed in its fields go no further, because in fullscreen the trimmer is inside the player.
+The preview is YouTube's own player, so its controls play and pause it too. The button with the length plays the selection from its start. The video always pauses when it plays to the end of the selection, and can go on from there. The browser only reports the playback position about four times a second. The script looks at every frame instead, or the preview would include some sound that the clip does not, and the position would not move evenly on the bar. The script stays away from the very end of the video, where YouTube would play the next one. Closing the trimmer leaves the playback position and play or pause state as they are. Clicks on the trimmer leave the focus where it is, because YouTube's shortcuts do not work on other focused controls. Keys typed in its fields go no further, because in fullscreen the trimmer is inside the player.
 
 CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there.
 

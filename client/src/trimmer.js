@@ -181,7 +181,7 @@ function createTrimmer(above, buttons) {
     const duration = Math.floor(videoDuration * 1000) / 1000;
     const page = currentPage();
     selection = { ...suggestRange(now, duration), page, duration };
-    preview = createPreview(selection, now);
+    preview = createPreview(selection);
     node.hidden = false;
     render();
   }
@@ -196,7 +196,6 @@ function createTrimmer(above, buttons) {
   }
 
   function close() {
-    preview.undo();
     selection = null;
     preview = null;
     node.hidden = true;

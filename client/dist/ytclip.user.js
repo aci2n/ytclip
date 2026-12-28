@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.6.1
+// @version      0.6.2
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -714,26 +714,25 @@ function action(properties, ...children) {
   );
 }
 // Plays a selection in YouTube's player, where the user can play, pause and
-// seek at the same time. So this knows what it does itself, to undo only that.
+// seek at the same time.
 
 // How much to play after the end of the selection has moved, in seconds.
 const LEAD = 3;
 // YouTube plays the next video at the end of one. Pause before that, with time
 // for two updates of the playback position.
 const MARGIN = 0.5;
-// Nobody notices when less than this is skipped or played again, in seconds.
+// Tolerance when distinguishing the user's seeks from preview seeks.
 const GAP = 0.5;
 
 // The selection is { start, end, page, duration }. Its start and end can still
-// change. The video is at this time now.
-function createPreview(selection, now) {
+// change.
+function createPreview(selection) {
   const video = findVideo();
   // Where the video is and whether it is paused, as far as this knows. After
   // the end of the selection, this position pauses the video at once.
   let position = -Infinity;
   let { paused } = video;
-  // The same without the preview.
-  let resume = now;
+  // Whether changing an edge should play the video again.
   let playing = !paused;
   // Where to go once the video has finished seeking.
   let destination = null;
@@ -823,28 +822,16 @@ function createPreview(selection, now) {
     if (seeking || event?.type === "seeking") {
       // Likewise, it sets the position before it jumps.
       if (Math.abs(currentTime - before) > GAP) {
-        resume = currentTime;
         destination = null;
       }
       return;
     }
-    // Everything since the last position was played.
-    if (before < resume + GAP) resume = Math.max(resume, currentTime);
     // The user can still play on from there, to look for another end.
     const last = Math.min(selection.end, selection.duration - MARGIN);
     if (!video.paused && before <= last && currentTime > last) {
       paused = true;
       video.pause();
     }
-  }
-
-  // Let the video go on after what was played without a gap.
-  function undo() {
-    if (!matches()) return;
-    update();
-    if (Math.abs(position - resume) > GAP) jump(resume);
-    if (playing) play();
-    else video.pause();
   }
 
   return {
@@ -857,7 +844,6 @@ function createPreview(selection, now) {
     release,
     show,
     update,
-    undo,
   };
 }
 // Chooses the part of the video to clip, by dragging the ends of a bar or by
@@ -1043,7 +1029,7 @@ function createTrimmer(above, buttons) {
     const duration = Math.floor(videoDuration * 1000) / 1000;
     const page = currentPage();
     selection = { ...suggestRange(now, duration), page, duration };
-    preview = createPreview(selection, now);
+    preview = createPreview(selection);
     node.hidden = false;
     render();
   }
@@ -1058,7 +1044,6 @@ function createTrimmer(above, buttons) {
   }
 
   function close() {
-    preview.undo();
     selection = null;
     preview = null;
     node.hidden = true;
