@@ -34,6 +34,12 @@ function findVideo() {
   return largest ?? null;
 }
 
+// The video with its controls, or only the video in an unknown player.
+function findPlayer() {
+  const video = findVideo();
+  return video?.closest(playerSelector()) ?? video;
+}
+
 // Ads play in the same element as the video, with their own times.
 function adPlaying() {
   return Boolean(document.querySelector(`${playerSelector()}.${AD_CLASS}`));

@@ -1,7 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Example video - YouTube</title>
-<button id="fullscreen">Fullscreen</button>
 <input id="search">
 <div id="comment" contenteditable></div>
 <style>
@@ -13,6 +12,12 @@
     position: relative;
     width: 640px;
     height: 360px;
+  }
+
+  #fullscreen {
+    position: absolute;
+    left: 0;
+    bottom: 0;
   }
 
   .ytp-right-controls {
@@ -35,6 +40,7 @@
 </style>
 <div id="movie_player" tabindex="-1">
   <video muted></video>
+  <button id="fullscreen">Fullscreen</button>
   <div class="ytp-right-controls"><button class="ytp-button">CC</button></div>
 </div>
 <script>

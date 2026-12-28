@@ -486,6 +486,21 @@ test("closing the trimmer leaves the video where it is", async () => {
   await isAt(end);
 });
 
+test("a click outside the video closes the trimmer", async () => {
+  await seek(60);
+  await clickButton();
+  await selects("0:45", "1:15", "30 s");
+  // The player and the trimmer itself do not count as outside.
+  await firefox.click(await find("video"));
+  await firefox.click(await find("#ytclip-times input"));
+  await drag("end", 5);
+  await selects("0:45", "1:20", "35 s");
+  await firefox.click(await find("#search"));
+  await selects();
+  assert.equal(await firefox.run(() => document.activeElement.id), "search");
+  await isAt(80);
+});
+
 test("letters can still be typed and used in browser shortcuts", async () => {
   for (const field of ["#search", "#comment"]) {
     await firefox.click(await find(field));

@@ -1,6 +1,6 @@
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another
-// click closes it again.
+// click closes it again, and so does one outside the video.
 
 function setupApp() {
   const SCISSORS =
@@ -89,6 +89,13 @@ function setupApp() {
     clips.forget();
   }
 
+  // Presses count instead of clicks, because dragging a handle can end anywhere.
+  function pressOutside(event) {
+    if (event.button !== 0) return;
+    const path = event.composedPath();
+    if (!path.includes(overlay) && !path.includes(findPlayer())) close();
+  }
+
   // Ask the server for the clip. The trimmer stays open until it accepts.
   async function make() {
     const { start, end } = trimmer.selection;
@@ -146,6 +153,8 @@ function setupApp() {
   GM_registerMenuCommand("Add a device", addDevice);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
+  // Capture them, because the page can stop them on their way up.
+  document.addEventListener("pointerdown", pressOutside, true);
   document.addEventListener("fullscreenchange", update);
   onVideoChange(update);
   // Leave the place above the button when that scrolls away, or when an error
