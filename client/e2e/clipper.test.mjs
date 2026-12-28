@@ -546,6 +546,7 @@ test("ads and livestreams cannot be clipped", async () => {
   assert.equal(await firefox.run(disabled), true);
   for (const key of ["s", "e", "x"]) await firefox.press(key);
   await click("Clip");
+  await drag("end", -5);
   await selects("0:21", "0:51", "30 s");
   await firefox.press("Escape");
   await selects();
