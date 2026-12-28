@@ -60,7 +60,7 @@ Requirements:
 - keys can also be manually issued/revoked by the server admin CLI: `ytclip key issue NAME`, `ytclip key list` and `ytclip key revoke UUID` (also usable through podman exec).
 - show a newly issued secret once and store only its SHA-256 digest. Use independent randomly generated keys per user; revocation blocks new jobs but preserves existing share links.
 - initial configurable quotas per key: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed, cancelled and deleted jobs still count toward submission/duration quotas. Name the reached quota in the response.
-- authenticate API-key requests before reading their bodies; invite enrollment authenticates with the code in the request body. Limit bodies to 16 KiB and 10 seconds. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
+- authenticate API-key requests before reading their bodies; invite enrollment authenticates with the code in the request body. Limit bodies to 16 KiB. The reverse proxy buffers them, so slow clients do not occupy the server; never expose the server without it. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
 - limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
 - global configurable defaults: 100 pending jobs, 10 GB of stored clips, 16 concurrent public downloads, at most half of them for one clip.
 - report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.

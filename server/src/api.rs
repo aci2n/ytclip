@@ -15,12 +15,11 @@ use axum::{
 };
 use serde_json::json;
 use sqlx::{PgPool, Row};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
 const BODY_LIMIT: usize = 16 * 1024;
-const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct App {
@@ -57,13 +56,12 @@ pub fn internal(e: sqlx::Error) -> ApiError {
     )
 }
 
+/// The reverse proxy buffers bodies, so slow ones never get here.
 pub async fn read_body<T: serde::de::DeserializeOwned>(
     request: axum::extract::Request,
 ) -> Result<T, ApiError> {
-    let body = Json::<T>::from_request(request, &());
-    let Json(value) = tokio::time::timeout(BODY_TIMEOUT, body)
+    let Json(value) = Json::<T>::from_request(request, &())
         .await
-        .map_err(|_| error(StatusCode::REQUEST_TIMEOUT, "request body timed out"))?
         .map_err(|e| error(e.status(), &e.body_text()))?;
     Ok(value)
 }
@@ -184,7 +182,8 @@ async fn delete(State(app): State<App>, ApiKey(key): ApiKey, Path(id): Path<Uuid
     Ok(Json(json!({ "id": id })).into_response())
 }
 
-/// Shed load instead of queueing requests without bound.
+/// Shed load instead of queueing requests without bound. Downloads read their
+/// chunks through the same database pool and fail if they wait too long for it.
 async fn limit_requests(
     State(app): State<App>,
     request: axum::extract::Request,
