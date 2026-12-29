@@ -74,12 +74,7 @@ No metrics server or dashboards: too much for one instance.
 
 ## 6. Poll once for all pending clips
 
-Today each pending clip requests the list of 100 jobs every second by itself, in `waitForClip` in `client/src/server.js`. One loop can fetch the list and update all of them.
-
-- [ ] Run the loop only while clips are pending. Keep what `waitForClip` does now: back off transient failures and give up after a minute of them, stop when the key changes, and report deleted and failed clips.
-- [ ] A clip added while a request is on its way is not in that answer. Do not report it as deleted.
-- [ ] Test that several pending clips cause one request at a time, and that one failing does not affect the others.
-- [ ] Only do this if it stays about as small as the present code. Otherwise drop it: the load is harmless.
+- [x] Dropped after reviewing utility, quality and simplicity with three independent agents. Preserving independent credential checks, transient failure budgets and terminal outcomes in a shared polling loop would require a pending registry, request snapshots and per-clip state. The existing loop is small and the account limits bound the load.
 
 ## 7. CI
 
