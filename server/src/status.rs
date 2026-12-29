@@ -119,10 +119,10 @@ mod tests {
         ] {
             sqlx::query(
                 r#"
-                INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, state,
+                INSERT INTO jobs (id, account_id, url, start_ms, end_ms, state,
                                   created_at, failed_at, error)
                 VALUES (gen_random_uuid(), $1, 'https://youtu.be/abcdefghijk', 0, 1000,
-                        'video', $2, now() - make_interval(hours => $3),
+                        $2, now() - make_interval(hours => $3),
                         CASE WHEN $2 = 'failed' THEN now() - make_interval(hours => $3) END, $4)
                 "#,
             )

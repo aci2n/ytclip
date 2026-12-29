@@ -65,7 +65,11 @@ async function clip(...lists) {
   mock.timers.enable({ apis: ["setTimeout"] });
   const progress = [];
   respond = (request) => reply(request, 202, { id: "a" });
-  const { id } = await requestClip({ mode: "video" });
+  const { id } = await requestClip({
+    url: "https://youtu.be/abcdefghijk",
+    start_ms: 0,
+    end_ms: 1000,
+  });
   const finished = waitForClip(id, (n) => progress.push(n));
   const settled = finished.then(
     (job) => ({ link: shareLink(job) }),
@@ -169,7 +173,11 @@ test("a clip is followed until it is ready", async () => {
   assert.equal(result.link, "https://ytclip.i2n.duckdns.org/c/a");
   assert.deepEqual(result.progress, [42]);
   assert.deepEqual(result.delays, [1, 1, 1]);
-  assert.deepEqual(JSON.parse(requests[0].data), { mode: "video" });
+  assert.deepEqual(JSON.parse(requests[0].data), {
+    url: "https://youtu.be/abcdefghijk",
+    start_ms: 0,
+    end_ms: 1000,
+  });
 });
 
 test("failed and deleted clips say so", async () => {

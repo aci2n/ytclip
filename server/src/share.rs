@@ -1,7 +1,7 @@
 //! Everything a share link makes public. Never show account or key details here.
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
-    media::Format,
+    media::CONTENT_TYPE,
     storage::CHUNK_BYTES,
 };
 use axum::{
@@ -55,7 +55,7 @@ pub async fn page(
         SET views = views + $2::int,
             last_viewed_at = CASE WHEN $2 THEN now() ELSE last_viewed_at END
         WHERE id = $1
-        RETURNING mode, title, url, start_ms, end_ms, thumbnail IS NOT NULL AS has_image
+        RETURNING title, url, start_ms, end_ms, thumbnail IS NOT NULL AS has_image
         "#,
     )
     .bind(id)
@@ -69,7 +69,6 @@ pub async fn page(
             let html = clip_page(
                 id,
                 title.as_deref().unwrap_or("Shared clip"),
-                Format::of(&row),
                 row.get("has_image"),
                 &Source {
                     url: row.get("url"),
@@ -126,21 +125,13 @@ pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respo
 }
 
 /// Serve the media file, with single byte ranges.
-pub async fn clip(
-    State(app): State<App>,
-    Path((id, file)): Path<(Uuid, String)>,
-    headers: HeaderMap,
-) -> ApiResult {
-    let row = sqlx::query("SELECT mode, bytes, title FROM clips WHERE id = $1")
+pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
+    let row = sqlx::query("SELECT bytes, title FROM clips WHERE id = $1")
         .bind(id)
         .fetch_optional(&app.pool)
         .await
         .map_err(internal)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip not found"))?;
-    let format = Format::of(&row);
-    if file != format.clip_file() {
-        return Err(error(StatusCode::NOT_FOUND, "clip not found"));
-    }
     let size = row.get::<i64, _>("bytes") as u64;
     let Some(slot) = app.downloads.acquire(id) else {
         return Ok(too_many(5, "download capacity reached"));
@@ -218,12 +209,10 @@ pub async fn clip(
         (end - start + 1).to_string().parse().unwrap(),
     );
     h.insert("accept-ranges", "bytes".parse().unwrap());
-    h.insert("content-type", format.content_type.parse().unwrap());
+    h.insert("content-type", CONTENT_TYPE.parse().unwrap());
     h.insert(
         "content-disposition",
-        disposition(id, row.get("title"), format.extension)
-            .parse()
-            .unwrap(),
+        disposition(id, row.get("title")).parse().unwrap(),
     );
     h.insert("cache-control", CACHE.parse().unwrap());
     // Browsers only keep parts of a file that has a validator.
@@ -264,11 +253,11 @@ fn byte_range(header: &str, size: u64) -> Result<(u64, u64), &'static str> {
 }
 
 /// Name downloads after the video. `filename*` is percent-encoded UTF-8.
-fn disposition(id: Uuid, title: Option<&str>, extension: &str) -> String {
-    let mut header = format!("inline; filename=\"{id}.{extension}\"");
+fn disposition(id: Uuid, title: Option<&str>) -> String {
+    let mut header = format!("inline; filename=\"{id}.mp4\"");
     if let Some(title) = title {
         header.push_str("; filename*=UTF-8''");
-        for byte in format!("{title}.{extension}").bytes() {
+        for byte in format!("{title}.mp4").bytes() {
             if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
                 header.push(byte.into());
             } else {
@@ -301,18 +290,9 @@ fn timestamp(ms: i64) -> String {
     time
 }
 
-fn clip_page(
-    id: Uuid,
-    title: &str,
-    format: &Format,
-    has_image: bool,
-    source: &Source,
-    public_url: &str,
-) -> String {
+fn clip_page(id: Uuid, title: &str, has_image: bool, source: &Source, public_url: &str) -> String {
     let title = escape(title);
-    let kind = if format.is_audio() { "audio" } else { "video" };
-    let content_type = format.content_type;
-    let clip = format.clip_url(id);
+    let clip = format!("/c/{id}/clip.mp4");
     let range = format!(
         "{}–{}",
         timestamp(source.start_ms),
@@ -341,8 +321,8 @@ fn clip_page(
     let media = format!(
         r#"
     <meta property="og:url" content="{origin}/c/{id}">
-    <meta property="og:{kind}" content="{origin}{clip}">
-    <meta property="og:{kind}:type" content="{content_type}">{image}"#
+    <meta property="og:video" content="{origin}{clip}">
+    <meta property="og:video:type" content="{CONTENT_TYPE}">{image}"#
     );
     let metadata = format!(
         r#"
@@ -352,7 +332,7 @@ fn clip_page(
     <meta property="og:description" content="{range}">{media}"#
     );
     let body = format!(
-        r#"<{kind} controls preload="metadata"{poster} src="{clip}"></{kind}>
+        r#"<video controls preload="metadata"{poster} src="{clip}"></video>
     <p>{range} from <a href="{source_url}" rel="noopener noreferrer">{source_url}</a></p>
     <p><a href="{clip}" download>Download</a></p>"#
     );
@@ -381,8 +361,7 @@ fn document(title: &str, metadata: &str, body: &str) -> String {
         font-size: 20px;
         overflow-wrap: anywhere;
       }}
-      video,
-      audio {{
+      video {{
         width: 100%;
         max-height: 75vh;
       }}
@@ -428,7 +407,6 @@ mod tests {
         let page = clip_page(
             Uuid::nil(),
             "\"><script>alert('x')</script>&",
-            Format::find("audio").unwrap(),
             false,
             &Source {
                 url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
@@ -439,8 +417,8 @@ mod tests {
         );
         assert!(!page.contains("<script"));
         assert_eq!(page.matches("&quot;&gt;&lt;script&gt;").count(), 3);
-        assert!(page.contains(r#"<audio controls preload="metadata" src="/c/"#));
-        assert!(page.contains(r#"og:audio" content="https://clips.example/c/"#));
+        assert!(page.contains(r#"<video controls preload="metadata" src="/c/"#));
+        assert!(page.contains(r#"og:video" content="https://clips.example/c/"#));
         assert!(page.contains("0:42.817–1:02:03.5 from"));
         let source = "https://www.youtube.com/watch?v=abcdefghijk&amp;t=42s";
         assert!(page.contains(&format!(r#"href="{source}""#)));
@@ -452,9 +430,9 @@ mod tests {
     fn downloads_are_named_after_the_video() {
         let id = Uuid::nil();
         let plain = format!("inline; filename=\"{id}.mp4\"");
-        assert_eq!(disposition(id, None, "mp4"), plain);
+        assert_eq!(disposition(id, None), plain);
         assert_eq!(
-            disposition(id, Some("A/b \"é\"\r\n"), "mp4"),
+            disposition(id, Some("A/b \"é\"\r\n")),
             format!("{plain}; filename*=UTF-8''A%2Fb%20%22%C3%A9%22%0D%0A.mp4")
         );
     }

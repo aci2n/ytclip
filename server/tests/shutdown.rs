@@ -75,8 +75,8 @@ esac
     let clip = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO clips (id, account_id, url, start_ms, end_ms, mode, bytes, created_at)
-        VALUES ($1, $2, '', 0, 1000, 'video', 33554432, now())
+        INSERT INTO clips (id, account_id, url, start_ms, end_ms, bytes, created_at)
+        VALUES ($1, $2, '', 0, 1000, 33554432, now())
         "#,
     )
     .bind(clip)
@@ -100,9 +100,9 @@ esac
     let second = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, created_at)
-        VALUES ($1, $3, 'https://youtu.be/firstfirstf', 0, 1000, 'video', now() - INTERVAL '1 minute'),
-               ($2, $3, 'https://youtu.be/secondsecon', 0, 1000, 'video', now())
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, created_at)
+        VALUES ($1, $3, 'https://youtu.be/firstfirstf', 0, 1000, now() - INTERVAL '1 minute'),
+               ($2, $3, 'https://youtu.be/secondsecon', 0, 1000, now())
         "#,
     )
     .bind(first)

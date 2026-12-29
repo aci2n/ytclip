@@ -1,6 +1,6 @@
 # ytclip server
 
-A small YouTube clip service with a Firefox-first userscript client. Create video (H.264/AAC MP4) or audio-only (Ogg Opus) clips. Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
+A small YouTube clip service with a Firefox-first userscript client. Create video clips (H.264/AAC MP4). Clips start and end at the requested times without re-encoding; a few seconds before the start can remain hidden in the MP4 file. Only public finite videos with compatible source streams are supported. An optional server-managed YouTube session can be configured with a cookie file.
 
 Creation requires an API key. Share pages and clips are public bearer links with random UUID v4 identifiers: anyone you give the URL can use it while the clip exists. Jobs can be listed and deleted only with the keys of the account that created them. Clips have no expiry date; see [storage](#storage). Failed jobs are removed after seven days, when another job is submitted. Revoking a creation key does not revoke existing share links.
 
@@ -8,7 +8,7 @@ Creation requires an API key. Share pages and clips are public bearer links with
 
 Run commands from the repository root. See [client development](../client/README.md) for userscript details.
 
-Install stable Rust, PostgreSQL 18 through Podman, FFmpeg 8.1 or newer (including FFprobe, H.264 and Opus support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. yt-dlp runs YouTube's JavaScript in Deno, which denies it access to files, environment variables and the network. Media programs start with only `PATH` and `HOME` set, so they do not see `DATABASE_URL`. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
+Install stable Rust, PostgreSQL 18 through Podman, FFmpeg 8.1 or newer (including FFprobe, H.264 and AAC support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. yt-dlp runs YouTube's JavaScript in Deno, which denies it access to files, environment variables and the network. Media programs start with only `PATH` and `HOME` set, so they do not see `DATABASE_URL`. Pin deployed yt-dlp via the server/Containerfile build argument and rebuild when updating it; runtime remote component downloads are disabled.
 
 ```
 make build
@@ -34,7 +34,7 @@ make run
 
 An account owns clips, jobs and quotas. Each of its devices has its own API key, which it generates when it activates an invite. The database only has the SHA-256 digests of keys and invite codes. UUID job identifiers have 122 random bits.
 
-Startup and all of these commands apply SQLx migrations. List accounts with their devices and their usage in the last 24 hours, and revoke one by its ID:
+Startup and all of these commands apply SQLx migrations. Migration 003 removes stored audio-only clips and jobs, including their public links. Count them on the deployed database before applying this migration, and obtain approval if any exist. List accounts with their devices and their usage in the last 24 hours, and revoke one by its ID:
 
 ```
 make run RUN_ARGS='account list'
@@ -74,13 +74,13 @@ curl --fail --json "{\"code\":\"INVITE_CODE\",\"key\":\"$KEY\"}" https://clips.e
 
 Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites/redeem`, which requires an invite code.
 
-- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id` and the `share_url`, which works from then on.
+- `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "title": "Optional title" }`. Returns `202` with the `id` and the `share_url`, which works from then on.
 - `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after 60 lookups per account and hour or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
-- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
+- `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, nullable percentage, creation time, error, share URL, number of views (clips only), `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job of the same account, including its clip and links. A queued job is dropped and a running one stops within about a second, although a lookup in progress finishes and is kept.
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video. Until the clip is ready, it is a `503` with `Retry-After` that browsers show and reload, and for a failed clip a `404`.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews. Decoding it is the only decoding in a job, and a failure does not fail the clip.
-- `GET /c/{id}/clip.mp4` (`clip.opus` for audio): public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
+- `GET /c/{id}/clip.mp4`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks and keep a download slot until the body is released.
 - `GET /invite`: public installation guide for invite recipients. It does not consume an invitation.
 - `POST /api/invites`: `Authorization: Bearer KEY`. Returns `201` with `{ "url": "..." }`, an invite link that adds a device to the same account within an hour, or `429` if the account got five invites in the last hour.
 - `POST /api/invites/redeem`: JSON `{ "code": "INVITE_CODE", "key": "API_KEY" }`, with 64 random hexadecimal digits as the new key. Returns `201`, also when repeated with the same key; `400` for malformed keys, `404` for invalid or unknown codes, `410` for revoked or expired invites and those redeemed with another key. The code authorizes this operation, independent of API keys.

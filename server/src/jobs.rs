@@ -2,7 +2,6 @@
 use crate::{
     api::{error, internal, read_body, too_many, ApiResult, App},
     auth::Caller,
-    media::Format,
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -22,7 +21,6 @@ struct ClipRequest {
     url: String,
     start_ms: i64,
     end_ms: i64,
-    mode: String,
     /// Shown in the creator's job list and on the public share page.
     title: Option<String>,
 }
@@ -34,9 +32,6 @@ impl ClipRequest {
         }
         if self.end_ms - self.start_ms > max_ms {
             return Err(format!("Clips can be up to {} seconds long", max_ms / 1000));
-        }
-        if Format::find(&self.mode).is_none() {
-            return Err("mode must be video or audio".into());
         }
         self.title = self.title.take().and_then(|title| {
             let title: String = title
@@ -175,15 +170,14 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     let id = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id, title)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO jobs (id, url, start_ms, end_ms, account_id, title)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(id)
     .bind(&request.url)
     .bind(request.start_ms)
     .bind(request.end_ms)
-    .bind(&request.mode)
     .bind(caller.account)
     .bind(&request.title)
     .execute(&mut *tx)
@@ -227,7 +221,6 @@ fn job_json(row: &PgRow) -> serde_json::Value {
     json!({
         "id": id,
         "state": row.get::<String, _>("state"),
-        "mode": row.get::<String, _>("mode"),
         "progress": row.get::<Option<f64>, _>("progress"),
         "error": row.get::<Option<String>, _>("error"),
         "created_at": row.get::<DateTime<Utc>, _>("created_at"),
@@ -250,12 +243,12 @@ pub async fn list(
     let rows = sqlx::query(
         r#"
         SELECT id, state, progress, error, NULL::bigint AS views,
-               mode, title, url, start_ms, end_ms, created_at
+               title, url, start_ms, end_ms, created_at
         FROM jobs
         WHERE account_id = $1
         UNION ALL
         SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
-               mode, title, url, start_ms, end_ms, created_at
+               title, url, start_ms, end_ms, created_at
         FROM clips
         WHERE account_id = $1
         ORDER BY created_at DESC, id
@@ -313,7 +306,6 @@ mod tests {
             url: "https://youtu.be/abcdefghijk".into(),
             start_ms: 0,
             end_ms: 1000,
-            mode: "audio".into(),
             title: Some("  A\u{0}\n title ".into()),
         }
     }
@@ -367,10 +359,6 @@ mod tests {
             },
             ClipRequest {
                 end_ms: 120_001,
-                ..valid()
-            },
-            ClipRequest {
-                mode: "gif".into(),
                 ..valid()
             },
             ClipRequest {

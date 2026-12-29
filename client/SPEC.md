@@ -46,7 +46,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 
 ## Making a clip
 
-- Only **Clip** makes one. The clipper closes once the server accepts it. If the server refuses, it stays open with the reason.
+- Clips contain video and audio. Only **Clip** makes one. The clipper closes once the server accepts it. If the server refuses, it stays open with the reason.
 - The link is copied as soon as the server accepts the clip, and a notification shows it. Until the clip is ready, its page says so and then shows the clip by itself.
 - Another notification tells when the clip is ready, without copying the link again. A click on either opens the page. If the clip fails, a notification says why, and so does the list. The page only says that it failed.
 - Users can watch other videos meanwhile. After a page load, there are no more notifications, but the clip still appears in the list.

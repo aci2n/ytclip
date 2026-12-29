@@ -3,7 +3,7 @@ use crate::{
     cookies,
     failure::Failure,
     lookup::{Info, Lookups},
-    media::{self, Format},
+    media,
     storage::{self, Clip},
     subprocess::{self, Download},
 };
@@ -20,7 +20,6 @@ struct Job {
     /// Seconds from the beginning of the video.
     start: f64,
     end: f64,
-    format: &'static Format,
 }
 
 impl From<PgRow> for Job {
@@ -30,7 +29,6 @@ impl From<PgRow> for Job {
             url: row.get("url"),
             start: row.get::<i64, _>("start_ms") as f64 / 1000.0,
             end: row.get::<i64, _>("end_ms") as f64 / 1000.0,
-            format: Format::of(&row),
         }
     }
 }
@@ -109,15 +107,16 @@ fn arguments(job: &Job, limit: u64, authenticated: bool) -> Vec<String> {
         "--download-sections",
         &section,
         "-f",
-        job.format.selector,
+        media::SELECTOR,
         // Prefer 1080p or less: larger sources waste bandwidth and hit the size
         // limit. Unlike a height filter, this treats vertical videos the same.
         "-S",
         "res:1080",
         "-o",
         "clip.%(ext)s",
+        "--merge-output-format",
+        "mkv",
     ];
-    args.extend(job.format.conversion);
     // The addresses are signed, so downloading needs no cookies.
     args.extend(["--load-info-json", INFO_FILE]);
     args.into_iter().map(Into::into).collect()
@@ -191,28 +190,24 @@ async fn create(
             download(job, dir, downloader, limit, &info, progress).await?
         }
     };
-    let path = dir.join(job.format.source_file);
+    let path = dir.join(media::SOURCE_FILE);
     check_size(&path, limit).await?;
     progress.send_replace(None);
-    let path = media::trim(&path, job.format, seconds, limit).await?;
+    let path = media::trim(&path, seconds, limit).await?;
     check_size(&path, limit).await?;
     let probe = media::probe(&path, limit).await?;
     // YouTube reports whole seconds, so its last second can be incomplete.
     let at_end = reported
         .parse::<f64>()
         .is_ok_and(|reported| job.end > reported - 1.);
-    media::verify(&probe, job.format, seconds, at_end)?;
-    let thumbnail = if job.format.is_audio() {
-        None
-    } else {
-        // A clip without a preview image is still useful.
-        media::thumbnail(&path, limit)
-            .await
-            .inspect_err(
-                |error| tracing::warn!(job_id = %job.id, detail = error.detail, "no thumbnail"),
-            )
-            .ok()
-    };
+    media::verify(&probe, seconds, at_end)?;
+    // A clip without a preview image is still useful.
+    let thumbnail = media::thumbnail(&path, limit)
+        .await
+        .inspect_err(
+            |error| tracing::warn!(job_id = %job.id, detail = error.detail, "no thumbnail"),
+        )
+        .ok();
     Ok(Clip { path, thumbnail })
 }
 

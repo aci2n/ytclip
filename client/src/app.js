@@ -141,7 +141,6 @@ function setupApp() {
     const clip = {
       url: location.href,
       title: videoTitle(),
-      mode: "video",
       start_ms: Math.round(start * 1000),
       end_ms: Math.round(end * 1000),
     };

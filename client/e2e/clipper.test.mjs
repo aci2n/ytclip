@@ -314,7 +314,6 @@ test("the trimmer clips the current moment and copies the link", async () => {
       body: {
         url: `${origin}/watch?v=abcdefghijk`,
         title: "Example video",
-        mode: "video",
         start_ms: 35000,
         end_ms: 65000,
       },

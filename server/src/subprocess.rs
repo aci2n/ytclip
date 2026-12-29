@@ -121,7 +121,7 @@ fn known_reason(line: &str) -> Option<&'static str> {
     } else if has(&["sign in to confirm", "cookies are no longer valid"]) {
         "YouTube is blocking the server. Tell the administrator"
     } else if has(&["requested format is not available"]) {
-        "This video is not available in the chosen format. Try another clip type"
+        "This video is not available in the required format"
     } else if has(&[
         "not available in your country",
         "not made this video available",

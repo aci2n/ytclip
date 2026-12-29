@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.10.0
+// @version      0.11.0
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -1505,7 +1505,6 @@ function setupApp() {
     const clip = {
       url: location.href,
       title: videoTitle(),
-      mode: "video",
       start_ms: Math.round(start * 1000),
       end_ms: Math.round(end * 1000),
     };

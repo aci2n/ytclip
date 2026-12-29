@@ -25,7 +25,6 @@ const CLIP_REQUEST: &str = r#"{
     "url": "https://youtu.be/abcdefghijk",
     "start_ms": 0,
     "end_ms": 1000,
-    "mode": "video",
     "title": "Example"
 }"#;
 
@@ -164,8 +163,8 @@ async fn add_job(pool: &PgPool, account: Uuid) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, title)
-        VALUES ($1, $2, 'https://www.youtube.com/watch?v=abcdefghijk', 0, 1000, 'video', 'Example')
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, title)
+        VALUES ($1, $2, 'https://www.youtube.com/watch?v=abcdefghijk', 0, 1000, 'Example')
         "#,
     )
     .bind(id)
@@ -295,8 +294,8 @@ async fn check_submissions(pool: PgPool) {
         VALUES (gen_random_uuid(), $1, 9999999, now() - INTERVAL '25 hours')
         "#,
         r#"
-        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode, state, failed_at)
-        VALUES (gen_random_uuid(), $1, '', 0, 1, 'video', 'failed', now() - INTERVAL '8 days')
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, state, failed_at)
+        VALUES (gen_random_uuid(), $1, '', 0, 1, 'failed', now() - INTERVAL '8 days')
         "#,
     ] {
         sqlx::query(outdated)
@@ -546,7 +545,7 @@ async fn check_media(pool: PgPool) {
     );
     // A clip has one address, and jobs have no public status.
     for (path, expected) in [
-        (format!("/c/{id}/clip.opus"), StatusCode::NOT_FOUND),
+        (format!("/c/{id}/clip.webm"), StatusCode::NOT_FOUND),
         (format!("/api/jobs/{id}"), StatusCode::METHOD_NOT_ALLOWED),
     ] {
         let response = server.get(&path).await;
@@ -680,9 +679,9 @@ async fn check_storage(pool: PgPool) {
     for (id, (account, bytes, days)) in ids.iter().zip(clips) {
         sqlx::query(
             r#"
-            INSERT INTO clips (id, account_id, url, start_ms, end_ms, mode, bytes, created_at,
+            INSERT INTO clips (id, account_id, url, start_ms, end_ms, bytes, created_at,
                                last_viewed_at)
-            VALUES ($1, $2, '', 0, 1, 'audio', $3, now(), now() - make_interval(days => $4))
+            VALUES ($1, $2, '', 0, 1, $3, now(), now() - make_interval(days => $4))
             "#,
         )
         .bind(id)
@@ -930,4 +929,65 @@ async fn check_devices(pool: PgPool) {
     let redeemed = server.redeem(code(&link), &key).await;
     assert_eq!(redeemed.status(), StatusCode::CREATED);
     assert_eq!(server.list(&key, 5).await[0]["id"], clip.to_string());
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn video_only_migration_preserves_video_and_quotas() {
+    with_database(check_video_only_migration).await;
+}
+
+async fn check_video_only_migration(pool: PgPool) {
+    use sqlx::Executor;
+    let mut tx = pool.begin().await.unwrap();
+    // Exercise the migration on the old schema, including actual media chunks.
+    tx.execute("CREATE SCHEMA old_version; SET LOCAL search_path TO old_version;")
+        .await
+        .unwrap();
+    for migration in [
+        include_str!("../migrations/001_init.sql"),
+        include_str!("../migrations/002_drop_job_phase.sql"),
+    ] {
+        tx.execute(migration).await.unwrap();
+    }
+    tx.execute(
+        r#"
+        INSERT INTO accounts (id, name) VALUES (gen_random_uuid(), 'test');
+        INSERT INTO jobs (id, account_id, url, start_ms, end_ms, mode)
+        SELECT gen_random_uuid(), id, mode, 0, 1000, mode
+        FROM accounts CROSS JOIN (VALUES ('video'), ('audio')) AS kinds(mode);
+        INSERT INTO clips (id, account_id, url, start_ms, end_ms, mode, bytes, created_at)
+        SELECT gen_random_uuid(), id, mode, 0, 1000, mode, 1, now()
+        FROM accounts CROSS JOIN (VALUES ('video'), ('audio')) AS kinds(mode);
+        INSERT INTO clip_chunks (clip_id, n, content)
+        SELECT id, 0, decode('01', 'hex') FROM clips;
+        INSERT INTO submissions (id, account_id, duration_ms)
+        SELECT id, account_id, 1000 FROM jobs;
+        "#,
+    )
+    .await
+    .unwrap();
+    tx.execute(include_str!("../migrations/003_video_only.sql"))
+        .await
+        .unwrap();
+    for table in ["jobs", "clips"] {
+        let urls: Vec<String> = sqlx::query_scalar(&format!("SELECT url FROM {table}"))
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(urls, ["video"]);
+    }
+    let remaining: (i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT (SELECT count(*) FROM clip_chunks),
+               (SELECT count(*) FROM submissions),
+               (SELECT count(*) FROM information_schema.columns
+                WHERE table_schema = 'old_version' AND column_name = 'mode')
+        "#,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(remaining, (1, 2, 0));
+    tx.rollback().await.unwrap();
 }

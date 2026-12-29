@@ -17,12 +17,12 @@ Each step is one or more atomic commits that also update the docs it affects. Ru
 
 Breaks API scripts that send `mode`, and deletes stored audio clips with their links.
 
-- [ ] First count the audio clips on the server, read-only. If there are any, tell the user the number and get their OK before deploying this.
-- [ ] Add migration `003`: delete audio jobs and clips, then drop the `mode` column of both tables. Do not edit `001` or `002`.
-- [ ] Remove `mode` from the API and from `client/src/app.js`.
-- [ ] Replace the `Format` table in `server/src/media.rs` with constants for the one format. Remove the audio branches in `media.rs`, `worker.rs` and `share.rs`, and `clip.opus`.
-- [ ] Update the fixtures and tests, `spec.txt` and `server/README.md`.
-- [ ] Release a userscript version. Check whether the server ignores the `mode` that older scripts still send; if not, server and script must go out together.
+- [ ] First count the audio clips on the server, read-only. If there are any, tell the user the number and get their OK before deploying this. Production SSH access unavailable; no deployment performed.
+- [x] Add migration `003`: delete audio jobs and clips, then drop the `mode` column of both tables. Do not edit `001` or `002`.
+- [x] Remove `mode` from the API and from `client/src/app.js`.
+- [x] Replace the `Format` table in `server/src/media.rs` with constants for the one format. Remove the audio branches in `media.rs`, `worker.rs` and `share.rs`, and `clip.opus`.
+- [x] Update the fixtures and tests, `spec.txt` and `server/README.md`.
+- [x] Release a userscript version. Verified the server ignores the `mode` that older scripts send. Deploy the server before publishing the script, since older servers require the field.
 
 ## 3. Remove repetition from the docs
 

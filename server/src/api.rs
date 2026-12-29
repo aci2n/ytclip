@@ -91,7 +91,7 @@ pub fn router(app: App) -> Router {
         // its code, and everything else under /api an API key.
         .route("/c/{id}", get(share::page))
         .route("/c/{id}/image.jpg", get(share::image))
-        .route("/c/{id}/{file}", get(share::clip))
+        .route("/c/{id}/clip.mp4", get(share::clip))
         .route("/invite", get(invites::page))
         .route("/api/invites", post(invites::add_device))
         .route("/api/invites/redeem", post(invites::redeem))

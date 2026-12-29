@@ -10,7 +10,6 @@ fn arguments_keep_safety_filters() {
         url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
         start: 42.817,
         end: 50.5,
-        format: Format::find("video").unwrap(),
     };
     let arguments = |authenticated| arguments(&job, 1000, authenticated).join(" ");
     let anonymous = arguments(false);
@@ -59,16 +58,6 @@ async fn check_queue(pool: PgPool) {
         .await
         .unwrap()
         .success());
-    let audio_fixture = root.join("source.opus");
-    assert!(Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(&fixture)
-        .args(["-vn", "-c:a", "libopus"])
-        .arg(&audio_fixture)
-        .status()
-        .await
-        .unwrap()
-        .success());
     let script = root.join("fake-downloader");
     let refused = root.join("refused");
     let rejected_once = root.join("rejected");
@@ -109,11 +98,6 @@ case "$* $(cat info.json)" in
         echo $$ > '{}'
         sleep 30
         ;;
-    *--audio-format*)
-        printf '%s\n' 'CLIP_READY 10'
-        sleep 0.3
-        cp '{}' clip.opus
-        ;;
     *)
         printf '%s\n' 'CLIP_READY 10'
         sleep 0.3
@@ -126,7 +110,6 @@ esac
         rejected_once.display(),
         fixture.display(),
         cancelled_pid.display(),
-        audio_fixture.display(),
         fixture.display()
     );
     tokio::fs::write(&script, fake).await.unwrap();
@@ -138,8 +121,8 @@ esac
     let stale = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, url, start_ms, end_ms, mode, state, account_id)
-        VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'video', 'running', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, state, account_id)
+        VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, 'running', $2)
         "#,
     )
     .bind(stale)
@@ -152,8 +135,8 @@ esac
     for (minute, (id, account)) in queued.iter().enumerate() {
         sqlx::query(
             r#"
-            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id, created_at)
-            VALUES ($1, '', 0, 1000, 'video', $2, now() + make_interval(mins => $3))
+            INSERT INTO jobs (id, url, start_ms, end_ms, account_id, created_at)
+            VALUES ($1, '', 0, 1000, $2, now() + make_interval(mins => $3))
             "#,
         )
         .bind(id)
@@ -173,24 +156,21 @@ esac
         .execute(&pool)
         .await
         .unwrap();
-    for mode in ["video", "audio"] {
-        sqlx::query(
-            r#"
-            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
-            VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, $2, $3)
-            "#,
-        )
-        .bind(Uuid::new_v4())
-        .bind(mode)
-        .bind(account)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
-        VALUES ($1, 'https://youtu.be/failfailfai', 0, 1000, 'video', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, account_id)
+        VALUES ($1, 'https://youtu.be/abcdefghijk', 0, 1000, $2)
+        "#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(account)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO jobs (id, url, start_ms, end_ms, account_id)
+        VALUES ($1, 'https://youtu.be/failfailfai', 0, 1000, $2)
         "#,
     )
     .bind(Uuid::new_v4())
@@ -201,8 +181,8 @@ esac
     let rejected = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
-        VALUES ($1, 'https://youtu.be/rejectrejec', 0, 1000, 'video', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, account_id)
+        VALUES ($1, 'https://youtu.be/rejectrejec', 0, 1000, $2)
         "#,
     )
     .bind(rejected)
@@ -213,8 +193,8 @@ esac
     let cancelled = Uuid::new_v4();
     sqlx::query(
         r#"
-        INSERT INTO jobs (id, url, start_ms, end_ms, mode, created_at, account_id)
-        VALUES ($1, 'https://youtu.be/cancelcance', 0, 1000, 'video', now() - INTERVAL '1 hour', $2)
+        INSERT INTO jobs (id, url, start_ms, end_ms, created_at, account_id)
+        VALUES ($1, 'https://youtu.be/cancelcance', 0, 1000, now() - INTERVAL '1 hour', $2)
         "#,
     )
     .bind(cancelled)
@@ -234,8 +214,8 @@ esac
         lookups.saved(url).await.unwrap();
         sqlx::query(
             r#"
-            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
-            VALUES ($1, $2, 0, 1000, 'video', $3)
+            INSERT INTO jobs (id, url, start_ms, end_ms, account_id)
+            VALUES ($1, $2, 0, 1000, $3)
             "#,
         )
         .bind(Uuid::new_v4())
@@ -305,7 +285,7 @@ esac
                     .fetch_one(&pool)
                     .await
                     .unwrap();
-            if complete == 4 && failed == 3 {
+            if complete == 3 && failed == 3 {
                 break;
             }
             assert!(!worker.is_finished(), "worker unexpectedly stopped");
@@ -315,8 +295,8 @@ esac
         let id = Uuid::new_v4();
         sqlx::query(
             r#"
-            INSERT INTO jobs (id, url, start_ms, end_ms, mode, account_id)
-            VALUES ($1, 'failfailfai', 0, 1, 'video', $2)
+            INSERT INTO jobs (id, url, start_ms, end_ms, account_id)
+            VALUES ($1, 'failfailfai', 0, 1, $2)
             "#,
         )
         .bind(id)
@@ -364,7 +344,7 @@ esac
     );
     let complete: bool = sqlx::query_scalar(
         r#"
-        SELECT bool_and((thumbnail IS NULL) = (mode = 'audio')) AND bool_and(bytes = (
+        SELECT bool_and(thumbnail IS NOT NULL) AND bool_and(bytes = (
             SELECT sum(octet_length(content)) FROM clip_chunks WHERE clip_id = id
         ))
         FROM clips
