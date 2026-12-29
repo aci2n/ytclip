@@ -157,9 +157,10 @@ async fn download(
     let reported = output
         .lines()
         .find_map(|line| line.strip_prefix("CLIP_READY "));
-    reported.map(Into::into).ok_or_else(|| {
-        // yt-dlp may also have failed to find that out.
-        Failure::alert("The video must be public, not live, and contain the requested range")
+    reported.map(Into::into).ok_or_else(|| Failure {
+        // Without this, yt-dlp could not tell whether the video is public.
+        alert: !info.json.contains(r#""availability": ""#),
+        ..Failure::new("The video must be public, not live, and contain the requested range")
     })
 }
 
@@ -363,10 +364,7 @@ async fn run_inner(
             _ = check.tick() => {
                 sqlx::query("SELECT 1").execute(&mut *lock).await?;
             }
-            _ = alive.tick() => {
-                sqlx::query("SELECT 1").execute(&mut *lock).await?;
-                health::report(&config.hc_alive_url, None);
-            }
+            _ = alive.tick() => health::report(&config.hc_alive_url, None),
         }
     }
 }

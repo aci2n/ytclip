@@ -126,6 +126,8 @@ esac
         .env("DATABASE_URL", database.as_str())
         .env_remove("DATABASE_URL_FILE")
         .env_remove("YOUTUBE_COOKIES_FILE")
+        .env_remove("HC_ALIVE_URL")
+        .env_remove("HC_CLIPS_URL")
         .env("PUBLIC_URL", format!("http://{address}"))
         .env("LISTEN_ADDR", address.to_string())
         .stdout(std::process::Stdio::null())

@@ -130,7 +130,11 @@ fn known_reason(line: &str) -> Option<(&'static str, bool)> {
     let has = |texts: &[&str]| texts.iter().any(|text| line.contains(text));
     Some(if has(&["confirm your age", "age-restricted"]) {
         ("This video is age-restricted and cannot be clipped", false)
-    } else if has(&["sign in to confirm", "cookies are no longer valid"]) {
+    } else if has(&[
+        "sign in to confirm",
+        "cookies are no longer valid",
+        "captcha challenge",
+    ]) {
         (
             "YouTube is blocking the server. Tell the administrator",
             true,
@@ -204,18 +208,24 @@ mod tests {
             ("WARNING: invalid cookie SESSION=private", None),
             (
                 "ERROR: Sign in to confirm you're not a bot, cookie private",
-                Some("YouTube is blocking the server. Tell the administrator"),
+                Some((
+                    "YouTube is blocking the server. Tell the administrator",
+                    true,
+                )),
             ),
             (
                 "ERROR: Video unavailable. The current session has been rate-limited by YouTube",
-                Some("YouTube is limiting the server's requests. Try again later"),
+                Some((
+                    "YouTube is limiting the server's requests. Try again later",
+                    true,
+                )),
             ),
             (
                 "ERROR: Sign in to confirm your age",
-                Some("This video is age-restricted and cannot be clipped"),
+                Some(("This video is age-restricted and cannot be clipped", false)),
             ),
         ] {
-            assert_eq!(known_reason(line).map(|(message, _)| message), expected);
+            assert_eq!(known_reason(line), expected);
         }
     }
 

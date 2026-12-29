@@ -153,7 +153,7 @@ database configuration follow the existing i2nclip separation.
 
 ### When YouTube breaks yt-dlp
 
-Each image has the newest nightly build of yt-dlp from the day it was built, so `make deploy` is the usual fix. If a nightly build is broken itself, pin another version in `Containerfile`.
+Each image has the newest nightly build of yt-dlp from the day it was built, so `make deploy` is the usual fix. If an image was already built that day, add `PATCH_DATE=$(date +%s)` for a newer one. If a nightly build is broken itself, pin another version in `Containerfile`.
 
 ## Debugging deployed jobs
 
