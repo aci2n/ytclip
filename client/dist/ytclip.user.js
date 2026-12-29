@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.16.0
+// @version      0.16.1
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -1571,14 +1571,14 @@ function setupApp() {
     }
   }
 
-  function copyDiagnostics() {
+  function reportProblem() {
     const { version } = GM_info.script;
     GM_setClipboard(
       `ytclip ${version}\n${navigator.userAgent}\n${describePage()}`,
     );
     GM_notification({
-      title: "Diagnostics copied",
-      text: "Send them to whoever maintains ytclip. They include the address of this video, but not your key.",
+      title: "Problem details copied",
+      text: "Paste them in a message to whoever invited you to ytclip. Say what went wrong and add a screenshot if you can. They include the address of this video, but not your key.",
     });
   }
 
@@ -1617,7 +1617,7 @@ function setupApp() {
   }
 
   GM_registerMenuCommand("Add a device", addDevice);
-  GM_registerMenuCommand("Copy diagnostics", copyDiagnostics);
+  GM_registerMenuCommand("Report a problem", reportProblem);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
   // Capture them, because the page can stop them on their way up.

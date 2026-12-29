@@ -45,6 +45,10 @@ Clips can be up to two minutes long, in 1080p at most when available. Anyone wit
 
 Clips have no expiry date. When the server runs out of storage, it deletes the clips that have gone longest without their page being opened, starting with the accounts that store the most. Clips of accounts unused for 90 days go first.
 
+## Something wrong?
+
+Refresh the page first. If that doesn't help, open Violentmonkey's menu on that YouTube page, choose **Report a problem**, and paste the result in a message to whoever invited you.
+
 ## For developers and administrators
 
 - [Server development, API, configuration, and deployment](server/README.md)

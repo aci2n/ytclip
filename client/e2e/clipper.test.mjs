@@ -1185,7 +1185,7 @@ test("the menu copies a link for another device", async () => {
 });
 
 test("the menu copies what the script finds on the page", async () => {
-  await firefox.run(() => menu["Copy diagnostics"]());
+  await firefox.run(() => menu["Report a problem"]());
   const [text] = await firefox.run(() => copied);
   assert.match(text, /^ytclip 1\.2\.3\n/);
   assert.match(text, /^\.ytp-right-controls: 1$/m);
