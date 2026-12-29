@@ -3,8 +3,8 @@ TAG ?= latest
 HOST ?= i2n@i2nvps
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
-# Reinstall system packages in the image at least once a week.
-PATCH_DATE ?= $(shell date +%G-W%V)
+# Reinstall system packages and yt-dlp in the image at least once a day.
+PATCH_DATE ?= $(shell date +%F)
 # Sources are ordinary JavaScript in dependency order.
 CLIENT_SOURCES := $(addprefix client/src/,header.js youtube.js server.js range.js styles.js dom.js preview.js trimmer.js clips.js invite.js app.js main.js)
 CLIENT_BUNDLE := client/dist/ytclip.user.js

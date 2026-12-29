@@ -13,13 +13,14 @@ FROM docker.io/denoland/deno:bin-2.9.10 AS deno
 # Debian testing has FFmpeg 9; Debian 13's 7.1 cannot split downloads, which
 # YouTube then throttles.
 FROM docker.io/library/debian:forky-slim AS runtime
-ARG YT_DLP_VERSION=2026.12.12
-# Changing this value reinstalls packages, which picks up security updates.
+# Changing this value reinstalls packages, which picks up security updates and the
+# newest yt-dlp. Its nightly builds, which this allows, are the first to follow
+# changes of YouTube.
 ARG PATCH_DATE=unset
 RUN echo "Packages as of ${PATCH_DATE}" \
-    && apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg python3 python3-venv libstdc++6 \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 python3-venv libstdc++6 \
     && python3 -m venv /opt/yt-dlp \
-    && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]==${YT_DLP_VERSION}" \
+    && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]>=2026.12.12.dev0" \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home ytclip
 COPY --from=deno /deno /usr/local/bin/deno
