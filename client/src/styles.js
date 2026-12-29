@@ -178,11 +178,6 @@ const STYLES = `
     white-space: nowrap;
   }
 
-  /* As high as the row, so that the image stays while the pointer moves on. */
-  .ytclip-clip a:any-link {
-    line-height: 34px;
-  }
-
   .ytclip-clip a:any-link:hover {
     text-decoration: underline;
   }
