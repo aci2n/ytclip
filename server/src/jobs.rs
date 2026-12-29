@@ -274,6 +274,32 @@ pub async fn list(
     Ok(Json(json!({ "jobs": jobs })).into_response())
 }
 
+/// The progress of the unfinished jobs of the caller's account. Clients ask for
+/// this every second, so it leaves everything else to the list.
+pub async fn pending(State(app): State<App>, caller: Caller) -> ApiResult {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, progress
+        FROM jobs
+        WHERE account_id = $1 AND state IN ('queued', 'running')
+        "#,
+    )
+    .bind(caller.account)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(internal)?;
+    let jobs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.get::<Uuid, _>("id"),
+                "progress": row.get::<Option<f64>, _>("progress"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "jobs": jobs })).into_response())
+}
+
 /// Delete a clip, or cancel it: the worker stops when a running job disappears.
 /// Quotas still count it.
 pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> ApiResult {

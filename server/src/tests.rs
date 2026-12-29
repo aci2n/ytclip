@@ -119,8 +119,15 @@ impl Server {
 
     /// The caller's newest jobs and clips.
     async fn list(&self, token: &str, limit: i32) -> Vec<Value> {
-        let path = format!("/api/jobs?limit={limit}");
-        let response = self.send(request("GET", &path, Some(token), "")).await;
+        self.jobs(token, &format!("/api/jobs?limit={limit}")).await
+    }
+
+    async fn pending(&self, token: &str) -> Vec<Value> {
+        self.jobs(token, "/api/jobs/pending").await
+    }
+
+    async fn jobs(&self, token: &str, path: &str) -> Vec<Value> {
+        let response = self.send(request("GET", path, Some(token), "")).await;
         assert_eq!(response.status(), StatusCode::OK);
         json_body(response).await["jobs"]
             .as_array()
@@ -411,6 +418,27 @@ async fn check_jobs(pool: PgPool) {
             assert_eq!(job["end_ms"], 1000);
         }
     }
+    // Only unfinished ones are pending.
+    for (id, state) in [
+        (newer, "running"),
+        (add_job(&pool, server.account).await, "failed"),
+    ] {
+        sqlx::query("UPDATE jobs SET state = $2, progress = 42 WHERE id = $1")
+            .bind(id)
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let mut pending = server.pending(token).await;
+    pending.sort_by_key(|job| job["progress"].is_null());
+    let expected = [
+        json!({ "id": newer, "progress": 42.0 }),
+        json!({ "id": id, "progress": null }),
+    ];
+    assert_eq!(pending, expected);
+    let unauthorized = server.get("/api/jobs/pending").await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
     // A finished job stays in the list as a clip.
     publish(&pool, id, b"clip").await;
     let jobs = server.list(token, 100).await;
@@ -421,6 +449,7 @@ async fn check_jobs(pool: PgPool) {
         (&"completed".into(), &"Example".into())
     );
     assert_eq!(job["views"], 0);
+    assert_eq!(server.pending(token).await, expected[..1]);
     // Only the account that created a job or a clip can delete it.
     let share_page = format!("/c/{id}");
     assert_eq!(server.get(&share_page).await.status(), StatusCode::OK);
