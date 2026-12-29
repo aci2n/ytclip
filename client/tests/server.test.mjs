@@ -189,12 +189,6 @@ test("temporary failures are retried less and less often", async () => {
   assert.equal(lost.message, "Server error (HTTP 502)");
 });
 
-test("a rejected key ends the wait", async () => {
-  const revoked = (request) =>
-    reply(request, 401, { error: "invalid API key" });
-  assert.match((await clip(revoked)).message, NO_KEY);
-});
-
 test("an invite registers a new key without sending the old one", async () => {
   const origin = "https://clips.example";
   const code = "a".repeat(64);

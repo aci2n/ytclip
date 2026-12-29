@@ -5,6 +5,8 @@
 function createClips() {
   // The IDs of the unfinished clips that were made on this page.
   const making = new Set();
+  // The IDs of all clips that this page has followed.
+  const followed = new Set();
   // How they ended while the trimmer was closed: ✓, or ! if one failed.
   let news = "";
   // Whether the list was requested, which is only done once.
@@ -74,8 +76,8 @@ function createClips() {
     try {
       const jobs = await listClips();
       for (const job of jobs.reverse()) {
-        // This page can have made one in the meantime.
-        if (making.has(job.id) || job.state === "failed") continue;
+        // This page can have made some before it got the list.
+        if (followed.has(job.id) || job.state === "failed") continue;
         if (job.state === "completed") finished.prepend(withLink(job));
         else follow(job);
       }
@@ -166,11 +168,12 @@ function createClips() {
     notify("Link copied", clip);
     making.add(clip.id);
     count();
-    follow(clip);
+    if (!followed.has(clip.id)) follow(clip);
   }
 
   // Show how a clip is made. Only the page that made it tells how it ended.
   async function follow(clip) {
+    followed.add(clip.id);
     const progress = element("progress", { max: 100 });
     const row = describe(clip, {}, progress);
     unfinished.prepend(row);
@@ -189,5 +192,7 @@ function createClips() {
     row.remove();
   }
 
-  return { node, badge, open, load, fit, forget, add, fail };
+  // Have the list ready before the trimmer opens.
+  load();
+  return { node, badge, open, fit, forget, add, fail };
 }

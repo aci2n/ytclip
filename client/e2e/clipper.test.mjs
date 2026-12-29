@@ -23,6 +23,8 @@ let requests;
 // What the server answers: its jobs, or an error instead of accepting a clip.
 let jobs;
 let refusal;
+// Whether it fails to list them.
+let down;
 
 const server = createServer(async (request, response) => {
   const { method, url } = request;
@@ -85,7 +87,10 @@ storage.credentials.key = "${savedKey}";`);
     const link = `${origin}/invite#${inviteCode}`;
     return response.writeHead(201).end(JSON.stringify({ url: link }));
   }
-  if (url === "/api/jobs") return response.end(JSON.stringify({ jobs }));
+  if (url === "/api/jobs") {
+    if (down) return response.writeHead(502).end();
+    return response.end(JSON.stringify({ jobs }));
+  }
   const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
   if (index < 0) {
     return response.writeHead(404).end('{"error":"The clip was deleted"}');
@@ -118,6 +123,7 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
+  down = false;
   firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
 });
@@ -895,12 +901,34 @@ test("the list is loaded once, before the trimmer opens", async (t) => {
   await selects();
   complete("a");
   await becomes(() => firefox.run(rows), ["Boats0:00–0:09CopyDelete"]);
+  assert.deepEqual(await firefox.run(() => notified), []);
   // Nothing is being made anymore, so there is nothing to ask.
   requests = [];
   await clickButton();
   await lists("Boats0:00–0:09CopyDelete");
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(requests.filter(({ method }) => method === "GET").length, 0);
+});
+
+test("a list that failed to load is requested again", async () => {
+  down = true;
+  const old = { id: "old", title: "Boats", share_url: "/c/old", views: 1 };
+  jobs = [{ ...old, state: "completed", start_ms: 0, end_ms: 9000 }];
+  await clickButton();
+  await lists("Server error (HTTP 502)");
+  await click("Clip");
+  await marks("1");
+  complete(jobs[0].id);
+  await marks("✓");
+  down = false;
+  await clickButton();
+  // The new one was already there.
+  await becomes(
+    () => firefox.run(() => document.querySelectorAll(".ytclip-clip").length),
+    2,
+  );
+  const problem = await find("#ytclip-problem:empty");
+  assert.ok(problem);
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {
@@ -937,7 +965,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
   });
   await firefox.wait(() => document.querySelector("#ytclip-button").hidden);
   complete("clip1");
-  await firefox.wait(() => copied.length);
+  await firefox.wait(() => notified.at(-1)[0] === "Clip ready");
 });
 
 test("a video is never clipped with the times of the one before", async () => {

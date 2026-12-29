@@ -225,6 +225,4 @@ function setupApp() {
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
-  // Have the list ready before the trimmer opens.
-  if (getKey()) clips.load();
 }

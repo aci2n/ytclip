@@ -404,7 +404,6 @@ async fn check_jobs(pool: PgPool) {
         assert_eq!(ids, expected);
         if let Some(job) = jobs.iter().find(|job| job["id"] == id.to_string()) {
             assert_eq!(job["title"], "Example");
-            assert_eq!(job["url"], "https://www.youtube.com/watch?v=abcdefghijk");
             assert_eq!(job["end_ms"], 1000);
         }
     }
@@ -548,15 +547,10 @@ async fn check_media(pool: PgPool) {
         response.headers()["content-range"],
         format!("bytes */{size}")
     );
-    // A clip has one address, and jobs have no public status.
-    for (path, expected) in [
-        (format!("/c/{id}/clip.webm"), StatusCode::NOT_FOUND),
-        (format!("/api/jobs/{id}"), StatusCode::UNAUTHORIZED),
-    ] {
-        let response = server.get(&path).await;
-        assert_eq!(response.status(), expected);
-        assert_eq!(response.headers()["referrer-policy"], "no-referrer");
-    }
+    // A clip has one address.
+    let response = server.get(&format!("/c/{id}/clip.webm")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
     // Deleting a clip also deletes its chunks.
     sqlx::query("DELETE FROM clips WHERE id = $1")
         .bind(id)

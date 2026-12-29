@@ -9,7 +9,6 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::{postgres::PgRow, Row};
@@ -219,12 +218,12 @@ fn share_url(id: Uuid) -> String {
 /// All jobs and clips of an account, which is the first parameter.
 const JOBS: &str = r#"
     SELECT id, state, progress, error, NULL::bigint AS views,
-           title, url, start_ms, end_ms, created_at
+           title, start_ms, end_ms, created_at
     FROM jobs
     WHERE account_id = $1
     UNION ALL
     SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
-           title, url, start_ms, end_ms, created_at
+           title, start_ms, end_ms, created_at
     FROM clips
     WHERE account_id = $1
 "#;
@@ -238,10 +237,8 @@ fn job_json(row: &PgRow) -> serde_json::Value {
         "error": row.get::<Option<String>, _>("error"),
         "views": row.get::<Option<i64>, _>("views"),
         "title": row.get::<Option<String>, _>("title"),
-        "url": row.get::<String, _>("url"),
         "start_ms": row.get::<i64, _>("start_ms"),
         "end_ms": row.get::<i64, _>("end_ms"),
-        "created_at": row.get::<DateTime<Utc>, _>("created_at"),
         "share_url": share_url(id),
     })
 }

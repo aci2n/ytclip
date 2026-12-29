@@ -28,7 +28,6 @@ const STYLES = `
   #ytclip-button[hidden],
   #ytclip-badge:empty,
   #ytclip-problem:empty,
-  #ytclip-problem:not(:empty) ~ #ytclip-empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
   #ytclip-refusal:empty {
     display: none;
