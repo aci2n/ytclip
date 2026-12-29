@@ -108,7 +108,7 @@ function setupApp() {
     trimmer.open(currentTime, duration);
     show();
     label();
-    clips.load();
+    clips.open();
     cancelAnimationFrame(frame);
     everyFrame();
     prepareClip(location.href).catch(refuse);

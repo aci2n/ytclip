@@ -109,6 +109,12 @@ async function listClips() {
   return jobs;
 }
 
+// Only the IDs and the progress of the clips that are not finished.
+async function listPending() {
+  const { jobs } = await request("GET", "/api/jobs/pending");
+  return jobs;
+}
+
 // A link that lets another device use this account.
 async function createDeviceLink() {
   const { url } = await request("POST", "/api/invites");
@@ -139,36 +145,20 @@ function requestClip(details) {
   return request("POST", "/api/jobs", details);
 }
 
-// Wait for a clip and return it once it is ready.
-async function waitForClip(id, onProgress) {
-  const { origin, key } = getCredentials();
+// Do something every second until it returns false. The server may recover from
+// failures, so try less and less often, and give up after a minute.
+async function poll(step) {
   let delay = 1000;
-  while (true) {
+  let more = true;
+  while (more) {
     await new Promise((resolve) => setTimeout(resolve, delay));
-    // Another key, or the key of another server, does not have this clip.
-    const current = getCredentials();
-    if (key !== current.key || origin !== current.origin) {
-      throw Error(
-        current.key
-          ? "ytclip was set up again. Look for the clip in your list"
-          : NO_KEY,
-      );
-    }
-    let jobs;
     try {
-      jobs = await listClips();
+      more = await step();
+      delay = 1000;
     } catch (error) {
-      // The server may recover and finish the clip. Give up after a minute.
       const refused = error.status < 500 && error.status !== 429;
       delay *= 2;
       if (refused || delay > 60000) throw error;
-      continue;
     }
-    delay = 1000;
-    const job = jobs.find((job) => job.id === id);
-    if (!job) throw Error("The clip was deleted");
-    if (job.state === "failed") throw Error(job.error ?? "The clip failed");
-    if (job.state === "completed") return job;
-    if (job.progress != null) onProgress(job.progress);
   }
 }

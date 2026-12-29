@@ -7,23 +7,23 @@ const {
   getKey,
   getServer,
   listClips,
+  listPending,
+  poll,
   prepareClip,
   requestClip,
   redeemInvite,
-  shareLink,
   validateOrigin,
-  waitForClip,
 } = load("server.js", [
   "createDeviceLink",
   "getKey",
   "getServer",
   "listClips",
+  "listPending",
+  "poll",
   "prepareClip",
   "requestClip",
   "redeemInvite",
-  "shareLink",
   "validateOrigin",
-  "waitForClip",
 ]);
 
 const NO_KEY = /Open an invite link/;
@@ -60,29 +60,21 @@ function reply(request, status, body) {
   request.onload({ status, responseText: JSON.stringify(body) });
 }
 
-/** Make a clip while the server lists these jobs, one after each wait. */
-async function clip(...lists) {
+/**
+ * Poll while the server answers like this, one after each wait. Returns how many
+ * seconds the script waited before each request, and why it gave up.
+ */
+async function polls(...answers) {
   mock.timers.enable({ apis: ["setTimeout"] });
-  const progress = [];
-  respond = (request) => reply(request, 202, { id: "a" });
-  const { id } = await requestClip({
-    url: "https://youtu.be/abcdefghijk",
-    start_ms: 0,
-    end_ms: 1000,
-  });
-  const finished = waitForClip(id, (n) => progress.push(n));
-  const settled = finished.then(
-    (job) => ({ link: shareLink(job) }),
-    ({ message }) => ({ message }),
-  );
-  await flush();
+  let ended = false;
+  let message;
+  const more = async () => (await listPending()).length > 0;
+  poll(more)
+    .catch((error) => (message = error.message))
+    .finally(() => (ended = true));
   const delays = [];
-  for (const list of lists) {
-    respond = (request) =>
-      list instanceof Function
-        ? list(request)
-        : reply(request, 200, { jobs: [{ id: "other" }, ...list] });
-    // Find out how long the script waits before it asks again.
+  for (const answer of answers) {
+    respond = answer;
     const asked = requests.length;
     let delay = 0;
     while (requests.length === asked && delay < 100) {
@@ -93,8 +85,11 @@ async function clip(...lists) {
     delays.push(delay);
   }
   mock.timers.reset();
-  return { ...(await settled), progress, delays };
+  return { delays, ended, message };
 }
+
+const running = (request) => reply(request, 200, { jobs: [{ id: "a" }] });
+const finished = (request) => reply(request, 200, { jobs: [] });
 
 test("requests go to the server of the invite with the key", async () => {
   respond = (request) => reply(request, 200, { jobs: [] });
@@ -164,26 +159,17 @@ test("clips do not depend on lookups", async () => {
   assert.deepEqual(JSON.parse(requests[0].data), { url: "url" });
 });
 
-test("a clip is followed until it is ready", async () => {
-  const result = await clip(
-    [{ id: "a", state: "queued", progress: null }],
-    [{ id: "a", state: "running", progress: 42 }],
-    [{ id: "a", state: "completed", progress: 100, share_url: "/c/a" }],
-  );
-  assert.equal(result.link, "https://ytclip.i2n.duckdns.org/c/a");
-  assert.deepEqual(result.progress, [42]);
-  assert.deepEqual(result.delays, [1, 1, 1]);
-  assert.deepEqual(JSON.parse(requests[0].data), {
-    url: "https://youtu.be/abcdefghijk",
-    start_ms: 0,
-    end_ms: 1000,
+test("progress is requested every second until nothing is pending", async () => {
+  const result = await polls(running, running, finished);
+  assert.deepEqual(result, {
+    delays: [1, 1, 1],
+    ended: true,
+    message: undefined,
   });
-});
-
-test("failed and deleted clips say so", async () => {
-  const failed = { id: "a", state: "failed", error: "No longer public" };
-  assert.equal((await clip([failed])).message, "No longer public");
-  assert.equal((await clip([])).message, "The clip was deleted");
+  assert.equal(
+    requests[0].url,
+    "https://ytclip.i2n.duckdns.org/api/jobs/pending",
+  );
 });
 
 test("temporary failures are retried less and less often", async () => {
@@ -191,13 +177,11 @@ test("temporary failures are retried less and less often", async () => {
   const down = (request) =>
     request.onload({ status: 502, responseText: "<html>" });
   const busy = (request) => reply(request, 429, { error: "busy" });
-  const running = [{ id: "a", state: "running", progress: 1 }];
-  const done = [{ id: "a", state: "completed", share_url: "/c/a" }];
-  const recovered = await clip(offline, down, busy, running, done);
+  const recovered = await polls(offline, down, busy, running, finished);
   assert.deepEqual(recovered.delays, [1, 2, 4, 8, 1]);
-  assert.match(recovered.link, /\/c\/a$/);
+  assert.equal(recovered.message, undefined);
 
-  const lost = await clip(down, down, down, down, down, down);
+  const lost = await polls(down, down, down, down, down, down);
   assert.deepEqual(lost.delays, [1, 2, 4, 8, 16, 32]);
   assert.equal(lost.message, "Server error (HTTP 502)");
 });
@@ -205,25 +189,9 @@ test("temporary failures are retried less and less often", async () => {
 test("a refusal ends the wait", async () => {
   const revoked = (request) =>
     reply(request, 401, { error: "invalid API key" });
-  assert.match((await clip(revoked)).message, NO_KEY);
-});
-
-test("another key is not used to look for the clip", async () => {
-  const replaced = (request) => {
-    setKey("newer");
-    request.onerror();
-  };
-  const { message } = await clip(replaced, []);
-  assert.match(message, /set up again/);
-  assert.equal(requests.length, 2);
-});
-
-test("a clip says so when another tab lost the key", async () => {
-  const lost = (request) => {
-    setKey("");
-    request.onerror();
-  };
-  assert.match((await clip(lost, [])).message, NO_KEY);
+  const { ended, message } = await polls(revoked);
+  assert.ok(ended);
+  assert.match(message, NO_KEY);
 });
 
 test("an invite registers a new key without sending the old one", async () => {

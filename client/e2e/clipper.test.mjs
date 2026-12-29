@@ -23,6 +23,9 @@ let requests;
 // What the server answers: its jobs, or an error instead of accepting a clip.
 let jobs;
 let refusal;
+// Whether the lists of jobs fail, and what they wait for.
+let down;
+let held;
 
 const server = createServer(async (request, response) => {
   const { method, url } = request;
@@ -92,7 +95,14 @@ storage.credentials.key = "${savedKey}";`);
     }
     jobs.splice(index, 1);
   }
-  response.end(JSON.stringify({ jobs }));
+  if (down) return response.writeHead(502).end();
+  const pending = jobs
+    .filter(({ state }) => state === "running")
+    .map(({ id, progress }) => ({ id, progress }));
+  const listed = url === "/api/jobs/pending" ? pending : jobs;
+  const answer = JSON.stringify({ jobs: listed });
+  await held;
+  response.end(answer);
 });
 
 before(async () => {
@@ -119,6 +129,8 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
+  down = false;
+  held = null;
   firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
 });
@@ -804,8 +816,22 @@ test("the list has the latest clips and what to do with them", async () => {
     const end_ms = start_ms + 10500;
     return { ...clip, id, start_ms, end_ms, share_url: `/c/${id}` };
   });
-  jobs.push({ ...clip, state: "running", share_url: "/c/c" });
+  // The page did not make this one, so the number does not count it.
+  const times = { start_ms: 0, end_ms: 9000 };
+  jobs.push({ ...clip, ...times, id: "c", state: "running", progress: 7 });
   await clickButton();
+  await marks("");
+  await lists(
+    "Boats0:00–0:09 7%",
+    "Boats0:00–0:10.5CopyDelete",
+    "Boats1:00–1:10.5CopyDelete",
+  );
+  jobs.at(-1).progress = 8;
+  await firefox.wait(
+    () => document.querySelector("#ytclip-list progress").value === 8,
+  );
+  // It is not in the way of the others below.
+  Object.assign(jobs.at(-1), { state: "failed" });
   const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
   await lists(...rows);
   const arrow = () =>
@@ -897,6 +923,95 @@ test("the list is loaded before the trimmer opens, which refreshes it", async (t
   await clickButton();
   await lists("Cars0:00–0:09CopyDelete", "Boats0:00–0:09CopyDelete");
   assert.equal(listed(), 2);
+});
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const polls = () =>
+  requests.filter(({ url }) => url === "/api/jobs/pending").length;
+
+test("progress is only requested while clips are being made", async () => {
+  const lists = () =>
+    requests.filter(({ url }) => url === "/api/jobs?limit=100").length;
+  for (const number of ["1", "2", "3"]) {
+    await clickButton();
+    await click("Clip");
+    await marks(number);
+  }
+  const bars = () => document.querySelectorAll("#ytclip-list progress").length;
+  await becomes(() => firefox.run(bars), 3);
+  const listed = lists();
+  const before = polls();
+  // One loop serves all of them, without the whole list. In this page, a second
+  // lasts 100 ms.
+  await pause(600);
+  const during = polls() - before;
+  assert.ok(during >= 2 && during <= 7, `${during} requests`);
+  assert.equal(lists(), listed);
+  for (const { id } of [...jobs]) complete(id);
+  await marks("✓");
+  assert.equal(lists(), listed + 1);
+  const polled = polls();
+  await pause(300);
+  assert.equal(polls(), polled);
+  const titles = await firefox.run(() => notified.map(([title]) => title));
+  assert.equal(titles.filter((title) => title === "Clip ready").length, 3);
+});
+
+test("a new clip is not taken for a deleted one", async () => {
+  // The answer from before the clip arrives after it.
+  let release;
+  held = new Promise((resolve) => (release = resolve));
+  await clickButton();
+  await firefox.wait(() => document.querySelector("#ytclip-clip-button"));
+  while (!requests.some(({ url }) => url.startsWith("/api/jobs"))) {
+    await pause(10);
+  }
+  held = null;
+  await click("Clip");
+  await marks("1");
+  release();
+  await pause(300);
+  await marks("1");
+  const titles = await firefox.run(() => notified.map(([title]) => title));
+  assert.deepEqual(titles, ["Link copied"]);
+});
+
+test("a recovered server is asked again at once", async () => {
+  await clickButton();
+  await click("Clip");
+  await marks("1");
+  down = true;
+  const before = polls();
+  while (polls() < before + 4) await pause(10);
+  // The next attempt would be 1.6 seconds later here.
+  down = false;
+  complete("clip1");
+  jobs.push({ ...jobs[0], id: "other", state: "running" });
+  await clickButton();
+  const failed = polls();
+  await pause(600);
+  assert.ok(polls() > failed);
+});
+
+test("clips that are gone say why", async () => {
+  const fails = (reason) =>
+    firefox.wait(
+      (reason) => notified.at(-1)?.join() === `Clip failed,${reason}`,
+      reason,
+    );
+  await clickButton();
+  await click("Clip");
+  await marks("1");
+  jobs = [];
+  await fails("The clip was deleted");
+  await clickButton();
+  await click("Clip");
+  await marks("1");
+  // Another tab activates an invite to another account.
+  await firefox.run(() => (storage.credentials.key = "newer"));
+  jobs = [];
+  await fails("ytclip was set up again. Look for the clip in your list");
 });
 
 test("another video closes the trimmer but keeps the clips", async () => {

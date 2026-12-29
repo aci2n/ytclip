@@ -62,7 +62,7 @@ The [functional specification](SPEC.md) describes how the clipper behaves. These
 - **Notifications:** YouTube hides its controls while a video plays, and the user can be in another window when a clip is ready, so the badge is not enough.
 - **List of clips:** it is a native `details` element that expands upwards. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls.
 - **Link:** it is copied before the clip is ready, because a copy at the end could replace something that the user copied meanwhile, and a page load would prevent it.
-- **Progress:** each pending clip polls the account's job list until it finishes. Separate loops keep credentials, failures and retry delays independent, and account admission limits bound the load.
+- **Progress:** while clips are pending, one loop asks for the progress of all of them. When others are pending than before, the script gets the whole list once, which tells how they ended. Progress alone never replaces rows, because that would interrupt clicks and animations. Answers to requests from before a newer one are ignored, so a new clip is never taken for a deleted one.
 
 ## Debugging
 
