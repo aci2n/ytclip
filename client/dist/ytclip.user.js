@@ -220,23 +220,18 @@ function shareLink({ share_url }) {
   return getServer() + share_url;
 }
 
-// The first frame of a clip, as an address for this page only. With the server's
-// own address, YouTube's content security policy would report the clip to Google.
-function loadImage({ share_url }) {
-  return new Promise((resolve, reject) => {
-    GM_xmlhttpRequest({
-      method: "GET",
-      url: `${getServer()}${share_url}/image.jpg`,
-      responseType: "blob",
-      anonymous: true,
-      timeout: 15000,
-      onload({ status, response }) {
-        if (status === 200) resolve(URL.createObjectURL(response));
-        else reject(serverError(status));
-      },
-      onerror: reject,
-      ontimeout: reject,
-    });
+// Show the first frame of a clip. With the server's own address, YouTube's content
+// security policy would report the clip to Google, so use one for this page only.
+// Without the image, the list still works.
+function loadImage({ share_url }, image) {
+  GM_xmlhttpRequest({
+    method: "GET",
+    url: `${getServer()}${share_url}/image.jpg`,
+    responseType: "blob",
+    anonymous: true,
+    onload({ status, response }) {
+      if (status === 200) image.src = URL.createObjectURL(response);
+    },
   });
 }
 
@@ -388,8 +383,7 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-finished:not(.ytclip-all) > :nth-child(n + 11),
-  #ytclip-finished.ytclip-all + #ytclip-more,
+  #ytclip-finished:has(+ #ytclip-more) > :nth-child(n + 11),
   #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
   #ytclip-refusal:empty {
     display: none;
@@ -538,17 +532,23 @@ const STYLES = `
     white-space: nowrap;
   }
 
+  /* As high as the row, so that the image stays while the pointer moves on. */
+  .ytclip-clip a:any-link {
+    line-height: 34px;
+  }
+
   .ytclip-clip a:any-link:hover {
     text-decoration: underline;
   }
 
-  /* Beside the list, whose scrolling part does not cut it off. */
+  /* Beside the trimmer, as far as there is space. The list is 16px inside of it
+     and does not cut the image off. */
   .ytclip-clip img {
     position: absolute;
     right: calc(100% + 8px);
     bottom: 0;
     display: none;
-    max-width: 320px;
+    max-width: min(320px, var(--left) - 32px);
     max-height: 320px;
     border-radius: 12px;
   }
@@ -591,9 +591,9 @@ const STYLES = `
     min-width: 66px;
   }
 
-  /* Its text is in line with the titles. */
   #ytclip-more {
-    margin-left: -10px;
+    display: block;
+    margin: 0 auto;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */
@@ -1139,31 +1139,14 @@ function createClips() {
   // Whether the list was requested, which is only done once.
   let loaded = false;
 
-  // Load the image of a clip once its row is in view, before it is needed.
-  const images = new IntersectionObserver((changes) => {
-    for (const { isIntersecting, target } of changes) {
-      if (!isIntersecting) continue;
-      images.unobserve(target);
-      const { clip, image } = target;
-      // Without one, the list still works.
-      loadImage(clip).then(
-        (src) => (image.src = src),
-        () => {},
-      );
-    }
-  });
-
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
-  // The stylesheet only shows some of them at first, and the button if there are
-  // more.
+  // The stylesheet only shows the first ones while there is a button for more, and
+  // the button only if there are more.
   const finished = element("div", { id: "ytclip-finished" });
   const more = action(
-    {
-      id: "ytclip-more",
-      onclick: () => finished.classList.add("ytclip-all"),
-    },
+    { id: "ytclip-more", onclick: () => more.remove() },
     "Show more",
   );
   // Why the clips could not be loaded.
@@ -1199,11 +1182,12 @@ function createClips() {
     count();
   }
 
-  // Keep the list in the window. The stylesheet cannot know how much space is
-  // above the trimmer, which moves along when the page scrolls.
+  // Keep the list and the images in the window. The stylesheet cannot know how
+  // much space is around the trimmer, which moves along when the page scrolls.
   function fit() {
-    const { bottom } = node.getBoundingClientRect();
+    const { bottom, left } = node.getBoundingClientRect();
     node.style.setProperty("--space", `${bottom}px`);
+    node.style.setProperty("--left", `${left}px`);
   }
 
   // When the trimmer closes, the user has seen what is in the open list.
@@ -1293,8 +1277,13 @@ function createClips() {
     );
     const image = element("img", { alt: "" });
     const row = describe(clip, link, copy, remove, image);
-    Object.assign(row, { clip, image });
-    images.observe(row);
+    // Load the image once the row is in view, before it is needed.
+    const observer = new IntersectionObserver((changes) => {
+      if (!changes.some(({ isIntersecting }) => isIntersecting)) return;
+      observer.disconnect();
+      loadImage(clip, image);
+    });
+    observer.observe(row);
     return row;
   }
 

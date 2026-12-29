@@ -7,6 +7,7 @@ const {
   getKey,
   getServer,
   listClips,
+  loadImage,
   prepareClip,
   requestClip,
   redeemInvite,
@@ -17,6 +18,7 @@ const {
   "getKey",
   "getServer",
   "listClips",
+  "loadImage",
   "prepareClip",
   "requestClip",
   "redeemInvite",
@@ -187,6 +189,15 @@ test("temporary failures are retried less and less often", async () => {
   const lost = await clip(down, down, down, down, down, down);
   assert.deepEqual(lost.delays, [1, 2, 4, 8, 16, 32]);
   assert.equal(lost.message, "Server error (HTTP 502)");
+});
+
+test("images are requested without the key", () => {
+  respond = () => {};
+  loadImage({ share_url: "/c/a" }, {});
+  const [{ url, headers, anonymous }] = requests;
+  assert.equal(url, "https://ytclip.i2n.duckdns.org/c/a/image.jpg");
+  assert.equal(headers, undefined);
+  assert.equal(anonymous, true);
 });
 
 test("an invite registers a new key without sending the old one", async () => {

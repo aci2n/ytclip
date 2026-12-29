@@ -58,7 +58,7 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 - When the clipper opens, clips that have finished since the list was last seen glow for a moment. After a page load, none count as new.
 - The list is loaded once with the page. It includes clips that are still being made, also on other devices, but the badge, notifications and reasons of failures are only about clips made since the page loaded. Newer clips from other devices and view counts appear after the next page load.
 - It shows about four clips at a time and scrolls. Of the finished ones, it has the latest 10, and **Show more** at the end adds the rest, up to 100 clips in all.
-- While the pointer is on the title of a finished clip, its first frame is shown beside the clipper.
+- While the pointer is on the title of a finished clip, its first frame is shown to the left of the clipper, smaller if there is little space.
 - Each finished clip has its title, which opens its page and shows the views as a tooltip, its times, **Copy**, and **Delete**, which asks first.
 
 ## Setup

@@ -121,23 +121,18 @@ function shareLink({ share_url }) {
   return getServer() + share_url;
 }
 
-// The first frame of a clip, as an address for this page only. With the server's
-// own address, YouTube's content security policy would report the clip to Google.
-function loadImage({ share_url }) {
-  return new Promise((resolve, reject) => {
-    GM_xmlhttpRequest({
-      method: "GET",
-      url: `${getServer()}${share_url}/image.jpg`,
-      responseType: "blob",
-      anonymous: true,
-      timeout: 15000,
-      onload({ status, response }) {
-        if (status === 200) resolve(URL.createObjectURL(response));
-        else reject(serverError(status));
-      },
-      onerror: reject,
-      ontimeout: reject,
-    });
+// Show the first frame of a clip. With the server's own address, YouTube's content
+// security policy would report the clip to Google, so use one for this page only.
+// Without the image, the list still works.
+function loadImage({ share_url }, image) {
+  GM_xmlhttpRequest({
+    method: "GET",
+    url: `${getServer()}${share_url}/image.jpg`,
+    responseType: "blob",
+    anonymous: true,
+    onload({ status, response }) {
+      if (status === 200) image.src = URL.createObjectURL(response);
+    },
   });
 }
 

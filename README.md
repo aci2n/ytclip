@@ -37,7 +37,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 
 You can also type a time, such as 1:23 or 1:23.5. **Space** and the letters above still work then.
 
-To see your clips, click the scissors. The list is open by default and can be collapsed or expanded by clicking the arrow at the top. It starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
+To see your clips, click the scissors. The list is open by default and can be collapsed or expanded by clicking the arrow at the top. It starts with the clips being made and their progress, followed by the latest finished ones. Click **Show more** at its end for older ones. Point at the title of a clip to see its first frame, or click it to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
 
 While a clip is being made, you can watch something else or make another one, or even close the tab. You then get no notification, but the link works and the clip will be in the list after the next page load. If you share the link before the clip is ready, Telegram shows its preview after about a minute, and chats that are already open may need a restart of the app to show it. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 

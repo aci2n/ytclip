@@ -14,16 +14,15 @@ const GM_notification = ({ title, text, onclick }) => {
   notificationClicks.push(onclick);
 };
 const GM_openInTab = (url) => opened.push(url);
-async function GM_xmlhttpRequest({ url, method, headers, data, responseType, onload, onerror }) {
+async function GM_xmlhttpRequest({ url, method, headers, data, onload, onerror }) {
   try {
     const response = await fetch(url, { method, headers, body: data });
-    const blob = responseType === "blob";
     onload({
       status: response.status,
-      response: blob && (await response.blob()),
-      responseText: blob ? "" : await response.text(),
+      response: await response.clone().blob(),
+      responseText: await response.text(),
     });
   } catch {
-    onerror();
+    onerror?.();
   }
 }

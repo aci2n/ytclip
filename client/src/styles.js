@@ -29,8 +29,7 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-finished:not(.ytclip-all) > :nth-child(n + 11),
-  #ytclip-finished.ytclip-all + #ytclip-more,
+  #ytclip-finished:has(+ #ytclip-more) > :nth-child(n + 11),
   #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
   #ytclip-refusal:empty {
     display: none;
@@ -179,17 +178,23 @@ const STYLES = `
     white-space: nowrap;
   }
 
+  /* As high as the row, so that the image stays while the pointer moves on. */
+  .ytclip-clip a:any-link {
+    line-height: 34px;
+  }
+
   .ytclip-clip a:any-link:hover {
     text-decoration: underline;
   }
 
-  /* Beside the list, whose scrolling part does not cut it off. */
+  /* Beside the trimmer, as far as there is space. The list is 16px inside of it
+     and does not cut the image off. */
   .ytclip-clip img {
     position: absolute;
     right: calc(100% + 8px);
     bottom: 0;
     display: none;
-    max-width: 320px;
+    max-width: min(320px, var(--left) - 32px);
     max-height: 320px;
     border-radius: 12px;
   }
@@ -232,9 +237,9 @@ const STYLES = `
     min-width: 66px;
   }
 
-  /* Its text is in line with the titles. */
   #ytclip-more {
-    margin-left: -10px;
+    display: block;
+    margin: 0 auto;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */

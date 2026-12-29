@@ -23,8 +23,6 @@ let requests;
 // What the server answers: its jobs, or an error instead of accepting a clip.
 let jobs;
 let refusal;
-// The images that were requested.
-let images;
 // Whether it fails to list them.
 let down;
 
@@ -70,7 +68,6 @@ storage.credentials.key = "${savedKey}";`);
     return response.end(script);
   }
   if (url.endsWith("/image.jpg")) {
-    images.push(url);
     if (url.includes("missing")) return response.writeHead(404).end();
     response.setHeader("content-type", "image/svg+xml");
     return response.end(
@@ -133,7 +130,6 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
-  images = [];
   down = false;
   firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
@@ -932,43 +928,50 @@ test("the list shows ten finished clips until asked for more", async () => {
     end_ms: 9000,
   }));
   const rows = jobs.map(({ title }) => `${title}0:00–0:09CopyDelete`);
-  const more = () => document.querySelector("#ytclip-more").checkVisibility();
   await clickButton();
   await lists(...rows.slice(0, 10));
+  // Only the images of the clips in view are loaded.
+  const image = (row) =>
+    document.querySelector(`.ytclip-clip:nth-child(${row}) img[src]`);
+  await firefox.wait(image, 1);
+  assert.equal(await firefox.run(image, 10), null);
   await firefox.run(() =>
     document.querySelector("#ytclip-more").scrollIntoView(),
   );
   await click("Show more");
   await lists(...rows);
-  assert.equal(await firefox.run(more), false);
+  assert.equal(await find("#ytclip-more"), null);
 });
 
 test("the image of a clip is beside the clipper on hover", async () => {
-  const clip = { state: "completed", title: "Boats", views: 0 };
-  const times = { start_ms: 0, end_ms: 9000 };
   jobs = ["a", "missing"].map((id) => ({
-    ...clip,
-    ...times,
     id,
     share_url: `/c/${id}`,
+    state: "completed",
+    title: "Boats",
+    views: 0,
+    start_ms: 0,
+    end_ms: 9000,
   }));
   await clickButton();
-  const loaded = () => document.querySelector(".ytclip-clip img[src]");
-  await firefox.wait(loaded);
-  assert.deepEqual(images.sort(), ["/c/a/image.jpg", "/c/missing/image.jpg"]);
+  await firefox.wait(() => document.querySelector(".ytclip-clip img[src]"));
+  const more = () => document.querySelector("#ytclip-more").checkVisibility();
+  assert.equal(await firefox.run(more), false);
   const visible = () => {
     const trimmer = document.querySelector("#ytclip-trimmer");
-    const { left } = trimmer.getBoundingClientRect();
+    const { left, bottom } = trimmer.getBoundingClientRect();
     return [...document.querySelectorAll(".ytclip-clip img")]
       .filter((image) => image.checkVisibility())
       .map((image) => {
-        const { right, width, height } = image.getBoundingClientRect();
-        return [image.src.split(":")[0], left - right, width, height];
+        const box = image.getBoundingClientRect();
+        const gaps = [box.left, left - box.right, bottom - box.bottom];
+        return [image.src.split(":")[0], ...gaps];
       });
   };
   assert.deepEqual(await firefox.run(visible), []);
   await firefox.hover(await find('.ytclip-clip a[href$="/a"]'));
-  await becomes(() => firefox.run(visible), [["blob", 8, 320, 180]]);
+  // It fills the space between the window and the clipper.
+  await becomes(() => firefox.run(visible), [["blob", 8, 8, 0]]);
   await firefox.hover(await find('.ytclip-clip a[href$="/missing"]'));
   await becomes(() => firefox.run(visible), []);
 });
