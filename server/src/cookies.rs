@@ -34,10 +34,13 @@ impl Session {
             .await
             .map_err(|_| "cannot read refreshed YouTube cookies")?;
         let refreshed = youtube_only(&jar);
-        if !validate(&refreshed)? || !logged_in(&refreshed) {
+        if read_source(&self.source).await?.as_ref() != Some(&self.content) {
             return Ok(());
         }
-        if read_source(&self.source).await?.as_ref() != Some(&self.content) {
+        if !validate(&refreshed)? || !logged_in(&refreshed) {
+            if logged_in(&self.content) {
+                tracing::warn!("YouTube ended the configured session");
+            }
             return Ok(());
         }
         let temporary = self

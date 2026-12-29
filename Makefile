@@ -51,7 +51,10 @@ test-db:
 clean:
 	cargo clean --manifest-path server/Cargo.toml
 
-.PHONY: dump-logs
+.PHONY: status dump-logs
+status:
+	ssh $(SSH_OPTS) $(HOST) podman exec ytclip ytclip status
+
 dump-logs:
 	mkdir -p server/logs
 	@umask 077; status=0; \

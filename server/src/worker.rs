@@ -182,12 +182,12 @@ async fn create(
                 tokio::fs::remove_dir_all(dir).await?;
                 tokio::fs::create_dir(dir).await?;
                 progress.send_replace(None);
-                let info = lookups.fresh(&job.url).await?;
+                let info = lookups.fresh(&job.url, job.id).await?;
                 download(job, dir, downloader, limit, &info, progress).await?
             }
         },
         None => {
-            let info = lookups.fresh(&job.url).await?;
+            let info = lookups.fresh(&job.url, job.id).await?;
             download(job, dir, downloader, limit, &info, progress).await?
         }
     };
@@ -253,7 +253,7 @@ async fn process(
     downloader: &str,
     config: &Config,
     lookups: &Lookups,
-) -> Result<(), Failure> {
+) -> Result<i64, Failure> {
     tokio::fs::create_dir(dir).await?;
     let (progress, updates) = watch::channel(None);
     // Dropping the unfinished branch also kills its subprocesses.
@@ -323,6 +323,7 @@ async fn run_inner(
             let lookups = lookups.clone();
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
+                let started = std::time::Instant::now();
                 let result = tokio::time::timeout(
                     config.job_timeout,
                     process(&pool, &job, &dir, &downloader, &config, &lookups),
@@ -331,9 +332,21 @@ async fn run_inner(
                 .unwrap_or_else(|_| {
                     Err(Failure::new("The clip took too long. Try a shorter range"))
                 });
-                if let Err(Failure { message, detail }) = result {
-                    tracing::warn!(job_id = %job.id, detail, "job failed");
-                    mark_failed(&pool, job.id, &message).await?;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                match result {
+                    Ok(bytes) => tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed"),
+                    Err(Failure { message, detail }) => {
+                        let published = mark_failed(&pool, job.id, &message)
+                            .await
+                            .inspect_err(|error| {
+                                tracing::warn!(job_id = %job.id, duration_ms, detail, %error, "job outcome unknown");
+                            })?;
+                        if let Some(bytes) = published {
+                            tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
+                        } else {
+                            tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
+                        }
+                    }
                 }
                 let _ = tokio::fs::remove_dir_all(dir).await;
                 Ok::<(), sqlx::Error>(())
@@ -351,9 +364,13 @@ async fn run_inner(
 }
 
 // A timed-out or disconnected COMMIT may already have replaced the job with a
-// clip. This then does nothing.
-pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(
+// clip. Return its size so the completion log reports the actual outcome.
+pub(crate) async fn mark_failed(
+    pool: &PgPool,
+    id: Uuid,
+    error: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let failed = sqlx::query(
         r#"
         UPDATE jobs
         SET state = 'failed',
@@ -365,8 +382,15 @@ pub(crate) async fn mark_failed(pool: &PgPool, id: Uuid, error: &str) -> Result<
     .bind(id)
     .bind(error)
     .execute(pool)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected();
+    if failed > 0 {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT bytes FROM clips WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
 }
 
 #[cfg(test)]

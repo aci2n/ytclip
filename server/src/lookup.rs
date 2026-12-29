@@ -93,7 +93,7 @@ impl Lookups {
             return false;
         }
         state.recent.push((account, Instant::now()));
-        self.start(&mut state, url);
+        self.start(&mut state, url, None);
         true
     }
 
@@ -108,12 +108,17 @@ impl Lookups {
     }
 
     /// Look up a video now, replacing any earlier result.
-    pub async fn fresh(&self, url: &str) -> Result<Arc<Info>, Failure> {
-        let outcome = self.start(&mut self.0.state.lock().unwrap(), url);
+    pub async fn fresh(&self, url: &str, job_id: Uuid) -> Result<Arc<Info>, Failure> {
+        let outcome = self.start(&mut self.0.state.lock().unwrap(), url, Some(job_id));
         finished(outcome).await
     }
 
-    fn start(&self, state: &mut State, url: &str) -> watch::Receiver<Outcome> {
+    fn start(
+        &self,
+        state: &mut State,
+        url: &str,
+        job_id: Option<Uuid>,
+    ) -> watch::Receiver<Outcome> {
         let (sender, outcome) = watch::channel(None);
         if state.entries.len() >= MAX_SAVED {
             let oldest = state.entries.iter().min_by_key(|(_, entry)| entry.started);
@@ -132,7 +137,7 @@ impl Lookups {
         tokio::spawn(async move {
             let result = lookups.0.run(&url).await;
             if let Err(failure) = &result {
-                tracing::warn!(detail = failure.detail, "lookup failed");
+                tracing::warn!(?job_id, detail = failure.detail, "lookup failed");
             }
             sender.send_replace(Some(result.map(Arc::new)));
         });

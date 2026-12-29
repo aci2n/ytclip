@@ -14,7 +14,7 @@ pub struct Clip {
 }
 
 /// Replace a job with its finished clip, atomically.
-pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result<(), Failure> {
+pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result<i64, Failure> {
     let mut file = tokio::fs::File::open(&clip.path).await?;
     let size = file.metadata().await?.len() as i64;
     let mut tx = pool.begin().await?;
@@ -71,7 +71,7 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
             tracing::warn!(%error, "deleted clips still take up space");
         }
     }
-    Ok(())
+    Ok(size)
 }
 
 /// Delete clips until the rest fit in `limit` bytes.

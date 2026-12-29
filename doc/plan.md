@@ -65,9 +65,9 @@ What can be seen today:
 | Is storage filling up? | `account list` shows it per account, without the total, the limit or the disk. |
 | Which versions are running? | `make dump-logs` |
 
-- [ ] **Failures first:** add `ytclip status`, and `make status` to run it on the server. It shows, for the last 24 hours and 7 days, the failures grouped by message with the latest time, and the most recent failed jobs with ID, account, video and time. IDs lead to the details in the logs.
-- [ ] Also show there the queue, the age of the oldest waiting job, and the stored total against the limit.
-- [ ] Log one line per finished job with its ID, duration and size, and one when YouTube logs the session out. Add the job ID to lookup failures where a job caused them. Never log cookies, signed addresses, titles or keys.
+- [x] **Failures first:** add `ytclip status`, and `make status` to run it on the server. It shows, for the last 24 hours and 7 days, the failures grouped by message with the latest time, and the most recent failed jobs with ID, account, video and time. IDs lead to the details in the logs.
+- [x] Also show there the queue, the age of the oldest waiting job, and the stored total against the limit.
+- [x] Log one line per finished job with its ID, duration and size, and one when YouTube logs the session out. Add the job ID to lookup failures where a job caused them. Never log cookies, signed addresses, titles or keys.
 - [ ] Then decide with the user, from real use, whether to go further: a success rate, which needs outcomes that outlive deleted jobs and evicted clips, or a notification when several clips fail in a row.
 
 No metrics server or dashboards: too much for one instance.

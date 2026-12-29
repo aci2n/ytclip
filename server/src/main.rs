@@ -11,6 +11,7 @@ mod lookup;
 mod media;
 mod network;
 mod share;
+mod status;
 mod storage;
 mod subprocess;
 mod worker;
@@ -44,10 +45,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|a| a == "invite") {
         return invites::admin(&pool, &args[1..]).await;
     }
-    if !args.is_empty() {
-        return Err("usage: ytclip [account | invite]".into());
-    }
     let config = Arc::new(config::Config::from_env()?);
+    if args == ["status"] {
+        print!("{}", status::report(&pool, config.storage_bytes).await?);
+        return Ok(());
+    }
+    if !args.is_empty() {
+        return Err("usage: ytclip [account | invite | status]".into());
+    }
     for program in ["yt-dlp", "ffmpeg", "ffprobe", "deno"] {
         let flag = if program == "ffmpeg" || program == "ffprobe" {
             "-version"

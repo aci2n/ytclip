@@ -486,9 +486,12 @@ async fn check_media(pool: PgPool) {
     let size = content.len();
     publish(&pool, id, &content).await;
     // A late failure must not affect a published clip.
-    worker::mark_failed(&pool, id, "ambiguous commit")
-        .await
-        .unwrap();
+    assert_eq!(
+        worker::mark_failed(&pool, id, "ambiguous commit")
+            .await
+            .unwrap(),
+        Some(size as i64)
+    );
     let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE id = $1")
         .bind(id)
         .fetch_one(&pool)

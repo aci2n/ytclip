@@ -35,7 +35,7 @@ async fn results_are_shared_and_replaceable() {
     assert!(!info.authenticated);
     assert!(lookups.saved(URL).await.is_some());
     assert_eq!(runs(&root), 1);
-    lookups.fresh(URL).await.unwrap();
+    lookups.fresh(URL, Uuid::nil()).await.unwrap();
     assert_eq!(runs(&root), 2);
     assert_eq!(std::fs::read_dir(root.join("lookups")).unwrap().count(), 0);
     std::fs::remove_dir_all(root).unwrap();
@@ -46,7 +46,7 @@ async fn failures_are_not_kept() {
     let (lookups, root) = setup("echo 'ERROR: Private video' >&2; exit 1", Config::default());
     assert!(lookups.prepare(Uuid::new_v4(), URL));
     assert!(lookups.saved(URL).await.is_none());
-    let failure = lookups.fresh(URL).await.err().unwrap();
+    let failure = lookups.fresh(URL, Uuid::nil()).await.err().unwrap();
     assert_eq!(failure.message, "This video is private or unavailable");
     assert_eq!(runs(&root), 2);
     std::fs::remove_dir_all(root).unwrap();
@@ -68,7 +68,7 @@ async fn lookups_with_a_session_are_marked_and_refresh_it() {
         ..Config::default()
     };
     let (lookups, root) = setup("sed -i s/old/new/ cookies.txt; echo info", config);
-    assert!(lookups.fresh(URL).await.unwrap().authenticated);
+    assert!(lookups.fresh(URL, Uuid::nil()).await.unwrap().authenticated);
     assert_eq!(std::fs::read_to_string(&source).unwrap(), cookies("new"));
     std::fs::remove_file(source).unwrap();
     std::fs::remove_dir_all(root).unwrap();
