@@ -1,4 +1,13 @@
+<div align="center">
+
+<img src="doc/logo.svg" alt="" width="96">
+
 # ytclip
+
+[![CI](https://github.com/aci2n/ytclip/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/aci2n/ytclip/actions/workflows/ci.yml)
+![Server status](https://healthchecks.io/badge/7988f583-25e1-435d-8c7d-99680f/ZrHO_X5N-2.svg)
+
+</div>
 
 Create short clips of YouTube videos and share a link that plays directly in the browser. They stay available until the server needs the space.
 
@@ -19,6 +28,8 @@ Anyone with that link gets full access to your clips, so do not share it. A seco
 
 ## Create and share clips
 
+<img src="doc/clipper.webp" alt="The clipper over a YouTube video, with handles to choose the start and end" width="567">
+
 1. When you see something worth sharing, click the scissors or press **X**. This selects the 20 seconds before that moment and the 10 after it. The video plays on until the end of the clip.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag. Click **▶** to play the clip from its start.
 3. Click **Clip**. If you changed your mind, click the scissors again or anywhere outside the video instead. Either way, the video stays at its current position and keeps playing or stays paused.
@@ -38,6 +49,8 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 You can also type a time, such as 1:23 or 1:23.5. **Space** and the letters above still work then.
 
 To see your clips, click the scissors. The list is open by default and can be collapsed or expanded by clicking the arrow at the top. It starts with the clips being made and their progress, followed by the latest finished ones. Click **Show more** at its end for older ones. Point at the title of a clip to see its first frame, or click it to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
+
+<img src="doc/clip.webp" alt="The page of a clip, with the video, a link to the original and a download link" width="567">
 
 While a clip is being made, you can watch something else or make another one, or even close the tab. You then get no notification, but the link works and the clip will be in the list after the next page load. If you share the link before the clip is ready, Telegram shows its preview after about a minute, and chats that are already open may need a restart of the app to show it. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 
