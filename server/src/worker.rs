@@ -334,7 +334,7 @@ async fn run_inner(
                 match result {
                     Ok(bytes) => {
                         tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
-                        health::report(&config.hc_error_url, None);
+                        health::report(&config.hc_clips_url, None);
                     }
                     Err(Failure { message, detail, alert }) => {
                         let published = mark_failed(&pool, job.id, &message)
@@ -347,7 +347,7 @@ async fn run_inner(
                         } else {
                             tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
                             if alert {
-                                health::report(&config.hc_error_url, Some(message));
+                                health::report(&config.hc_clips_url, Some(message));
                             }
                         }
                     }

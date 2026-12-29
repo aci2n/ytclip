@@ -31,7 +31,7 @@ pub struct Config {
     pub youtube_cookies: Option<PathBuf>,
     /// Secret addresses of Healthchecks.io checks.
     pub hc_alive_url: Option<String>,
-    pub hc_error_url: Option<String>,
+    pub hc_clips_url: Option<String>,
     /// Origin for absolute URLs in link previews.
     pub public_url: String,
 }
@@ -58,7 +58,7 @@ impl Config {
             public_url: public_url(variable("PUBLIC_URL"))?,
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
             hc_alive_url: variable("HC_ALIVE_URL"),
-            hc_error_url: variable("HC_ERROR_URL"),
+            hc_clips_url: variable("HC_CLIPS_URL"),
         })
     }
 }

@@ -99,7 +99,7 @@ Jobs are queued, running, completed or failed. Progress is null when unknown, fo
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
 | `HC_ALIVE_URL` | optional secret address of a [Healthchecks.io](https://healthchecks.io) check, which gets a report at startup and every hour while the worker and database work. Give it a period of one hour and a grace time of two |
-| `HC_ERROR_URL` | the same for another check, where each clip reports success, or the reason if it failed because of the server, yt-dlp or YouTube. Give it the longest period, 365 days, because no reports are normal without clips |
+| `HC_CLIPS_URL` | the same for another check, where each clip reports success, or the reason if it failed because of the server, yt-dlp or YouTube. Give it the longest period, 365 days, because no reports are normal without clips |
 
 Fixed limits:
 
