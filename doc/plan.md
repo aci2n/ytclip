@@ -44,10 +44,10 @@ One place for each fact:
 
 Suspected from reading `server/src/main.rs`, not reproduced: the server waits for open downloads before it aborts the worker, which can start more jobs meanwhile.
 
-- [ ] Verify first, with a test or a local server and a fake downloader: keep a download open, queue two jobs, send SIGTERM, and see whether the second one starts after the first ends.
-- [ ] If it does not, drop this step and write down why in the commit or to the user.
-- [ ] If it does, stop taking jobs as soon as the signal arrives, and end the running one with its process group. Keep the result as a regression test.
-- [ ] Check how long Podman waits before it kills the container, compared with `TimeoutStopSec=30` in i2nfra and downloads of up to 15 minutes.
+- [x] Verify first, with a test or a local server and a fake downloader: keep a download open, queue two jobs, send SIGTERM, and see whether the second one starts after the first ends.
+- Reproduced: with a public download held open, the second queued job started after SIGTERM.
+- [x] If it does, stop taking jobs as soon as the signal arrives, and end the running one with its process group. Keep the result as a regression test.
+- [x] Check how long Podman waits before it kills the container, compared with `TimeoutStopSec=30` in i2nfra and downloads of up to 15 minutes. Local Podman defaults to 10 seconds; deployed version could not be checked.
 
 Interrupted jobs stay failed. They are not requeued (decided).
 

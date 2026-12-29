@@ -96,6 +96,24 @@ async fn advance_lookups_are_limited() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn shutdown_ends_detached_lookups() {
+    let (lookups, root) = setup("exec sleep 30", Config::default());
+    let account = Uuid::new_v4();
+    assert!(lookups.prepare(account, URL));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while runs(&root) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        lookups.stop();
+        assert!(lookups.saved(URL).await.is_none());
+        assert!(!lookups.prepare(account, "another"));
+    })
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn info_never_lets_the_downloader_look_up_again() {
     assert!(!FIELDS.contains("webpage_url"));

@@ -56,6 +56,7 @@ struct Inner {
     state: Mutex<State>,
     /// Concurrent lookups would overwrite each other's refreshed cookies.
     session: tokio::sync::Mutex<()>,
+    stop: watch::Sender<bool>,
 }
 
 impl Lookups {
@@ -68,13 +69,22 @@ impl Lookups {
             config,
             state: Mutex::default(),
             session: tokio::sync::Mutex::default(),
+            stop: watch::channel(false).0,
         }))
+    }
+
+    /// End detached lookups when the worker shuts down.
+    pub fn stop(&self) {
+        self.0.stop.send_replace(true);
     }
 
     /// Start looking up a video that `account` may clip soon. Returns false if there
     /// are too many lookups.
     pub fn prepare(&self, account: Uuid, url: &str) -> bool {
         let mut state = self.0.state.lock().unwrap();
+        if *self.0.stop.borrow() {
+            return false;
+        }
         state.remove_outdated();
         if state.entries.contains_key(url) {
             return true;
@@ -135,7 +145,12 @@ impl Lookups {
         let url = url.to_string();
         // Not tied to the request or job: its result can serve the next one.
         tokio::spawn(async move {
-            let result = lookups.0.run(&url).await;
+            let mut stop = lookups.0.stop.subscribe();
+            let result = tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopped| *stopped) => return,
+                result = lookups.0.run(&url) => result,
+            };
             if let Err(failure) = &result {
                 tracing::warn!(?job_id, detail = failure.detail, "lookup failed");
             }

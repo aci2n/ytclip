@@ -91,7 +91,7 @@ Requirements:
 - let browsers cache media and images privately for a day; never cache pages or API responses. Name downloads after the video title.
 - wake the worker when a job is submitted or finishes, instead of polling the queue.
 - storage never blocks submissions. Accounts take turns in the queue. Submitting removes failed jobs after seven days and submissions after 24 hours; there is no gc job.
-- support one server instance with one active job. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure.
+- support one server instance with one active job. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure. Stop the worker and detached lookups as soon as shutdown begins, before waiting for public downloads.
 
 ## Client and validation
 - client/SPEC.md describes what the clipper does for its users. Update it with every change to that.

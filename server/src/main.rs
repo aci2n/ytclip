@@ -17,8 +17,8 @@ mod subprocess;
 mod worker;
 
 use sqlx::postgres::PgPoolOptions;
-use std::{sync::Arc, time::Duration};
-use tokio::sync::{Notify, Semaphore};
+use std::{future::IntoFuture, sync::Arc, time::Duration};
+use tokio::sync::{oneshot, Notify, Semaphore};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -91,27 +91,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(config.active_downloads as u32 + 2)
         .connect(&url)
         .await?;
-    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted, lookups));
+    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted, lookups.clone()));
     let router = api::router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),
     )
     .await?;
+    let (stop, stopped) = oneshot::channel();
     let server = axum::serve(
         network::TimedListener::new(listener, Duration::from_secs(30)),
         router,
     )
     .with_graceful_shutdown(async {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("SIGTERM handler");
+        let _ = stopped.await;
+    })
+    .into_future();
+    tokio::pin!(server);
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let shutdown = async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = term.recv() => {}
         }
-    });
+    };
     tokio::select! {
-        result = server => { result?; }
+        result = &mut server => { result?; }
         _ = &mut worker => { return Err("download worker stopped".into()); }
+        _ = shutdown => {
+            worker.abort();
+            lookups.stop();
+            let _ = stop.send(());
+            server.await?;
+        }
     }
     worker.abort();
     let _ = worker.await;
