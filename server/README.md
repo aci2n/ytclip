@@ -138,8 +138,16 @@ The storage limit measures media bytes. Thumbnails and database overhead need ex
 `make container` builds `localhost/ytclip:latest`; override `IMAGE` and `TAG` as needed.
 It pulls current base images and reinstalls system packages at least once a day. To force that
 after a security update, run `make container PATCH_DATE=$(date +%s)`.
-`make push HOST=i2n@i2nvps` builds the image and transfers it through SSH into the
-remote user's Podman image store. `make deploy HOST=i2n@i2nvps` builds and pushes the image,
+
+Commands that reach the server need its SSH address in `HOST`. Set it once in `local.mk` at the
+root of the repository, which git ignores, or pass it to each command:
+
+```make
+HOST ?= user@server
+```
+
+`make push` builds the image and transfers it through SSH into the
+remote user's Podman image store. `make deploy` builds and pushes the image,
 then restarts the remote user's ytclip service. Deploy the server before publishing its matching
 userscript. Rebuild regularly for Debian testing security updates.
 
@@ -147,9 +155,8 @@ On shutdown, the Quadlet gives systemd 30 seconds to stop the service, and Podma
 to killing the container after 10 seconds, shorter than the public download deadline.
 A worker or database failure terminates the service so systemd can restart it.
 
-Quadlets, PostgreSQL initialization, Caddy routing, secrets and pyinfra provisioning
-are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application and
-database configuration follow the existing i2nclip separation.
+Quadlets, PostgreSQL initialization, HTTPS routing, secrets and provisioning are maintained
+separately.
 
 ### When YouTube breaks yt-dlp
 
@@ -159,10 +166,10 @@ Each image has the newest nightly build of yt-dlp from the day it was built, so 
 
 Run `make status` (or `make run RUN_ARGS=status` against a development database) to see the queue, its oldest waiting job, stored bytes against the limit, failures grouped by message over 24 hours and seven days, and the 20 most recent failed jobs within seven days. Use job IDs to find details in the service logs. Deleted jobs and expired failures are absent.
 
-Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Log entries include processing duration in milliseconds, published bytes, and subprocess exit status. Job-triggered lookup failures carry a job ID. Failed unauthenticated media runs include up to 16 lines of stderr with URL tokens redacted. Authenticated runs report only safe error categories. Collect these diagnostics after updating the server image and reproducing the error.
+Run `make dump-logs` (optionally with `LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Log entries include processing duration in milliseconds, published bytes, and subprocess exit status. Job-triggered lookup failures carry a job ID. Failed unauthenticated media runs include up to 16 lines of stderr with URL tokens redacted. Authenticated runs report only safe error categories. Collect these diagnostics after updating the server image and reproducing the error.
 
 ## Optional YouTube session
 
 The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A missing file, or one with only the Netscape header, keeps downloads unauthenticated. yt-dlp saves cookies only when it exits, so a lookup that times out after two minutes keeps the old ones. The file is replaced by renaming, so mount its directory.
 
-Use a dedicated account and export only cookies for `youtube.com` in Netscape format using the [yt-dlp cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Store the export outside the repositories with permissions `600`, and never use it elsewhere. Run `make ytclip-cookies COOKIE_FILE=/path/to/youtube-cookies.txt` only to seed the session or replace one that YouTube has ended. It writes `~/.local/share/ytclip/youtube/cookies.txt` on the host; the next lookup uses it without a restart. The directory and mount are provisioned as documented in `~/src/i2nfra/YTCLIP.md`.
+Use a dedicated account and export only cookies for `youtube.com` in Netscape format using the [yt-dlp cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Store the export outside the repositories with permissions `600`, and never use it elsewhere. Run `make ytclip-cookies COOKIE_FILE=/path/to/youtube-cookies.txt` only to seed the session or replace one that YouTube has ended. It writes `~/.local/share/ytclip/youtube/cookies.txt` on the host; the next lookup uses it without a restart. Provision the directory and its mount beforehand.

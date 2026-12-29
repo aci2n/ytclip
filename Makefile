@@ -1,6 +1,9 @@
+# Settings of this computer, such as HOST.
+-include local.mk
+
 IMAGE ?= ytclip
 TAG ?= latest
-HOST ?= i2n@i2nvps
+HOST ?= $(error Set HOST to user@server, here or in local.mk)
 SSH_OPTS ?= -o BatchMode=yes -o ConnectTimeout=15
 LOG_LINES ?= 200
 # Reinstall system packages and yt-dlp in the image at least once a day.

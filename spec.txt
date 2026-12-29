@@ -7,7 +7,7 @@ AGENTS.md defines the development workflow.
 ## Product and organization
 
 - A Firefox-first userscript and Rust (axum) HTTP server. Keep Rust and its lean server image in server/, the script in client/, and orchestration and documentation at the root.
-- The server's image is built and deployed from this repository. Quadlets, private networking, database bootstrap, secrets, HTTPS routing and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
+- The server's image is built and deployed from this repository. Quadlets, private networking, database bootstrap, secrets, HTTPS routing and provisioning are maintained separately.
 - Public finite YouTube videos only. Canonicalize inputs to a video ID; no batch playlists, livestreams or private-video support.
 - H.264 video plus AAC audio in MP4 play on most devices. Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
 - Copy compatible source streams without re-encoding. Downloaded sections start early but end on time, so trim the start afterwards with an MP4 edit list. Frames before the start can remain in the file. Verify container, codecs, duration and size before publication.
