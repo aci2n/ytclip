@@ -20,6 +20,9 @@ const POLICY: &str =
 /// browsers that played it for this long.
 const CACHE: &str = "private, max-age=86400";
 
+/// How often the page of an unfinished clip is loaded again.
+const RETRY_SECONDS: &str = "3";
+
 /// Whether a request comes from a chat app or crawler rather than a person.
 fn is_preview(headers: &HeaderMap) -> bool {
     let agent = headers
@@ -36,6 +39,16 @@ pub async fn page(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    // Look for a job first, because finishing it replaces it with a clip.
+    let job: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT state, title FROM jobs WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(internal)?;
+    if let Some((state, title)) = job {
+        return Ok(unfinished_page(&state, title.as_deref()));
+    }
     let row = sqlx::query(
         r#"
         UPDATE clips
@@ -68,7 +81,7 @@ pub async fn page(
             (StatusCode::OK, html)
         }
         None => {
-            let text = "<p>This clip is not ready or was deleted.</p>";
+            let text = "<p>This clip was deleted or never existed.</p>";
             (
                 StatusCode::NOT_FOUND,
                 document("Clip not available", "", text),
@@ -76,6 +89,28 @@ pub async fn page(
         }
     };
     Ok((status, [("content-security-policy", POLICY)], Html(html)).into_response())
+}
+
+/// Telegram fetches a page again a minute after a 503, and then shows its preview.
+/// A page with another status could remain the preview. Browsers show this one, and
+/// load it again until the clip is ready.
+fn unfinished_page(state: &str, title: Option<&str>) -> Response {
+    let policy = ("content-security-policy", POLICY);
+    if state == "failed" {
+        let text = "<p>This clip could not be made.</p>";
+        let html = document("Clip not available", "", text);
+        return (StatusCode::NOT_FOUND, [policy], Html(html)).into_response();
+    }
+    let html = document(
+        &escape(title.unwrap_or("Shared clip")),
+        &format!(
+            r#"
+    <meta http-equiv="refresh" content="{RETRY_SECONDS}">"#
+        ),
+        "<p>This clip is being made. It will appear here once it is ready.</p>",
+    );
+    let headers = [policy, ("retry-after", RETRY_SECONDS)];
+    (StatusCode::SERVICE_UNAVAILABLE, headers, Html(html)).into_response()
 }
 
 pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Response, ApiError> {

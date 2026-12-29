@@ -218,7 +218,7 @@ function deleteClip(id) {
   return request("DELETE", `/api/jobs/${id}`);
 }
 
-// The share page of a finished clip.
+// The share page of a clip, which also tells while the clip is being made.
 function shareLink({ share_url }) {
   return getServer() + share_url;
 }
@@ -234,12 +234,11 @@ async function prepareClip(url) {
 }
 
 // Ask for a clip. The server can refuse it, for example because of a quota.
-async function requestClip(details) {
-  const { id } = await request("POST", "/api/jobs", details);
-  return id;
+function requestClip(details) {
+  return request("POST", "/api/jobs", details);
 }
 
-// Wait for a clip and return it once its link works.
+// Wait for a clip and return it once it is ready.
 async function waitForClip(id, onProgress) {
   const { origin, key } = getCredentials();
   let delay = 1000;
@@ -1168,7 +1167,7 @@ function createClips() {
       // A later request has newer clips, even if it was answered first.
       if (current !== loads) return;
       const clips = jobs
-        .filter(({ share_url }) => share_url)
+        .filter(({ state }) => state === "completed")
         // The server can finish a clip before this page notices.
         .filter(({ id }) => !making.has(id));
       const rows = clips.map(withLink);
@@ -1247,9 +1246,22 @@ function createClips() {
     GM_notification({ title: "Clip failed", text: message });
   }
 
-  // Show how a clip is made and copy its link. By then, the user can be doing
-  // something else.
-  async function follow(id, clip) {
+  function notify(title, clip, href) {
+    GM_notification({
+      title,
+      text: `${name(clip)}\n${href}`,
+      onclick: () => GM_openInTab(href, { active: true }),
+    });
+  }
+
+  // Copy the link of a clip that the server accepted, and show how it is made.
+  // Once it is ready, the user can be doing something else, so leave the
+  // clipboard alone then.
+  async function follow(job, clip) {
+    const { id } = job;
+    const href = shareLink(job);
+    GM_setClipboard(href);
+    notify("Link copied", clip, href);
     const progress = element("progress", { max: 100 });
     const row = describe(clip, {}, progress);
     unfinished.prepend(row);
@@ -1257,13 +1269,7 @@ function createClips() {
     count();
     try {
       const done = await waitForClip(id, (n) => (progress.value = n));
-      const href = shareLink(done);
-      GM_setClipboard(href);
-      GM_notification({
-        title: "Link copied",
-        text: `${name(clip)}\n${href}`,
-        onclick: () => GM_openInTab(href, { active: true }),
-      });
+      notify("Clip ready", clip, href);
       unseen.add(id);
       finished.prepend(withLink(done));
       report("✓");

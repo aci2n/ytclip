@@ -76,8 +76,10 @@ storage.credentials.key = "${savedKey}";`);
   if (method === "POST" && url === "/api/jobs") {
     if (refusal) return response.writeHead(429).end(refusal);
     const id = `clip${jobs.length + 1}`;
-    jobs.unshift({ id, state: "running", progress: 42, ...JSON.parse(body) });
-    return response.writeHead(202).end(JSON.stringify({ id }));
+    const share_url = `/c/${id}`;
+    const job = { id, share_url, state: "running", progress: 42 };
+    jobs.unshift({ ...job, ...JSON.parse(body) });
+    return response.writeHead(202).end(JSON.stringify({ id, share_url }));
   }
   if (method === "POST" && url === "/api/invites") {
     const link = `${origin}/invite#${inviteCode}`;
@@ -123,11 +125,7 @@ beforeEach(async () => {
 
 const complete = (id) => {
   const job = jobs.find((job) => job.id === id);
-  Object.assign(job, {
-    state: "completed",
-    share_url: `/c/${id}`,
-    views: 0,
-  });
+  Object.assign(job, { state: "completed", views: 0 });
 };
 
 const seek = (seconds) =>
@@ -323,11 +321,16 @@ test("the trimmer clips the current moment and copies the link", async () => {
     },
   ]);
 
+  // The link can be shared before the clip is ready, and is copied only once.
+  const link = `${origin}/c/clip1`;
+  assert.deepEqual(await firefox.run(() => copied), [link]);
   complete("clip1");
   await marks("✓");
-  assert.deepEqual(await firefox.run(() => copied), [`${origin}/c/clip1`]);
-  const notified = await firefox.run(() => notified);
-  assert.deepEqual(notified, [["Link copied", `Example video\n${origin}/c/clip1`]]);
+  assert.deepEqual(await firefox.run(() => copied), [link]);
+  assert.deepEqual(await firefox.run(() => notified), [
+    ["Link copied", `Example video\n${link}`],
+    ["Clip ready", `Example video\n${link}`],
+  ]);
   await firefox.run(() => notificationClicks.at(-1)());
   assert.deepEqual(await firefox.run(() => opened), [`${origin}/c/clip1`]);
   // It glows the first time that the user sees it.
@@ -758,14 +761,15 @@ test("clips being made are counted, and listed above the trimmer", async () => {
     await click("Clip");
     await marks(count);
   }
-  // The list can learn this before the number does. It has each clip once.
-  jobs.at(-1).share_url = "/c/clip1";
   const first = "Example video0:11–0:41";
   const second = "Example video0:21–0:51";
   const third = "Example video0:31–1:01";
   await firefox.press("x");
   await lists(`${third} 42%`, `${second} 42%`, `${first} 42%`);
+  await clickButton();
+  // The list can learn this before the number does. It has each clip once.
   complete("clip1");
+  await clickButton();
   await marks("2");
   const buttons = "CopyDelete";
   await lists(`${third} 42%`, `${second} 42%`, first + buttons);
@@ -801,7 +805,7 @@ test("the list has the latest clips and what to do with them", async () => {
     const end_ms = start_ms + 10500;
     return { ...clip, id, start_ms, end_ms, share_url: `/c/${id}` };
   });
-  jobs.push({ ...clip, state: "running", share_url: null });
+  jobs.push({ ...clip, state: "running", share_url: "/c/c" });
   await clickButton();
   const rows = ["Boats0:00–0:10.5CopyDelete", "Boats1:00–1:10.5CopyDelete"];
   await lists(...rows);
@@ -906,7 +910,7 @@ test("another video closes the trimmer but keeps the clips", async () => {
   refusal = JSON.stringify({ error: reason });
   await firefox.press("x");
   await clipAndClose();
-  await firefox.wait(() => notified.length);
+  await firefox.wait(() => notified.at(-1)?.[0] === "Clip failed");
   await firefox.press("x");
   await selects("0:11", "0:41", "30 s");
   const clip = "Example video0:11–0:41";
@@ -1110,7 +1114,7 @@ test("a refused clip stays selected with the reason", async () => {
   refusal = JSON.stringify({ error: reason });
   await firefox.press("x");
   await clipAndClose();
-  await firefox.wait(() => notified.length);
+  await firefox.wait(() => notified.at(-1)?.[0] === "Clip failed");
   await selects();
   assert.equal(ranges().length, 4);
   await firefox.press("x");

@@ -392,6 +392,7 @@ async fn check_jobs(pool: PgPool) {
     // Accounts list only their own jobs, newest first.
     let submitted = json_body(server.submit().await).await;
     let id: Uuid = submitted["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(submitted["share_url"], format!("/c/{id}"));
     let newer = add_job(&pool, server.account).await;
     let foreign = add_job(&pool, other_account).await;
     for (token, limit, expected) in [
@@ -572,7 +573,6 @@ async fn share_pages_show_the_clip_and_count_views() {
 async fn check_share_page(pool: PgPool) {
     let server = Server::start(&pool).await;
     let id = add_job(&pool, server.account).await;
-    publish(&pool, id, b"clip").await;
     let page = async |id: Uuid, agent: &str| {
         let path = format!("/c/{id}");
         let response = server.get_with(&path, "user-agent", agent).await;
@@ -583,6 +583,26 @@ async fn check_share_page(pool: PgPool) {
         let body = to_bytes(response.into_body(), 16384).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
     };
+    // The link works before the clip is ready.
+    let response = server.get(&format!("/c/{id}")).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().contains_key("retry-after"));
+    let (_, html) = page(id, "Firefox").await;
+    assert!(html.contains("<h1>Example</h1>"));
+    assert!(html.contains("http-equiv=\"refresh\""));
+    assert!(!html.contains("og:"));
+    let failed = add_job(&pool, server.account).await;
+    sqlx::query("UPDATE jobs SET state = 'failed', error = 'Secret reason' WHERE id = $1")
+        .bind(failed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, html) = page(failed, "Firefox").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(html.contains("could not be made"));
+    assert!(!html.contains("Secret reason") && !html.contains("refresh"));
+
+    publish(&pool, id, b"clip").await;
     let viewed = "SELECT views, last_viewed_at FROM clips WHERE id = $1";
     type Viewed = (i64, chrono::DateTime<chrono::Utc>);
     let before: Viewed = sqlx::query_as(viewed)

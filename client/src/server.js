@@ -119,7 +119,7 @@ function deleteClip(id) {
   return request("DELETE", `/api/jobs/${id}`);
 }
 
-// The share page of a finished clip.
+// The share page of a clip, which also tells while the clip is being made.
 function shareLink({ share_url }) {
   return getServer() + share_url;
 }
@@ -135,12 +135,11 @@ async function prepareClip(url) {
 }
 
 // Ask for a clip. The server can refuse it, for example because of a quota.
-async function requestClip(details) {
-  const { id } = await request("POST", "/api/jobs", details);
-  return id;
+function requestClip(details) {
+  return request("POST", "/api/jobs", details);
 }
 
-// Wait for a clip and return it once its link works.
+// Wait for a clip and return it once it is ready.
 async function waitForClip(id, onProgress) {
   const { origin, key } = getCredentials();
   let delay = 1000;

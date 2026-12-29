@@ -22,7 +22,7 @@ Anyone with that link gets full access to your clips, so do not share it. A seco
 1. When you see something worth sharing, click the scissors or press **X**. This selects the 20 seconds before that moment and the 10 after it. The video plays on until the end of the clip.
 2. Drag the blue handles until the clip starts and ends in the right place. The video shows each moment while you drag. Click **▶** to play the clip from its start.
 3. Click **Clip**. If you changed your mind, click the scissors again or anywhere outside the video instead. Either way, the video stays at its current position and keeps playing or stays paused.
-4. The number on the scissors tells how many clips are being made. It then becomes a ✓, or a ! if one failed, until you open the clipper again. A notification shows the link when it has been copied. Paste it or click the notification to open the clip.
+4. The number on the scissors tells how many clips are being made. It then becomes a ✓, or a ! if one failed, until you open the clipper again. The link is copied right away, so you can paste it before the clip is ready. Its page says that the clip is being made, and then shows it. Notifications tell when the link is copied and when the clip is ready. Click one to open the page.
 
 YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or go to another part of the video. There are also shortcuts to choose the times:
 
@@ -39,7 +39,7 @@ You can also type a time, such as 1:23 or 1:23.5. **Space** and the letters abov
 
 To see your clips, click the scissors. The list is open by default and can be collapsed or expanded by clicking the arrow at the top. It starts with the clips being made and their progress, followed by the latest finished ones. Click the title of a clip to open its page, where anyone can play and download it and find the original video. You can also copy its link again or delete it. If a clip could not be made, a notification and the list tell you why.
 
-While a clip is being made, you can watch something else or make another one, but keep the tab open and do not reload it until the link is copied. If you did, the clip will still be in the list once it is finished. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
+While a clip is being made, you can watch something else or make another one, or even close the tab. You then get no notification, but the link works and the clip will be in the list once it is finished. If you share the link before the clip is ready, Telegram shows its preview after about a minute, and chats that are already open may need a restart of the app to show it. On Shorts, the scissors are in the bottom-right corner. Livestreams cannot be clipped.
 
 Clips can be up to two minutes long, in 1080p at most when available. Anyone with a share link can play the clip without an account. The page's link preview shows the video's title and an image from the clip.
 

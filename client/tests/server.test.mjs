@@ -65,7 +65,7 @@ async function clip(...lists) {
   mock.timers.enable({ apis: ["setTimeout"] });
   const progress = [];
   respond = (request) => reply(request, 202, { id: "a" });
-  const id = await requestClip({ mode: "video" });
+  const { id } = await requestClip({ mode: "video" });
   const finished = waitForClip(id, (n) => progress.push(n));
   const settled = finished.then(
     (job) => ({ link: shareLink(job) }),
@@ -160,7 +160,7 @@ test("clips do not depend on lookups", async () => {
   assert.deepEqual(JSON.parse(requests[0].data), { url: "url" });
 });
 
-test("a clip is followed until its link works", async () => {
+test("a clip is followed until it is ready", async () => {
   const result = await clip(
     [{ id: "a", state: "queued", progress: null }],
     [{ id: "a", state: "running", progress: 42 }],

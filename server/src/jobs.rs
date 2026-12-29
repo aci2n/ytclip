@@ -198,7 +198,8 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     app.submitted.notify_one();
-    Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response())
+    let job = json!({ "id": id, "share_url": share_url(id) });
+    Ok((StatusCode::ACCEPTED, Json(job)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -216,19 +217,22 @@ pub async fn prepare(State(app): State<App>, caller: Caller, request: Request) -
     Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
 }
 
+/// The share page exists from the start, and tells while the clip is being made.
+fn share_url(id: Uuid) -> String {
+    format!("/c/{id}")
+}
+
 fn job_json(row: &PgRow) -> serde_json::Value {
     let id: Uuid = row.get("id");
-    let state: String = row.get("state");
-    let share_url = (state == "completed").then(|| format!("/c/{id}"));
     json!({
         "id": id,
-        "state": state,
+        "state": row.get::<String, _>("state"),
         "mode": row.get::<String, _>("mode"),
         "progress": row.get::<Option<f64>, _>("progress"),
         "error": row.get::<Option<String>, _>("error"),
         "created_at": row.get::<DateTime<Utc>, _>("created_at"),
         "views": row.get::<Option<i64>, _>("views"),
-        "share_url": share_url,
+        "share_url": share_url(id),
     })
 }
 

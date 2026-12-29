@@ -61,6 +61,7 @@ The [functional specification](SPEC.md) describes how the clipper behaves. These
 - **Place:** the trimmer is a native popover above the rest of the page, which the Tab key reaches from the button. It is a manual one, because others would close on a click on the player. CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there. That closes the popover, so the script shows it again.
 - **Notifications:** YouTube hides its controls while a video plays, and the user can be in another window when a clip is ready, so the badge is not enough.
 - **List of clips:** it is a native `details` element that expands upwards. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls.
+- **Link:** it is copied before the clip is ready, because a copy at the end could replace something that the user copied meanwhile, and a page load would prevent it. In tests, Telegram fetched a page again a minute after a `503` and added the preview to the message.
 - **Progress:** the script polls the account's job list until the clip is ready.
 
 ## Debugging
