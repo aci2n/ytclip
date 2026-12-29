@@ -2,6 +2,7 @@
 // to a millisecond, like the server's.
 
 // The longest clip that the server accepts.
+// Keep in sync with max_clip_ms in server/src/config.rs.
 const LONGEST = 120;
 // The length of the clip to suggest, and how much of it is before the current
 // moment. People react after they have seen something.

@@ -14,7 +14,7 @@ pub fn public_url(value: Option<String>) -> Result<String, String> {
     Ok(origin)
 }
 
-/// Settings read from the environment once, at startup.
+/// Fixed limits and installation settings read at startup.
 #[derive(Clone)]
 pub struct Config {
     pub active_downloads: usize,
@@ -39,35 +39,22 @@ impl Config {
     }
 
     fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let number = |name: &str, default: u64, max: u64| {
-            let value = match variable(name) {
-                Some(value) => value.parse().map_err(|_| format!("invalid {name}"))?,
-                None => default,
-            };
-            if value == 0 || value > max {
-                return Err(format!("{name} must be between 1 and {max}"));
-            }
-            Ok(value)
-        };
-        let config = Self {
-            active_downloads: number("ACTIVE_DOWNLOADS", 1, 32)? as usize,
-            max_downloads: number("MAX_DOWNLOADS", 16, 128)? as usize,
-            max_clip_ms: number("MAX_CLIP_SECONDS", 120, 86_400)? as i64 * 1000,
-            clip_bytes: number("MAX_CLIP_BYTES", 100_000_000, 1_000_000_000)?,
-            job_timeout: Duration::from_secs(number("JOB_TIMEOUT_SECONDS", 900, 86_400)?),
-            account_jobs_per_minute: number("ACCOUNT_JOBS_PER_MINUTE", 5, 10_000)? as i64,
-            account_lookups_per_hour: number("ACCOUNT_LOOKUPS_PER_HOUR", 60, 10_000)? as usize,
-            account_pending_jobs: number("ACCOUNT_PENDING_JOBS", 20, 10_000)? as i64,
-            account_daily_ms: number("ACCOUNT_DAILY_SECONDS", 1800, 86_400_000)? as i64 * 1000,
-            max_pending_jobs: number("MAX_PENDING_JOBS", 100, 100_000)? as i64,
-            storage_bytes: number("MAX_STORAGE_BYTES", 10_000_000_000, 1_000_000_000_000)? as i64,
+        Ok(Self {
+            active_downloads: 1,
+            max_downloads: 16,
+            // Keep in sync with LONGEST in client/src/range.js.
+            max_clip_ms: 120_000,
+            clip_bytes: 100_000_000,
+            job_timeout: Duration::from_secs(900),
+            account_jobs_per_minute: 5,
+            account_lookups_per_hour: 60,
+            account_pending_jobs: 20,
+            account_daily_ms: 1_800_000,
+            max_pending_jobs: 100,
+            storage_bytes: 10_000_000_000,
             public_url: public_url(variable("PUBLIC_URL"))?,
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
-        };
-        if config.storage_bytes < config.clip_bytes as i64 {
-            return Err("MAX_STORAGE_BYTES must fit a clip of MAX_CLIP_BYTES".into());
-        }
-        Ok(config)
+        })
     }
 }
 
@@ -92,13 +79,19 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_validated() {
-        let seconds = |value| read("MAX_CLIP_SECONDS", value);
-        assert_eq!(seconds("60").unwrap().max_clip_ms, 60_000);
-        for invalid in ["0", "-1", "x", "86401"] {
-            assert!(seconds(invalid).is_err());
-        }
-        assert!(read("MAX_STORAGE_BYTES", "1000").is_err());
+    fn limits_are_fixed() {
+        let config = Config::default();
+        assert_eq!(config.active_downloads, 1);
+        assert_eq!(config.max_downloads, 16);
+        assert_eq!(config.max_clip_ms, 120_000);
+        assert_eq!(config.clip_bytes, 100_000_000);
+        assert_eq!(config.job_timeout, Duration::from_secs(900));
+        assert_eq!(config.account_jobs_per_minute, 5);
+        assert_eq!(config.account_lookups_per_hour, 60);
+        assert_eq!(config.account_pending_jobs, 20);
+        assert_eq!(config.account_daily_ms, 1_800_000);
+        assert_eq!(config.max_pending_jobs, 100);
+        assert_eq!(config.storage_bytes, 10_000_000_000);
     }
 
     #[test]

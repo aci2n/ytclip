@@ -73,7 +73,7 @@ curl --fail --json "{\"code\":\"INVITE_CODE\",\"key\":\"$KEY\"}" https://clips.e
 Everything under `/c` and the `/invite` guide are public. All endpoints under `/api` require an API key except `/api/invites/redeem`, which requires an invite code.
 
 - `POST /api/jobs`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID", "start_ms": 1000, "end_ms": 11000, "mode": "video", "title": "Optional title" }`. Mode is `video` (H.264/AAC) or `audio` (Opus). Returns `202` with the `id` and the `share_url`, which works from then on.
-- `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after `ACCOUNT_LOOKUPS_PER_HOUR` or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
+- `POST /api/lookups`: `Authorization: Bearer KEY`, JSON `{ "url": "https://youtu.be/VIDEO_ID" }`. Looks the video up in advance so that a clip of it starts faster. Returns `202` without waiting for the result, or `429` after 60 lookups per account and hour or while another lookup is unfinished. Optional: jobs look up videos themselves when needed.
 - `GET /api/jobs?limit=20`: `Authorization: Bearer KEY`. Returns `{ "jobs": [...] }` with the jobs and clips of the key's account, newest first (at most 100). Each has its state, nullable percentage, creation time, error, share URL, number of views (clips only), mode, `title`, source `url`, `start_ms` and `end_ms`.
 - `DELETE /api/jobs/{id}`: `Authorization: Bearer KEY`. Deletes a job of the same account, including its clip and links. A queued job is dropped and a running one stops within about a second, although a lookup in progress finishes and is kept.
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video. Until the clip is ready, it is a `503` with `Retry-After` that browsers show and reload, and for a failed clip a `404`.
@@ -92,32 +92,37 @@ Jobs are queued, running, completed or failed. A running job first looks up the 
 
 ## Configuration
 
-All numeric settings must be positive and have startup validation. Limits apply to requested duration. Daily quotas count requested duration for accepted jobs, including failed jobs, using a rolling 24-hour window. `MAX_STORAGE_BYTES` must be at least `MAX_CLIP_BYTES`.
-
 | Variable | Default |
 |---|---:|
 | `LISTEN_ADDR` | `127.0.0.1:8080` (`0.0.0.0:8080` in image) |
 | `DATABASE_URL` / `DATABASE_URL_FILE` | required; file takes precedence |
-| `ACTIVE_DOWNLOADS` | 1 |
-| `MAX_CLIP_SECONDS` | 120 |
-| `MAX_CLIP_BYTES` | 100000000 |
-| `JOB_TIMEOUT_SECONDS` | 900 |
-| `MAX_DOWNLOADS` | 16, at most half for one clip |
-| `ACCOUNT_JOBS_PER_MINUTE` | 5 |
-| `ACCOUNT_LOOKUPS_PER_HOUR` | 60 |
-| `ACCOUNT_PENDING_JOBS` | 20 |
-| `ACCOUNT_DAILY_SECONDS` | 1800 |
-| `MAX_PENDING_JOBS` | 100 |
-| `MAX_STORAGE_BYTES` | 10000000000 |
 | `PUBLIC_URL` | required; HTTPS origin, such as `https://clips.example`, or loopback HTTP origin for development. Used in invitations and link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
+
+Fixed limits:
+
+| Limit | Value |
+|---|---:|
+| Active jobs | 1 |
+| Requested clip duration | 120 seconds |
+| Clip size | 100 MB |
+| Job timeout | 900 seconds |
+| Concurrent public downloads | 16, at most half for one clip |
+| Accepted jobs per account per rolling minute | 5 |
+| Lookups per account per rolling hour | 60 |
+| Pending jobs per account | 20 |
+| Requested duration per account per rolling 24 hours | 30 minutes |
+| Global pending jobs | 100 |
+| Stored clips | 10 GB |
+
+Daily quotas count requested duration for accepted jobs, including failed jobs.
 
 Keys are checked before the request body is read. At most four submissions enter admission concurrently; others wait up to one second. Keys are checked before the global admission lock, then rechecked under a row lock in the serialized quota transaction. yt-dlp limits socket waits to 20 seconds, retries to two, and pauses one second between extraction requests. FFmpeg downloads in 10 MB requests, because YouTube throttles longer ones; in tests this was about four times faster. This requires FFmpeg 8.1 or newer. The image therefore uses Debian testing, whose security fixes can arrive later than in the stable release; rebuild it regularly. FFmpeg uses a 20-second network timeout, two codec threads, and an emergency output size cap 1 MB above the accepted clip limit. Final size and media checks remain authoritative. Temporary job storage is watched once per second with a four-times-output-size bound; container tmpfs is a further hard bound. Job timeouts kill the yt-dlp/FFmpeg process group. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline. The server does not limit how long a request body takes. Put it behind an HTTPS reverse proxy that buffers request bodies up to 16 KB (`request_buffers` in Caddy), and never expose it directly. Configure additional request limits there as needed.
 
 ## Storage
 
-A running job is a row in `jobs`. When it finishes, one transaction replaces it with a row in `clips` with the same ID, stores the media in `clip_chunks`, and deletes other clips if the total exceeds `MAX_STORAGE_BYTES`:
+A running job is a row in `jobs`. When it finishes, one transaction replaces it with a row in `clips` with the same ID, stores the media in `clip_chunks`, and deletes other clips if the total exceeds 10 GB:
 
 1. Clips of unused accounts go first: those whose stored clips were all created and last viewed over 90 days ago.
 2. Then the accounts that store the most lose their least recently viewed clips.
@@ -128,7 +133,7 @@ Opening a share page counts as a view, except for the link previews of chat apps
 
 Browsers may cache clips and images for a day, so a deleted clip can remain in the browsers that played it. Pages are never cached. `ytclip account list` shows how much each account stores.
 
-PostgreSQL reuses the space of deleted clips only after vacuuming, so the server vacuums `clip_chunks` whenever it deletes clips to make room. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than `MAX_STORAGE_BYTES`.
+PostgreSQL reuses the space of deleted clips only after vacuuming, so the server vacuums `clip_chunks` whenever it deletes clips to make room. Thumbnails and database overhead are not counted either, so leave about 30% more disk space than 10 GB.
 
 Accounts also take turns in the job queue, so one with many queued jobs does not hold up the others.
 
