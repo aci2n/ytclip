@@ -85,12 +85,12 @@ Today each pending clip requests the list of 100 jobs every second by itself, in
 
 One GitHub Actions workflow, for pushes to `master` and pull requests. It is free, because the repository is public. It only calls make targets, in three parallel jobs:
 
-- [ ] `make check test`
-- [ ] `make test-db`, with the runner's Podman
-- [ ] `make test-browser`, with the runner's Firefox
+- [x] `make check test`
+- [x] `make test-db`, with the runner's Podman
+- [x] `make test-browser`, with the runner's Firefox
 
 - [ ] Try the runner's own FFmpeg first. The tests use fake downloads, so they may not need the 8.1 that the server does. Use a container only if they fail without it.
-- [ ] Cache Cargo dependencies, give the workflow read-only permissions, and cancel outdated runs.
+- [x] Cache Cargo dependencies, give the workflow read-only permissions, and cancel outdated runs.
 
 No image builds, deploys, releases or scheduled runs, and no requests to YouTube.
 

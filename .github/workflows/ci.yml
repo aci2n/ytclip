@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [check test, test-db, test-browser]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.target != 'test-browser'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}
+      - if: matrix.target != 'test-browser'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - run: make ${{ matrix.target }}
