@@ -1,107 +1,48 @@
 YouTube clipper application
 
-Components:
-# server
-- rust HTTP server (axum)
-- use yt-dlp (library bindings if available, otherwise just call out to the subprocess)
-- receives a range and a youtube URL
-- stores "jobs" in a postgresql db
-- the url reports download progress
-- stores downloaded clips inside the postgresql db
-- keeps clips until space is needed, then deletes them fairly across accounts, without manual management
-- clips have video and audio
-- optional server-managed YouTube session via a YouTube-only Netscape cookie file in a mounted host directory. Application API keys are separate (see access decisions below).
-- codecs: H.264 and AAC
-- clips: start and end at the requested times without re-encoding.
-- initial limits: 1 active download, 2 minutes per clip, maximum 100MB, 15 min job timeout
-- support range queries in clips? if feasible
-- security: unique ids should be unguessable (uuid v4 work)
-- server/ folder
+The user guide is README.md, the clipper's behavior is client/SPEC.md, and
+development, API, limits and operation are in server/README.md and client/README.md.
+AGENTS.md defines the development workflow.
 
-# client
-- userscript for violentmonkey on firefox mainly (tampermonkey and chrome optional)
-- modern javascript only
-- one button in YouTube's player: it selects the current moment with 20 seconds before and 10 after it, lets the user trim that and makes the clip
-- client/ folder
+## Product and organization
 
-Requirements:
-- Makefile at top for building and running unit tests; `make clean` removes server build artifacts while preserving source, dependency caches and the committed installable userscript
-- integraiton unit tests run with podman
-- client unit tests, plus a few fast tests in headless Firefox without dependencies (no playwright and such)
-- simple, readable code; well-formatted source and tests, never minified code
-- commit in atomic steps
-- have a unbiased subagent review code after 3 steps (to token usage manageable)
-- lean server image Containerfile under server/; root Makefile provides image build and push commands
-- deployable quadlet definition for the server application and the database (with private subnetwork)
-- add AGENTS.md with development patterns
+- A Firefox-first userscript and Rust (axum) HTTP server. Keep Rust and its lean server image in server/, the script in client/, and orchestration and documentation at the root.
+- The server's image is built and deployed from this repository. Quadlets, private networking, database bootstrap, secrets, HTTPS routing and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
+- Public finite YouTube videos only. Canonicalize inputs to a video ID; no batch playlists, livestreams or private-video support.
+- H.264 video plus AAC audio in MP4 play on most devices. Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
+- Copy compatible source streams without re-encoding. Downloaded sections start early but end on time, so trim the start afterwards with an MP4 edit list. Frames before the start can remain in the file. Verify container, codecs, duration and size before publication.
 
-# Reference patterns
-- deployment: ~/src/i2nfra
-- architecture: ~/src/i2nclip
+## Access and abuse limits
 
-# deployment
-- image build and push commands in this repo
-- quadlet and pyinfra config in i2nfra (see i2nclip separation)
+- An account owns clips, jobs and quotas, and has only a name for the administrator. Each device generates and uses its own random API key. Store only SHA-256 digests of keys and invite codes. There are no commands for single keys.
+- Invitations add one device at a time. Redemption atomically registers its key and marks the invite used. Repeating redemption with the same key succeeds, so a lost response does not waste the invite. Revoking an account revokes all keys and unused invites while preserving its clips.
+- Anyone holding an unguessable UUID v4 share link may view or download its clip. No additional signing, encryption or key is required for sharing. There is no public job listing. Never expose account or key details on share pages.
+- Keep credentials in private userscript storage outside the page DOM. A key leaves its device only in requests to its server, never in links. Apply `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex` headers to all responses.
+- Authenticate API-key requests before reading their bodies and before the global admission lock. Invite enrollment authenticates with the code in the request body. Recheck revocation within the serialized quota transaction. The reverse proxy buffers bodies so slow clients do not occupy the server. The worker has its own database pool so public requests cannot starve it.
+- Each accepted submission consumes quota, even when it fails or is cancelled or deleted. Keep execution bounded by worker concurrency, output/temp size and job timeout. Name the reached quota and provide Retry-After on admission refusal.
 
-# Agreed implementation decisions
+## Media pipeline and failures
 
-## Organization
-- server/ owns all Rust code, Cargo.toml, Cargo.lock, migrations, server tests, build artifacts, and Containerfile.
-- client/ owns modern JavaScript source, client unit tests, and the committed generated installable userscript.
-- keep the repository root mostly clean: Makefile, AGENTS.md, user-facing README.md, spec.txt, and repository ignore files. Technical documentation lives in server/README.md and client/README.md.
-- image build and SSH push targets live in this repo; pushing loads the remote image but does not deploy/restart services.
-- quadlets, private networking, database bootstrap, secrets, HTTPS routing, and pyinfra provisioning live in ~/src/i2nfra, following the i2nclip separation.
+- Invoke yt-dlp without a shell, in isolated temporary directories, with only PATH and HOME in its environment so it cannot read database credentials. Disable ambient configuration. Run YouTube's JavaScript in Deno without permissions.
+- Look up a video first, one lookup at a time, then download from the result without cookies. The in-memory cache saves repeat lookups and holds signed addresses only temporarily, never in logs or the database. If a download from an earlier lookup fails or is rejected, look it up again once. Limit downloads to finite sources containing the requested range.
+- YouTube throttles long requests. Splitting FFmpeg downloads into 10 MB requests was about four times faster in tests and requires FFmpeg 8.1 or newer, which is why the server image uses Debian testing. Limit codec threads and temporary storage as well as network waits and retries; final size and media checks remain authoritative.
+- An optional server-managed YouTube session can authenticate only public videos. Validate YouTube-only domains and copy cookies to a private mode-0600 writable file for each lookup. Save refreshed cookies because YouTube can end sessions that keep sending old values. Never expose session credentials to the userscript. Skip logged-out jars and preserve a replacement uploaded during a lookup.
+- Report known failures to the account owner as fixed messages. Log safe diagnostic categories, job IDs, processing duration and published bytes, and when YouTube ends the session. Never log cookies, signed addresses, titles or keys. Operators need recent failures, queue age and storage usage, without a separate metrics service.
 
-## Access, sharing, and abuse limits
-- API keys are required for creating jobs and for listing or deleting the jobs of that key's account. Completed clips and their share pages are public through unguessable UUID v4 links; no public job listing.
-- anyone holding a clip link may download it while the clip exists. No additional signing/encryption or key is required for sharing.
-- an account owns clips, jobs and quotas, and each of its devices has its own API key. Accounts have only a name, for the administrator. `ytclip account list` shows their usage; `ytclip account revoke UUID` revokes all of their keys and unused invites, and keeps their clips.
-- invite links add one device to an account. `ytclip invite issue NAME [--expires-in DAYS]` creates the account; `ytclip invite issue --account UUID` uses an existing one, also to recover it when all devices are lost. List them through `ytclip invite list` and cancel them through `ytclip invite revoke UUID`. Default validity is seven days. Store only the SHA-256 digest of the random invite code. Redemption atomically adds a key to the account and marks the invite used. They point to `PUBLIC_URL`, which the server requires: an HTTPS origin, or a loopback HTTP origin for development.
-- users add their own devices with links that the server makes for a device that has a key: valid once, for an hour, and at most five invites per account and hour.
-- scripts that use the API directly activate an invite like any other device. There are no commands for single keys.
-- show a newly issued secret once and store only its SHA-256 digest. Every key is random and used by one device; revocation blocks new jobs but preserves existing share links.
-- quotas per account: 5 accepted submissions per rolling minute, 20 pending jobs (queued/running), and 30 requested clip minutes per rolling 24 hours. Failed, cancelled and deleted jobs still count toward submission/duration quotas. Name the reached quota in the response.
-- authenticate API-key requests before reading their bodies; invite enrollment authenticates with the code in the request body. Limit bodies to 16 KiB. The reverse proxy buffers them, so slow clients do not occupy the server; never expose the server without it. Shed requests beyond 64 concurrent ones. The worker has its own database pool.
-- limit concurrent admissions to four; authenticate before the global admission lock and recheck revocation within the serialized quota transaction.
-- global limits: 100 pending jobs, 10 GB of stored clips, 16 concurrent public downloads, at most half of them for one clip.
-- report creation quota/capacity exhaustion as HTTP 429 with Retry-After. Expensive execution remains bounded by worker concurrency, output/temp size, and job timeout.
-- do not expose account or API-key information on share pages. Set no-referrer and `X-Robots-Tag: noindex` on every response, including public media and images. Keep credentials in userscript storage, outside YouTube's page DOM. A key never leaves its device except in requests to its server, and links never contain it.
+## Queue, storage and sharing
 
-## API and media
-- everything under /c is public; all endpoints under /api require an API key except /api/invites/redeem, which requires an invite code.
-- GET /invite serves an embedded HTML installation guide. POST /api/invites/redeem accepts an invite code and an API key generated by the client, and registers the key (201). Repeating a request with the same code and key succeeds again, so a lost response does not waste the invite. Return 400 for malformed keys, 404 for invalid codes and 410 for expired or revoked codes and for codes redeemed with another key. The guide is public and redemption is authorized by the invite code. Both routes inherit the request limits and no-store/no-referrer headers.
-- POST /api/invites returns a link that adds a device to the account of the caller (201), or 429 beyond the limit.
-- POST /api/jobs accepts URL, integer start_ms/end_ms, and an optional title. Return HTTP 202 with the UUID and the path of the share page, which works from then on.
-- POST /api/lookups accepts a URL and looks the video up in advance, so that a clip of it starts faster. Return HTTP 202, or 429 beyond 60 per account and hour or while another lookup is unfinished. Clips work without it.
-- GET /api/jobs lists the jobs and clips of the caller's account, newest first, including the optional client-supplied title and the source URL.
-- DELETE /api/jobs/{id} deletes a job of the caller's account. Its links stop working; a running job is cancelled.
-- GET /c/{id} is the public share page: a player and link-preview metadata (absolute URLs use PUBLIC_URL). Show the title and, for videos, the clip's first frame as an image, served at /c/{id}/image.jpg. Show the source video's URL, linked at the start time, and the clip's timestamps. Opening it counts a view and updates the last-viewed date, except for link-preview bots. Until the clip is ready, return 503 with Retry-After, without preview metadata, and a page that says so and reloads itself without scripts; Telegram retries after about a minute and then shows the preview. Return 404 for failed, deleted and unknown clips, and tell failed ones apart, but never show the reason.
-- GET /c/{id}/clip.mp4 is used by the share page and link previews, not linked from the userscript. It returns inline media for playback in the browser, with a suggested filename, and supports single HTTP byte ranges: closed, open-ended, and suffix; 206 with Content-Range or 416 for unsatisfiable/multiple ranges. Stream bounded database chunks and retain download capacity until the response body is released. Abort stalled socket writes after 30 seconds and enforce a 15-minute response deadline between chunks.
-- video output: H.264 video plus AAC audio in MP4 (.mp4), which play on most devices. Prefer sources up to 1080p, measured on the shorter side; use larger ones only when nothing smaller exists.
-- public finite YouTube videos only; canonicalize supported URLs to a video ID. No playlists as batch jobs, livestreams, or private-video support. One optional server-managed YouTube session may authenticate requests for public videos only.
-- YouTube authentication is configured through YOUTUBE_COOKIES_FILE. A missing file or empty Netscape header keeps it disabled. Copy a configured session into a mode-0600 writable file private to each lookup, validate YouTube-only domains, write refreshed cookies back after each lookup, and restrict authenticated exports to public availability. Never expose cookie values in API responses or logs; use safe diagnostic categories for media subprocesses. Provision the host directory and mount through i2nfra; seed or replace the session using the ytclip Makefile.
-- copy compatible source streams without re-encoding. Downloaded sections start early but end on time, so trim the start afterwards: hide it with an MP4 edit list. Frames before the start can remain in the file. Verify output container/codecs/duration/size before publication.
-- fixed limits: 1 active job, 120 requested seconds, 100,000,000 bytes per result, 900 seconds execution timeout (queue time excluded).
-- use yt-dlp subprocess arguments without a shell, with isolated temporary directories, only PATH and HOME in the environment, and ambient configuration disabled. Run YouTube's JavaScript in Deno, without permissions. Look a video up first, one lookup at a time, then download from the result without cookies, with a duration and live-source filter. Keep up to 20 results in memory for an hour, never in logs or the database. If a download from an earlier lookup fails or is rejected, look the video up again once. Limit yt-dlp/FFmpeg network waits to 20 seconds, use two yt-dlp retries with backoff and a one-second extraction request delay. Split FFmpeg downloads into 10 MB requests, which requires FFmpeg 8.1 or newer. Limit FFmpeg codec threads to two and apply an emergency output size cap above the accepted clip limit. Include FFmpeg/FFprobe, Deno, and yt-dlp challenge-solver dependencies in the image.
-- report known failures to the account's owner as fixed messages; keep safe diagnostic categories and exit status in the logs. Operators can inspect recent failures, queue age and storage usage with the status command. Log job IDs, processing duration and published bytes on completion or failure, job IDs for job-triggered lookup failures, and when YouTube ends the configured session.
-- use PostgreSQL as durable queue and clip storage, with clips in 1 MiB chunks. Keep jobs (work) and clips (results) in separate tables; publishing atomically replaces a job with a clip of the same ID. A late failure must not affect a published clip.
-- clips have no expiry. After publishing, in the same transaction, delete clips until the total fits 10 GB: first those of accounts whose stored clips were all created and last viewed over 90 days ago, then the least recently viewed clips of the accounts that store the most. An active account never loses clips that fit in an equal share of the storage. Views must never push another active account below that share. If the new clip itself would be deleted, fail its job instead.
-- vacuum the media table after making room, so its file does not outgrow the limit.
-- let browsers cache media and images privately for a day; never cache pages or API responses. Name downloads after the video title.
-- wake the worker when a job is submitted or finishes, instead of polling the queue.
-- storage never blocks submissions. Accounts take turns in the queue. Submitting removes failed jobs after seven days and submissions after 24 hours; there is no gc job.
-- support one server instance with one active job. Queued work survives restart; interrupted running work becomes failed and may be resubmitted. Terminate/reap entire media subprocess groups on timeout, shutdown, or fatal worker failure. Stop the worker and detached lookups as soon as shutdown begins, before waiting for public downloads.
+- PostgreSQL holds the durable queue and media, in separate job and clip tables. Publishing atomically replaces a job with a clip of the same ID. A late failure must not affect a published clip.
+- Storage never blocks submissions. Accounts take turns in the queue. Wake the worker when a job is submitted or finishes instead of polling the queue.
+- Clips have no expiry. Publishing deletes clips until the total fits the storage limit. Prefer accounts whose stored clips were all created and last viewed over 90 days ago, then the least recently viewed clips of the accounts storing the most. An active account never loses clips that fit in an equal share of storage, and views cannot push another active account below that share. If the new clip itself would be deleted, fail its job instead.
+- Vacuum the media table after making room so its file does not outgrow the limit. Stream bounded database chunks and hold download capacity until the response body is released.
+- Support one server instance; a database advisory lock prevents duplicate workers. Queue entries survive restart. Interrupted running jobs become failed and may be resubmitted. Terminate and reap entire media process groups on timeout, shutdown or fatal worker failure. Stop the worker and detached lookups before draining public downloads.
+- A share link works from acceptance, before the clip exists. The pending page has no preview metadata and reloads without scripts. Telegram retries a 503 after about a minute and then shows the preview. Failed share pages say the clip failed without exposing the reason.
 
-## Client and validation
-- client/SPEC.md describes what the clipper does for its users. Update it with every change to that.
-- ignore the times of ads, which play in the same element as the video. The address changes before the video, so never use the times of one for the other.
-- load the list of clips with the page if there is a key, so that it is there at once, and again when the trimmer opens.
-- ask the server to look the video up when the trimmer opens, and ignore failures other than a missing or rejected key. Close it only once the server accepts the clip, so a refused one can be tried again, and show the reason above the bar.
-- invite links use a URL fragment that survives installation/reload. The userscript detects the guide on the default server and HTTP loopback hosts, signals presence, and activates on an explicit user click. Confirm before replacing existing credentials; generate the new key and save it privately before sending it with the code through GM, without the previous API key, so that activation can be repeated; use the new key once the server accepts it, and remove the used fragment from the current history entry. The guide includes installation and refresh instructions and custom origin matching guidance.
-- the server and the key only come from activating an invite; there are no settings for them. Forget a key that the server rejects. Without a key, the trimmer says to open an invite link. The only menu command, Add a device, copies a link for another device and warns to keep it private.
-- copy the link of the share page once the server accepts a clip, and leave the clipboard alone when it is ready. Derive section download progress from FFmpeg output time.
-- keep polling pending clips across YouTube's navigation, but not after a page load; back off transient failures, give up after a minute of them, and stop on permanent/terminal responses or when the key changes.
-- Firefox with Violentmonkey is primary; retain compatibility with Tampermonkey and Chrome without testing them.
-- unit tests are offline; use generated silent media and fake downloaders, never live YouTube downloads. PostgreSQL integration tests run with disposable Podman resources.
-- build/check/test relevant changes before cohesive atomic commits; obtain independent subagent reviews after every three implementation steps and address concrete findings.
-- prepare deployment configuration without performing a production deploy. Container/Podman runtime validation remains pending when host capabilities prevent it.
+## Client decisions
+
+- Ignore ad times. The address changes before the video, so never use the times of one for the other.
+- Load the clip list with the page if there is a key, so that it is there at once, and again when the trimmer opens. Ask the server for an advance lookup when the trimmer opens and ignore failures other than a missing or rejected key.
+- The server and key come only from activating an invite. Forget a rejected key. Store newly generated invite credentials before sending the redemption request so it can be repeated if the reply is lost.
+- Derive section download progress from FFmpeg output time.
+- Poll pending clips across YouTube navigation until the page loads again. Back off transient failures, give up after a minute of them, and stop on permanent or terminal responses or when the key changes.
+- Firefox with Violentmonkey is primary; retain compatibility with Tampermonkey and Chrome without testing them. Unit tests use generated silent media and fake downloaders, never live YouTube downloads. Browser tests use a mock page and server, and database integration tests use disposable Podman resources.

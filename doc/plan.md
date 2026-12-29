@@ -36,9 +36,9 @@ One place for each fact:
 | `server/README.md` | API reference, configuration, development and operation |
 | `client/README.md` | How the client is built, and why |
 
-- [ ] Remove endpoint details from `spec.txt` that `server/README.md` has, and reasons from the README that the spec has. Move anything that only one of them says before deleting the rest.
-- [ ] Remove "Wiping the deployed database", after confirming that the server already runs the current schema.
-- [ ] Document `make deploy`, correct the statement that this repository does not deploy, and add the target to `.PHONY`.
+- [x] Remove endpoint details from `spec.txt` that `server/README.md` has, and reasons from the README that the spec has. Move anything that only one of them says before deleting the rest.
+- [ ] Remove "Wiping the deployed database", after confirming that the server already runs the current schema. Production SSH access is unavailable.
+- [x] Document `make deploy`, correct the statement that this repository does not deploy, and add the target to `.PHONY`.
 
 ## 4. Stop the worker first on shutdown
 

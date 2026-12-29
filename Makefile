@@ -38,7 +38,7 @@ check:
 container:
 	podman build --pull=always --build-arg PATCH_DATE=$(PATCH_DATE) -t $(IMAGE):$(TAG) -f server/Containerfile .
 
-.PHONY: push
+.PHONY: push deploy
 push: SHELL := /bin/bash
 push: .SHELLFLAGS := -e -o pipefail -c
 push: container

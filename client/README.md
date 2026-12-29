@@ -31,7 +31,7 @@ The sources in `src/` are plain JavaScript functions and constants. `make bundle
 
 Parts of the page with a state are made by a `create…` function, which returns its nodes and what others can do with it. Everything else is a plain function.
 
-Unit tests use Node's built-in test runner and load the functions in the first three files through `node:vm`. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
+Unit tests use Node's built-in test runner and load the functions in the first three files through `node:vm`. `make test-browser` tests the whole script in headless Firefox in a few seconds, with real clicks, typing and playback, on a mock page that enforces Trusted Types. It needs only `firefox` and Node 22.7+, which controls it through WebDriver BiDi. It replaces the userscript manager with stubs, so check changes to the metadata block or GM APIs in Violentmonkey itself. Never use actual YouTube media in automated tests.
 
 ## Server and key
 
@@ -61,7 +61,7 @@ The [functional specification](SPEC.md) describes how the clipper behaves. These
 - **Place:** the trimmer is a native popover above the rest of the page, which the Tab key reaches from the button. It is a manual one, because others would close on a click on the player. CSS anchor positioning keeps the trimmer above the button. A class moves it to the corner of the window while the button is out of view or has too little space above it. In fullscreen, it moves into the fullscreen element, because nothing else is visible there. That closes the popover, so the script shows it again.
 - **Notifications:** YouTube hides its controls while a video plays, and the user can be in another window when a clip is ready, so the badge is not enough.
 - **List of clips:** it is a native `details` element that expands upwards. The script measures how much space there is at every frame, because the browser does not adapt the trimmer's height when the page scrolls.
-- **Link:** it is copied before the clip is ready, because a copy at the end could replace something that the user copied meanwhile, and a page load would prevent it. In tests, Telegram fetched a page again a minute after a `503` and added the preview to the message.
+- **Link:** it is copied before the clip is ready, because a copy at the end could replace something that the user copied meanwhile, and a page load would prevent it.
 - **Progress:** the script polls the account's job list until the clip is ready.
 
 ## Debugging
