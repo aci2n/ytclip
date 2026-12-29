@@ -21,7 +21,7 @@ make clean
 
 `make test` runs Rust and Node unit tests, including a generated black video with silent audio; it does not contact YouTube. `make test-db` starts a disposable Podman PostgreSQL container and runs the ignored database/API tests, each against its own new database, cleaning up after success or failure. `make test-browser` tests the userscript in headless Firefox against a mock page and server; see [client development](../client/README.md#build-and-test). `cargo test --manifest-path server/Cargo.toml -- --ignored` can also use an explicitly provided `TEST_DATABASE_URL` with database creation privileges. Ordinary server credentials do not need those privileges.
 
-GitHub Actions runs `make check test`, `make test-db` and `make test-browser` in parallel on pushes to master and pull requests. CI uses the runner's Podman, Firefox and distribution FFmpeg; the fake downloader does not need the production FFmpeg network options. It caches Cargo dependencies and does not deploy or release.
+GitHub Actions runs `make check test`, `make test-db` and `make test-browser` in parallel on pushes to master and pull requests. CI uses the latest Ubuntu runner's Node.js, Podman, Firefox and distribution FFmpeg. The fake downloader does not need the production FFmpeg network options. Each Rust job caches its own compiled dependencies using rust-cache. The database test pulls the same PostgreSQL image as local development. CI does not deploy or release.
 
 Create a development database, export `DATABASE_URL` and `PUBLIC_URL=http://127.0.0.1:8080`, then run:
 

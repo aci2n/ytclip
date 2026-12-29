@@ -84,7 +84,7 @@ One GitHub Actions workflow, for pushes to `master` and pull requests. It is fre
 - [x] `make test-db`, with the runner's Podman
 - [x] `make test-browser`, with the runner's Firefox
 
-- [ ] Try the runner's own FFmpeg first. The tests use fake downloads, so they may not need the 8.1 that the server does. Use a container only if they fail without it.
+- [x] Try the runner's own FFmpeg first. The tests use fake downloads, so they may not need the 8.1 that the server does. Use a container only if they fail without it. The first hosted run passed with distribution FFmpeg 6.1.1.
 - [x] Cache Cargo dependencies, give the workflow read-only permissions, and cancel outdated runs.
 
 No image builds, deploys, releases or scheduled runs, and no requests to YouTube.
