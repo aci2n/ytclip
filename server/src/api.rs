@@ -96,8 +96,7 @@ pub fn router(app: App) -> Router {
         .route("/api/invites", post(invites::add_device))
         .route("/api/invites/redeem", post(invites::redeem))
         .route("/api/jobs", get(jobs::list).post(jobs::create))
-        .route("/api/jobs/pending", get(jobs::pending))
-        .route("/api/jobs/{id}", axum::routing::delete(jobs::delete))
+        .route("/api/jobs/{id}", get(jobs::get).delete(jobs::delete))
         .route("/api/lookups", post(jobs::prepare))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(axum::middleware::from_fn_with_state(

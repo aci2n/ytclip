@@ -195,22 +195,13 @@ async function request(method, path, data) {
   if (status < 400 && body) return body;
   if (status !== 401) throw serverError(status, body?.error);
   // Forget a rejected key, unless it was replaced in the meantime.
-  const current = getCredentials();
-  if (key === current.key && origin === current.origin) {
-    GM_setValue("credentials", { origin, key: "" });
-  }
+  if (key === getKey()) GM_setValue("credentials", { origin, key: "" });
   throw serverError(status, NO_KEY);
 }
 
 // The latest clips of the account, including those that are not finished.
 async function listClips() {
-  const { jobs } = await request("GET", "/api/jobs?limit=100");
-  return jobs;
-}
-
-// Only the IDs and the progress of the clips that are not finished.
-async function listPending() {
-  const { jobs } = await request("GET", "/api/jobs/pending");
+  const { jobs } = await request("GET", "/api/jobs");
   return jobs;
 }
 
@@ -244,72 +235,26 @@ function requestClip(details) {
   return request("POST", "/api/jobs", details);
 }
 
-// Keeps the clips up to date, with one request at a time, so an answer is never
-// older than the one before. While clips are unfinished, this asks for their
-// progress every second, and for the whole list only when others are.
-//
-// `show` gets the whole list and `advance` the progress. `fail` gets an error, and
-// whether this has given up. Otherwise it tries again, less and less often.
-function followClips({ show, advance, fail }) {
-  // The IDs of the unfinished clips.
-  let pending = new Set();
-  // Whether the whole list is needed since the last request.
-  let asked = false;
-  let running = false;
-  let wake;
-
-  // The answers about progress have no states, and only these clips.
-  const unfinished = ({ state }) => state !== "completed" && state !== "failed";
-
-  async function run() {
-    let whole;
-    let delay;
-    while (asked || pending.size) {
-      if (asked) {
-        whole = true;
-        delay = 1000;
-        asked = false;
-      }
-      try {
-        const jobs = await (whole ? listClips() : listPending());
-        // Something has changed since this was requested.
-        if (asked) continue;
-        const ids = new Set(jobs.filter(unfinished).map(({ id }) => id));
-        if (whole) {
-          pending = ids;
-          show(jobs);
-        } else if (pending.symmetricDifference(ids).size) {
-          whole = true;
-          continue;
-        } else advance(jobs);
-        whole = false;
-        delay = 1000;
-      } catch (error) {
-        if (asked) continue;
-        // What was missed can be more than progress.
-        whole = true;
-        delay *= 2;
-        const refused = error.status < 500 && error.status !== 429;
-        if (refused || delay > 60000) pending.clear();
-        fail(error, !pending.size);
-      }
-      await new Promise((resolve) => {
-        wake = resolve;
-        setTimeout(resolve, delay);
-      });
+// Wait for a clip and return it once it is ready.
+async function waitForClip(id, onProgress) {
+  let delay = 1000;
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    let job;
+    try {
+      job = await request("GET", `/api/jobs/${id}`);
+    } catch (error) {
+      // The server may recover and finish the clip. Give up after a minute.
+      const refused = error.status < 500 && error.status !== 429;
+      delay *= 2;
+      if (refused || delay > 60000) throw error;
+      continue;
     }
-    running = false;
+    delay = 1000;
+    if (job.state === "failed") throw Error(job.error);
+    if (job.state === "completed") return job;
+    if (job.progress != null) onProgress(job.progress);
   }
-
-  // Get the whole list now, for example because this clip was accepted.
-  return function refresh(id) {
-    if (id) pending.add(id);
-    asked = true;
-    wake?.();
-    if (running) return;
-    running = true;
-    run();
-  };
 }
 // The part of a video to clip, as { start, end } in seconds. Times are precise
 // to a millisecond, like the server's.
@@ -1132,54 +1077,21 @@ function createTrimmer(above, buttons, press) {
   };
 }
 // A list of the clips that expands on a click and stays like that: those being
-// made, those that failed and the latest finished ones. The server knows them,
-// except why it refused one. A badge has the number of those that this page is
-// waiting for, and then tells how they ended.
-
-// Rows for clips, made by a function that returns a node and how to update it.
-// Rows stay in place while their clip is there, so updates do not interrupt
-// clicks and animations.
-function createRows(create) {
-  const node = element("div");
-  const rows = new Map();
-
-  function add(clip, index = 0) {
-    const row = create(clip);
-    rows.set(clip.id, row);
-    node.insertBefore(row.node, node.children[index] ?? null);
-  }
-
-  // Newer clips come first, so the others keep their order.
-  function show(clips) {
-    const ids = new Set(clips.map(({ id }) => id));
-    for (const [id, row] of rows) {
-      if (ids.has(id)) continue;
-      row.node.remove();
-      rows.delete(id);
-    }
-    clips.forEach((clip, index) => {
-      if (!rows.has(clip.id)) add(clip, index);
-      update(clip);
-    });
-  }
-
-  function update(clip) {
-    rows.get(clip.id).update(clip);
-  }
-
-  return { node, add, show, update };
-}
+// made, those that failed and the latest finished ones. A badge has the number
+// of clips that this page is waiting for, and then tells how they ended.
 
 function createClips() {
-  // The unfinished clips that were made on this page, by ID.
-  const mine = new Map();
+  // The IDs of the unfinished clips that were made on this page.
+  const making = new Set();
   // How they ended while the trimmer was closed: ✓, or ! if one failed.
   let news = "";
+  // Whether the list was requested, which is only done once.
+  let loaded = false;
 
   const badge = element("span", { id: "ytclip-badge" });
-  const unfinished = createRows(withProgress);
+  const unfinished = element("div");
   const failed = element("div");
-  const finished = createRows(withLink);
+  const finished = element("div");
   // Why the clips could not be loaded.
   const problem = element("div", { id: "ytclip-problem" });
   // The stylesheet hides this while there is anything else.
@@ -1196,15 +1108,15 @@ function createClips() {
       { title: "Recent clips", onmousedown: keepFocus },
       icon("M6 15 12 9 18 15"),
     ),
-    unfinished.node,
+    unfinished,
     failed,
     problem,
-    finished.node,
+    finished,
     empty,
   );
 
   function count() {
-    badge.textContent = mine.size || news;
+    badge.textContent = making.size || news;
   }
 
   function report(mark) {
@@ -1223,32 +1135,8 @@ function createClips() {
   function forget() {
     if (!node.open) return;
     failed.replaceChildren();
-    for (const row of finished.node.children) row.classList.remove("ytclip-new");
+    for (const row of finished.children) row.classList.remove("ytclip-new");
   }
-
-  const load = followClips({
-    show(jobs) {
-      const having = (...states) =>
-        jobs.filter(({ state }) => states.includes(state));
-      problem.textContent = "";
-      unfinished.show(having("queued", "running"));
-      finished.show(having("completed"));
-      empty.hidden = false;
-      for (const [id, clip] of mine) {
-        settle(clip, jobs.find((job) => job.id === id), id);
-      }
-    },
-    advance: (jobs) => jobs.forEach(unfinished.update),
-    fail({ message, status }, final) {
-      // The trimmer already says that the key is missing or was rejected.
-      problem.textContent = status === 401 ? "" : message;
-      if (!final) return;
-      unfinished.show([]);
-      const lost = [...mine.values()];
-      mine.clear();
-      for (const clip of lost) fail(clip, message);
-    },
-  });
 
   // The trimmer opens, and shows how they ended.
   function open() {
@@ -1257,20 +1145,23 @@ function createClips() {
     load();
   }
 
-  // Tell how a clip that was made on this page ended, if it has.
-  function settle(clip, job, id) {
-    if (["queued", "running"].includes(job?.state)) return;
-    mine.delete(id);
-    if (job?.state === "completed") {
-      notify("Clip ready", clip, shareLink(job));
-      report("✓");
-    } else if (job) {
-      fail(clip, job.error ?? "The clip failed");
-    } else if (clip.key === getKey()) {
-      fail(clip, "The clip was deleted");
-    } else {
-      // Another account does not have this clip.
-      fail(clip, "ytclip was set up again. Look for the clip in your list");
+  async function load() {
+    if (loaded) return;
+    loaded = true;
+    problem.textContent = "";
+    try {
+      const jobs = await listClips();
+      for (const job of jobs.reverse()) {
+        // This page can have made one in the meantime.
+        if (making.has(job.id) || job.state === "failed") continue;
+        if (job.state === "completed") finished.prepend(withLink(job));
+        else follow(job);
+      }
+      empty.hidden = false;
+    } catch ({ message, status }) {
+      // Try again when the trimmer opens. That already says if there is no key.
+      loaded = false;
+      if (status !== 401) problem.textContent = message;
     }
   }
 
@@ -1284,24 +1175,15 @@ function createClips() {
     return element("div", { className: "ytclip-clip" }, title, times, ...more);
   }
 
-  function withProgress(clip) {
-    const bar = element("progress", { max: 100 });
-    return {
-      node: describe(clip, {}, bar),
-      // Without a value, the bar shows that the progress is unknown.
-      update({ progress }) {
-        if (progress != null) bar.value = progress;
-      },
-    };
-  }
-
   // A finished clip, whose link can be copied again.
   function withLink(clip) {
     const href = shareLink(clip);
+    const views = clip.views === 1 ? "1 view" : `${clip.views} views`;
     const link = {
       href,
       target: "_blank",
       rel: "noopener noreferrer",
+      title: `${name(clip)} (${views})`,
       onmousedown: keepFocus,
     };
     // Tells the buttons of one clip from those of the others.
@@ -1325,25 +1207,17 @@ function createClips() {
           if (!confirm(`${question} Its link will stop working.`)) return;
           try {
             await deleteClip(clip.id);
-            row.remove();
-          } catch (error) {
-            alert(error.message);
+          } catch ({ message, status }) {
+            alert(message);
+            if (status !== 404) return;
           }
-          load();
+          row.remove();
         },
       },
       "Delete",
     );
     const row = describe(clip, link, copy, remove);
-    // This page was waiting for it, so it glows until the user has seen it.
-    row.classList.toggle("ytclip-new", mine.has(clip.id));
-    return {
-      node: row,
-      update({ views }) {
-        const count = views === 1 ? "1 view" : `${views} views`;
-        row.firstChild.title = `${name(clip)} (${count})`;
-      },
-    };
+    return row;
   }
 
   function fail(clip, message) {
@@ -1354,7 +1228,8 @@ function createClips() {
     GM_notification({ title: "Clip failed", text: message });
   }
 
-  function notify(title, clip, href) {
+  function notify(title, clip) {
+    const href = shareLink(clip);
     GM_notification({
       title,
       text: `${name(clip)}\n${href}`,
@@ -1362,19 +1237,37 @@ function createClips() {
     });
   }
 
-  // Copy the link of a clip that the server accepted, and wait for it. Once it is
-  // ready, the user can be doing something else, so leave the clipboard alone then.
-  function follow(job, clip) {
-    const href = shareLink(job);
-    GM_setClipboard(href);
-    notify("Link copied", clip, href);
-    mine.set(job.id, { ...clip, key: getKey() });
+  // Copy the link of a clip that the server accepted. Once it is ready, the user
+  // can be doing something else, so leave the clipboard alone then.
+  function add(clip) {
+    GM_setClipboard(shareLink(clip));
+    notify("Link copied", clip);
+    making.add(clip.id);
     count();
-    unfinished.add({ ...clip, id: job.id });
-    load(job.id);
+    follow(clip);
   }
 
-  return { node, badge, open, load, fit, forget, follow, fail };
+  // Show how a clip is made. Only the page that made it tells how it ended.
+  async function follow(clip) {
+    const progress = element("progress", { max: 100 });
+    const row = describe(clip, {}, progress);
+    unfinished.prepend(row);
+    try {
+      const done = await waitForClip(clip.id, (n) => (progress.value = n));
+      const ready = withLink(done);
+      ready.classList.add("ytclip-new");
+      finished.prepend(ready);
+      if (making.delete(clip.id)) {
+        notify("Clip ready", clip);
+        report("✓");
+      }
+    } catch ({ message }) {
+      if (making.delete(clip.id)) fail(clip, message);
+    }
+    row.remove();
+  }
+
+  return { node, badge, open, load, fit, forget, add, fail };
 }
 // The invite page and userscript communicate through the guide's DOM. Only
 // this privileged script sees the API key, which it generates.
@@ -1603,7 +1496,7 @@ function setupApp() {
     asking = true;
     update();
     try {
-      clips.follow(await requestClip(clip), clip);
+      clips.add({ ...clip, ...(await requestClip(clip)) });
       close();
     } catch (error) {
       if (trimmer.selection) refuse(error);
@@ -1681,7 +1574,7 @@ function setupApp() {
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
-  // Have the list ready before the trimmer opens, which only refreshes it.
+  // Have the list ready before the trimmer opens.
   if (getKey()) clips.load();
 }
 // The userscript runs on YouTube and on the clip server's invite page.

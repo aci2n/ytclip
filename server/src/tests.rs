@@ -118,16 +118,10 @@ impl Server {
     }
 
     /// The caller's newest jobs and clips.
-    async fn list(&self, token: &str, limit: i32) -> Vec<Value> {
-        self.jobs(token, &format!("/api/jobs?limit={limit}")).await
-    }
-
-    async fn pending(&self, token: &str) -> Vec<Value> {
-        self.jobs(token, "/api/jobs/pending").await
-    }
-
-    async fn jobs(&self, token: &str, path: &str) -> Vec<Value> {
-        let response = self.send(request("GET", path, Some(token), "")).await;
+    async fn list(&self, token: &str) -> Vec<Value> {
+        let response = self
+            .send(request("GET", "/api/jobs", Some(token), ""))
+            .await;
         assert_eq!(response.status(), StatusCode::OK);
         json_body(response).await["jobs"]
             .as_array()
@@ -401,12 +395,8 @@ async fn check_jobs(pool: PgPool) {
     assert_eq!(submitted["share_url"], format!("/c/{id}"));
     let newer = add_job(&pool, server.account).await;
     let foreign = add_job(&pool, other_account).await;
-    for (token, limit, expected) in [
-        (token, 5, vec![newer, id]),
-        (token, 1, vec![newer]),
-        (other, 5, vec![foreign]),
-    ] {
-        let jobs = server.list(token, limit).await;
+    for (token, expected) in [(token, vec![newer, id]), (other, vec![foreign])] {
+        let jobs = server.list(token).await;
         let ids: Vec<Uuid> = jobs
             .iter()
             .map(|job| job["id"].as_str().unwrap().parse().unwrap())
@@ -418,30 +408,9 @@ async fn check_jobs(pool: PgPool) {
             assert_eq!(job["end_ms"], 1000);
         }
     }
-    // Only unfinished ones are pending.
-    for (id, state) in [
-        (newer, "running"),
-        (add_job(&pool, server.account).await, "failed"),
-    ] {
-        sqlx::query("UPDATE jobs SET state = $2, progress = 42 WHERE id = $1")
-            .bind(id)
-            .bind(state)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    let mut pending = server.pending(token).await;
-    pending.sort_by_key(|job| job["progress"].is_null());
-    let expected = [
-        json!({ "id": newer, "progress": 42.0 }),
-        json!({ "id": id, "progress": null }),
-    ];
-    assert_eq!(pending, expected);
-    let unauthorized = server.get("/api/jobs/pending").await;
-    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
     // A finished job stays in the list as a clip.
     publish(&pool, id, b"clip").await;
-    let jobs = server.list(token, 100).await;
+    let jobs = server.list(token).await;
     let job = jobs.iter().find(|job| job["id"] == id.to_string()).unwrap();
     assert_eq!(job["share_url"], format!("/c/{id}"));
     assert_eq!(
@@ -449,19 +418,26 @@ async fn check_jobs(pool: PgPool) {
         (&"completed".into(), &"Example".into())
     );
     assert_eq!(job["views"], 0);
-    assert_eq!(server.pending(token).await, expected[..1]);
-    // Only the account that created a job or a clip can delete it.
+    // Only the account that created a job or a clip can get or delete it.
     let share_page = format!("/c/{id}");
     assert_eq!(server.get(&share_page).await.status(), StatusCode::OK);
+    let jobs = server.list(token).await;
     for id in [newer, id] {
-        for (token, expected) in [
-            (None, StatusCode::UNAUTHORIZED),
-            (Some(other.as_str()), StatusCode::NOT_FOUND),
-            (Some(token.as_str()), StatusCode::OK),
-            (Some(token.as_str()), StatusCode::NOT_FOUND),
+        let path = format!("/api/jobs/{id}");
+        let response = server.send(request("GET", &path, Some(token), "")).await;
+        let listed = jobs.iter().find(|job| job["id"] == id.to_string());
+        assert_eq!(Some(&json_body(response).await), listed);
+        for (method, token, expected) in [
+            ("GET", None, StatusCode::UNAUTHORIZED),
+            ("GET", Some(other), StatusCode::NOT_FOUND),
+            ("DELETE", None, StatusCode::UNAUTHORIZED),
+            ("DELETE", Some(other), StatusCode::NOT_FOUND),
+            ("DELETE", Some(token), StatusCode::OK),
+            ("DELETE", Some(token), StatusCode::NOT_FOUND),
+            ("GET", Some(token), StatusCode::NOT_FOUND),
         ] {
-            let path = format!("/api/jobs/{id}");
-            let response = server.send(request("DELETE", &path, token, "")).await;
+            let token = token.map(String::as_str);
+            let response = server.send(request(method, &path, token, "")).await;
             assert_eq!(response.status(), expected);
         }
     }
@@ -469,7 +445,7 @@ async fn check_jobs(pool: PgPool) {
         server.get(&share_page).await.status(),
         StatusCode::NOT_FOUND
     );
-    assert_eq!(server.list(other, 5).await.len(), 1);
+    assert_eq!(server.list(other).await.len(), 1);
 }
 
 #[tokio::test]
@@ -575,7 +551,7 @@ async fn check_media(pool: PgPool) {
     // A clip has one address, and jobs have no public status.
     for (path, expected) in [
         (format!("/c/{id}/clip.webm"), StatusCode::NOT_FOUND),
-        (format!("/api/jobs/{id}"), StatusCode::METHOD_NOT_ALLOWED),
+        (format!("/api/jobs/{id}"), StatusCode::UNAUTHORIZED),
     ] {
         let response = server.get(&path).await;
         assert_eq!(response.status(), expected);
@@ -858,7 +834,7 @@ async fn check_invites(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(stored, [(auth::digest(token), account)]);
-    assert!(server.list(token, 5).await.is_empty());
+    assert!(server.list(token).await.is_empty());
     assert!(invites::admin(&pool, &["revoke".into(), id.to_string()])
         .await
         .is_err());
@@ -920,7 +896,7 @@ async fn check_devices(pool: PgPool) {
     let clip = add_job(&pool, account).await;
     publish(&pool, clip, b"clip").await;
     for device in &devices {
-        assert_eq!(server.list(device, 5).await[0]["id"], clip.to_string());
+        assert_eq!(server.list(device).await[0]["id"], clip.to_string());
     }
     // With the three from the admin, these were five invites within an hour.
     let limited = invite(first).await;
@@ -957,7 +933,7 @@ async fn check_devices(pool: PgPool) {
     let key = auth::generate_token();
     let redeemed = server.redeem(code(&link), &key).await;
     assert_eq!(redeemed.status(), StatusCode::CREATED);
-    assert_eq!(server.list(&key, 5).await[0]["id"], clip.to_string());
+    assert_eq!(server.list(&key).await[0]["id"], clip.to_string());
 }
 
 #[tokio::test]

@@ -147,7 +147,7 @@ function setupApp() {
     asking = true;
     update();
     try {
-      clips.follow(await requestClip(clip), clip);
+      clips.add({ ...clip, ...(await requestClip(clip)) });
       close();
     } catch (error) {
       if (trimmer.selection) refuse(error);
@@ -225,6 +225,6 @@ function setupApp() {
     { rootMargin: "-240px 0px 0px" },
   ).observe(button);
   update();
-  // Have the list ready before the trimmer opens, which only refreshes it.
+  // Have the list ready before the trimmer opens.
   if (getKey()) clips.load();
 }

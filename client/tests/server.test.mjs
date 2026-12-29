@@ -4,7 +4,6 @@ import { load } from "./load.mjs";
 
 const {
   createDeviceLink,
-  followClips,
   getKey,
   getServer,
   listClips,
@@ -12,9 +11,9 @@ const {
   requestClip,
   redeemInvite,
   validateOrigin,
+  waitForClip,
 } = load("server.js", [
   "createDeviceLink",
-  "followClips",
   "getKey",
   "getServer",
   "listClips",
@@ -22,6 +21,7 @@ const {
   "requestClip",
   "redeemInvite",
   "validateOrigin",
+  "waitForClip",
 ]);
 
 const NO_KEY = /Open an invite link/;
@@ -58,49 +58,40 @@ function reply(request, status, body) {
   request.onload({ status, responseText: JSON.stringify(body) });
 }
 
-/**
- * Follow the clips while the server answers like this. Returns the second of each
- * request with what it asked for, and what the list was told.
- */
-async function follow(answers, id) {
+/** Wait for a clip while the server answers like this, once after each wait. */
+async function clip(...answers) {
   mock.timers.enable({ apis: ["setTimeout"] });
-  const asked = [];
-  const told = [];
-  let second = 0;
-  const refresh = followClips({
-    show: (jobs) => told.push(["show", ...jobs.map(({ id }) => id)]),
-    advance: ([{ progress }]) => told.push(["advance", progress]),
-    fail: ({ message }, final) => told.push([message, final]),
-  });
-  respond = (request) => {
-    const { pathname } = new URL(request.url);
-    asked.push([second, pathname === "/api/jobs" ? "all" : "pending"]);
-    answers.shift()?.(request, refresh);
-  };
-  refresh(id);
-  for (; second < 100; second++) {
-    await flush();
-    mock.timers.tick(1000);
+  const progress = [];
+  const settled = waitForClip("a", (n) => progress.push(n)).then(
+    (job) => ({ job }),
+    ({ message }) => ({ message }),
+  );
+  const delays = [];
+  for (const answer of answers) {
+    respond =
+      answer instanceof Function
+        ? answer
+        : (request) => reply(request, 200, answer);
+    // Find out how long the script waits before it asks again.
+    const asked = requests.length;
+    let delay = 0;
+    while (requests.length === asked && delay < 100) {
+      mock.timers.tick(1000);
+      delay++;
+      await flush();
+    }
+    delays.push(delay);
   }
   mock.timers.reset();
-  return { asked, told };
+  return { ...(await settled), progress, delays };
 }
-
-const lists =
-  (...jobs) =>
-  (request) =>
-    reply(request, 200, { jobs });
-const down = (request) =>
-  request.onload({ status: 502, responseText: "<html>" });
-const running = { id: "a", state: "running" };
-const completed = { id: "a", state: "completed" };
 
 test("requests go to the server of the invite with the key", async () => {
   respond = (request) => reply(request, 200, { jobs: [] });
   await listClips();
   const [{ method, url, headers, data }] = requests;
   assert.equal(method, "GET");
-  assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs?limit=100");
+  assert.equal(url, "https://ytclip.i2n.duckdns.org/api/jobs");
   assert.equal(headers.Authorization, "Bearer secret");
   assert.equal(data, undefined);
 });
@@ -163,120 +154,45 @@ test("clips do not depend on lookups", async () => {
   assert.deepEqual(JSON.parse(requests[0].data), { url: "url" });
 });
 
-test("only unfinished clips are followed, by their progress", async () => {
-  const idle = await follow([lists(completed, { id: "b", state: "failed" })]);
-  assert.deepEqual(idle.asked, [[0, "all"]]);
-
-  const { asked, told } = await follow([
-    lists({ id: "a", state: "queued" }),
-    lists({ id: "a", progress: 1 }),
-    lists({ id: "a", progress: 42 }),
-    // It is gone, and only the whole list tells why.
-    lists(),
-    lists(completed),
-  ]);
-  assert.deepEqual(asked, [
-    [0, "all"],
-    [1, "pending"],
-    [2, "pending"],
-    [3, "pending"],
-    [3, "all"],
-  ]);
-  assert.deepEqual(told, [
-    ["show", "a"],
-    ["advance", 1],
-    ["advance", 42],
-    ["show", "a"],
-  ]);
+test("a clip is followed until it is ready", async () => {
+  const done = { state: "completed", progress: 100 };
+  const result = await clip(
+    { state: "queued", progress: null },
+    { state: "running", progress: 42 },
+    done,
+  );
+  assert.deepEqual(result, { job: done, progress: [42], delays: [1, 1, 1] });
+  assert.equal(requests[0].url, "https://ytclip.i2n.duckdns.org/api/jobs/a");
 });
 
-test("outdated answers and failures are ignored", async () => {
-  for (const outdated of [lists(), down]) {
-    const { asked, told } = await follow([
-      (request, refresh) => {
-        // The server accepts a clip before this answer arrives.
-        refresh("a");
-        assert.equal(requests.at(-1), request);
-        outdated(request);
-      },
-      lists(running),
-      lists(),
-      lists(completed),
-    ]);
-    assert.deepEqual(asked.slice(0, 3), [
-      [0, "all"],
-      [0, "all"],
-      [1, "pending"],
-    ]);
-    assert.deepEqual(told, [
-      ["show", "a"],
-      ["show", "a"],
-    ]);
-  }
+test("failed and deleted clips say so", async () => {
+  const failed = { state: "failed", error: "No longer public" };
+  assert.equal((await clip(failed)).message, "No longer public");
+  const error = "The clip was deleted";
+  const deleted = (request) => reply(request, 404, { error });
+  assert.equal((await clip(deleted)).message, error);
 });
 
-test("failures are retried less and less often for a minute", async () => {
+test("temporary failures are retried less and less often", async () => {
   const offline = (request) => request.onerror();
+  const down = (request) =>
+    request.onload({ status: 502, responseText: "<html>" });
   const busy = (request) => reply(request, 429, { error: "busy" });
-  const recovered = await follow([
-    lists(running),
-    offline,
-    down,
-    busy,
-    lists(running),
-    lists(),
-    lists(completed),
-  ]);
-  assert.deepEqual(
-    recovered.asked.map(([second]) => second),
-    [0, 1, 3, 7, 15, 16, 16],
-  );
-  // More than the progress can have changed.
-  assert.deepEqual(recovered.asked[4], [15, "all"]);
+  const running = { state: "running", progress: 1 };
+  const done = { state: "completed" };
+  const recovered = await clip(offline, down, busy, running, done);
+  assert.deepEqual(recovered.delays, [1, 2, 4, 8, 1]);
+  assert.deepEqual(recovered.job, done);
 
-  const lost = await follow([lists(running), ...Array(9).fill(down)]);
-  const error = "Server error (HTTP 502)";
-  assert.deepEqual(
-    lost.asked.map(([second]) => second),
-    [0, 1, 3, 7, 15, 31, 63].slice(0, 7),
-  );
-  assert.deepEqual(lost.told.slice(-2), [
-    [error, false],
-    [error, true],
-  ]);
+  const lost = await clip(down, down, down, down, down, down);
+  assert.deepEqual(lost.delays, [1, 2, 4, 8, 16, 32]);
+  assert.equal(lost.message, "Server error (HTTP 502)");
 });
 
-test("a new clip does not wait for the next retry", async () => {
-  let again;
-  const { asked, told } = await follow([
-    (request, refresh) => {
-      again = refresh;
-      lists(running)(request);
-    },
-    down,
-    down,
-    (request) => {
-      down(request);
-      setImmediate(() => again("b"));
-    },
-    lists(completed),
-  ]);
-  // The next one would be at 15.
-  assert.deepEqual(asked.at(-1), [8, "all"]);
-  assert.deepEqual(told.at(-1), ["show", "a"]);
-});
-
-test("a refusal ends the wait, also for a clip not listed yet", async () => {
+test("a rejected key ends the wait", async () => {
   const revoked = (request) =>
     reply(request, 401, { error: "invalid API key" });
-  const { asked, told } = await follow([down, revoked], "a");
-  assert.deepEqual(
-    asked.map(([second]) => second),
-    [0, 2],
-  );
-  const [[, retried], [message, final]] = told;
-  assert.deepEqual([retried, final], [false, true]);
-  assert.match(message, NO_KEY);
+  assert.match((await clip(revoked)).message, NO_KEY);
 });
 
 test("an invite registers a new key without sending the old one", async () => {
@@ -360,6 +276,6 @@ test("concurrent invite completions each save a matching server and key", async 
   });
   respond = (request) => reply(request, 200, { jobs: [] });
   await listClips();
-  assert.equal(requests[2].url, "https://first.example/api/jobs?limit=100");
+  assert.equal(requests[2].url, "https://first.example/api/jobs");
   assert.equal(requests[2].headers.Authorization, `Bearer ${firstKey}`);
 });

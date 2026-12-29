@@ -54,9 +54,9 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 ## List of clips
 
 - An arrow at the top of the clipper collapses and expands it. It starts expanded, and stays as the user leaves it until the page loads again.
-- First come the clips being made with their progress, also those from other devices or from before a page load. The badge and notifications are only about clips made since this page loaded. Clips started elsewhere appear when the clipper opens, or at once while others are being made.
-- Then come the failed ones with the reason, until the clipper closes with the list expanded. This is also only about clips made since this page loaded, and so is the glow. Last come the latest finished ones.
+- First come the clips being made with their progress, then the failed ones with the reason, until the clipper closes with the list expanded, then the latest finished ones.
 - When the clipper opens, clips that have finished since the list was last seen glow for a moment. After a page load, none count as new.
+- The list is loaded once with the page. It includes clips that are still being made, also on other devices, but the badge, notifications and reasons of failures are only about clips made since the page loaded. Newer clips from other devices and view counts appear after the next page load.
 - Each finished clip has its title, which opens its page and shows the views as a tooltip, its times, **Copy**, and **Delete**, which asks first.
 
 ## Setup

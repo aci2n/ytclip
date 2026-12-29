@@ -96,22 +96,13 @@ async function request(method, path, data) {
   if (status < 400 && body) return body;
   if (status !== 401) throw serverError(status, body?.error);
   // Forget a rejected key, unless it was replaced in the meantime.
-  const current = getCredentials();
-  if (key === current.key && origin === current.origin) {
-    GM_setValue("credentials", { origin, key: "" });
-  }
+  if (key === getKey()) GM_setValue("credentials", { origin, key: "" });
   throw serverError(status, NO_KEY);
 }
 
 // The latest clips of the account, including those that are not finished.
 async function listClips() {
-  const { jobs } = await request("GET", "/api/jobs?limit=100");
-  return jobs;
-}
-
-// Only the IDs and the progress of the clips that are not finished.
-async function listPending() {
-  const { jobs } = await request("GET", "/api/jobs/pending");
+  const { jobs } = await request("GET", "/api/jobs");
   return jobs;
 }
 
@@ -145,70 +136,24 @@ function requestClip(details) {
   return request("POST", "/api/jobs", details);
 }
 
-// Keeps the clips up to date, with one request at a time, so an answer is never
-// older than the one before. While clips are unfinished, this asks for their
-// progress every second, and for the whole list only when others are.
-//
-// `show` gets the whole list and `advance` the progress. `fail` gets an error, and
-// whether this has given up. Otherwise it tries again, less and less often.
-function followClips({ show, advance, fail }) {
-  // The IDs of the unfinished clips.
-  let pending = new Set();
-  // Whether the whole list is needed since the last request.
-  let asked = false;
-  let running = false;
-  let wake;
-
-  // The answers about progress have no states, and only these clips.
-  const unfinished = ({ state }) => state !== "completed" && state !== "failed";
-
-  async function run() {
-    let whole;
-    let delay;
-    while (asked || pending.size) {
-      if (asked) {
-        whole = true;
-        delay = 1000;
-        asked = false;
-      }
-      try {
-        const jobs = await (whole ? listClips() : listPending());
-        // Something has changed since this was requested.
-        if (asked) continue;
-        const ids = new Set(jobs.filter(unfinished).map(({ id }) => id));
-        if (whole) {
-          pending = ids;
-          show(jobs);
-        } else if (pending.symmetricDifference(ids).size) {
-          whole = true;
-          continue;
-        } else advance(jobs);
-        whole = false;
-        delay = 1000;
-      } catch (error) {
-        if (asked) continue;
-        // What was missed can be more than progress.
-        whole = true;
-        delay *= 2;
-        const refused = error.status < 500 && error.status !== 429;
-        if (refused || delay > 60000) pending.clear();
-        fail(error, !pending.size);
-      }
-      await new Promise((resolve) => {
-        wake = resolve;
-        setTimeout(resolve, delay);
-      });
+// Wait for a clip and return it once it is ready.
+async function waitForClip(id, onProgress) {
+  let delay = 1000;
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    let job;
+    try {
+      job = await request("GET", `/api/jobs/${id}`);
+    } catch (error) {
+      // The server may recover and finish the clip. Give up after a minute.
+      const refused = error.status < 500 && error.status !== 429;
+      delay *= 2;
+      if (refused || delay > 60000) throw error;
+      continue;
     }
-    running = false;
+    delay = 1000;
+    if (job.state === "failed") throw Error(job.error);
+    if (job.state === "completed") return job;
+    if (job.progress != null) onProgress(job.progress);
   }
-
-  // Get the whole list now, for example because this clip was accepted.
-  return function refresh(id) {
-    if (id) pending.add(id);
-    asked = true;
-    wake?.();
-    if (running) return;
-    running = true;
-    run();
-  };
 }

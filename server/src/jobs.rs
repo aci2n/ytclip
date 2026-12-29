@@ -4,7 +4,7 @@ use crate::{
     auth::Caller,
 };
 use axum::{
-    extract::{Path, Query, Request, State},
+    extract::{Path, Request, State},
     http::StatusCode,
     response::IntoResponse,
     Json,
@@ -216,6 +216,19 @@ fn share_url(id: Uuid) -> String {
     format!("/c/{id}")
 }
 
+/// All jobs and clips of an account, which is the first parameter.
+const JOBS: &str = r#"
+    SELECT id, state, progress, error, NULL::bigint AS views,
+           title, url, start_ms, end_ms, created_at
+    FROM jobs
+    WHERE account_id = $1
+    UNION ALL
+    SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
+           title, url, start_ms, end_ms, created_at
+    FROM clips
+    WHERE account_id = $1
+"#;
+
 fn job_json(row: &PgRow) -> serde_json::Value {
     let id: Uuid = row.get("id");
     json!({
@@ -223,81 +236,37 @@ fn job_json(row: &PgRow) -> serde_json::Value {
         "state": row.get::<String, _>("state"),
         "progress": row.get::<Option<f64>, _>("progress"),
         "error": row.get::<Option<String>, _>("error"),
-        "created_at": row.get::<DateTime<Utc>, _>("created_at"),
         "views": row.get::<Option<i64>, _>("views"),
+        "title": row.get::<Option<String>, _>("title"),
+        "url": row.get::<String, _>("url"),
+        "start_ms": row.get::<i64, _>("start_ms"),
+        "end_ms": row.get::<i64, _>("end_ms"),
+        "created_at": row.get::<DateTime<Utc>, _>("created_at"),
         "share_url": share_url(id),
     })
 }
 
-#[derive(Deserialize)]
-pub struct ListOptions {
-    limit: Option<i64>,
-}
-
-/// List the jobs and clips of the caller's account, newest first.
-pub async fn list(
-    State(app): State<App>,
-    caller: Caller,
-    Query(options): Query<ListOptions>,
-) -> ApiResult {
-    let rows = sqlx::query(
-        r#"
-        SELECT id, state, progress, error, NULL::bigint AS views,
-               title, url, start_ms, end_ms, created_at
-        FROM jobs
-        WHERE account_id = $1
-        UNION ALL
-        SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
-               title, url, start_ms, end_ms, created_at
-        FROM clips
-        WHERE account_id = $1
-        ORDER BY created_at DESC, id
-        LIMIT $2
-        "#,
-    )
-    .bind(caller.account)
-    .bind(options.limit.unwrap_or(20).clamp(1, 100))
-    .fetch_all(&app.pool)
-    .await
-    .map_err(internal)?;
-    let jobs: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            let mut job = job_json(row);
-            job["title"] = json!(row.get::<Option<String>, _>("title"));
-            job["url"] = json!(row.get::<String, _>("url"));
-            job["start_ms"] = json!(row.get::<i64, _>("start_ms"));
-            job["end_ms"] = json!(row.get::<i64, _>("end_ms"));
-            job
-        })
-        .collect();
+/// List the latest 100 jobs and clips of the caller's account, newest first.
+pub async fn list(State(app): State<App>, caller: Caller) -> ApiResult {
+    let rows = sqlx::query(&format!("{JOBS} ORDER BY created_at DESC, id LIMIT 100"))
+        .bind(caller.account)
+        .fetch_all(&app.pool)
+        .await
+        .map_err(internal)?;
+    let jobs: Vec<_> = rows.iter().map(job_json).collect();
     Ok(Json(json!({ "jobs": jobs })).into_response())
 }
 
-/// The progress of the unfinished jobs of the caller's account. Clients ask for
-/// this every second, so it leaves everything else to the list.
-pub async fn pending(State(app): State<App>, caller: Caller) -> ApiResult {
-    let rows = sqlx::query(
-        r#"
-        SELECT id, progress
-        FROM jobs
-        WHERE account_id = $1 AND state IN ('queued', 'running')
-        "#,
-    )
-    .bind(caller.account)
-    .fetch_all(&app.pool)
-    .await
-    .map_err(internal)?;
-    let jobs: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            json!({
-                "id": row.get::<Uuid, _>("id"),
-                "progress": row.get::<Option<f64>, _>("progress"),
-            })
-        })
-        .collect();
-    Ok(Json(json!({ "jobs": jobs })).into_response())
+/// One job or clip of the caller's account, to follow its progress.
+pub async fn get(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> ApiResult {
+    let row = sqlx::query(&format!("SELECT * FROM ({JOBS}) AS jobs WHERE id = $2"))
+        .bind(caller.account)
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "The clip was deleted"))?;
+    Ok(Json(job_json(&row)).into_response())
 }
 
 /// Delete a clip, or cancel it: the worker stops when a running job disappears.
