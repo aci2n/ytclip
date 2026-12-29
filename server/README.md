@@ -98,6 +98,7 @@ Jobs are queued, running, completed or failed. Progress is null when unknown, fo
 | `PUBLIC_URL` | required; HTTPS origin, such as `https://clips.example`, or loopback HTTP origin for development. Used in invitations and link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
+| `HEALTHCHECK_URL` | optional secret address of a [Healthchecks.io](https://healthchecks.io) check, without a trailing slash. Each clip reports success, or the reason if it failed because of the server, yt-dlp or YouTube, so that the service sends an email when clips start failing and when they work again. Give the check the longest period, because no reports are normal without clips |
 
 Fixed limits:
 
@@ -134,7 +135,7 @@ The storage limit measures media bytes. Thumbnails and database overhead need ex
 ## Image build and deployment
 
 `make container` builds `localhost/ytclip:latest`; override `IMAGE` and `TAG` as needed.
-It pulls current base images and reinstalls system packages at least once a week. To force that
+It pulls current base images and reinstalls system packages at least once a day. To force that
 after a security update, run `make container PATCH_DATE=$(date +%s)`.
 `make push HOST=i2n@i2nvps` builds the image and transfers it through SSH into the
 remote user's Podman image store. `make deploy HOST=i2n@i2nvps` builds and pushes the image,
@@ -149,15 +150,9 @@ Quadlets, PostgreSQL initialization, Caddy routing, secrets and pyinfra provisio
 are maintained separately in `~/src/i2nfra`; see its `YTCLIP.md`. Application and
 database configuration follow the existing i2nclip separation.
 
-### Wiping the deployed database
+### When YouTube breaks yt-dlp
 
-The migrations were combined into one again when accounts were added, so any database created before that must be wiped once; the server refuses to start with it. After pushing the new image, this deletes all clips, history, accounts and API keys, and starts it with empty tables:
-
-```
-ssh i2n@i2nvps 'systemctl --user stop ytclip && podman exec ytclip-postgres psql -U postgres -d ytclip -c "DROP OWNED BY ytclip" && systemctl --user start ytclip'
-```
-
-Issue new invitations afterwards with `make invite-issue NAME=personal`. The invite code is shown only once.
+Each image has the newest nightly build of yt-dlp from the day it was built, so `make deploy` is the usual fix. If a nightly build is broken itself, pin another version in `Containerfile`.
 
 ## Debugging deployed jobs
 

@@ -2,6 +2,7 @@ use crate::{
     config::Config,
     cookies,
     failure::Failure,
+    health,
     lookup::{Info, Lookups},
     media,
     storage::{self, Clip},
@@ -325,12 +326,18 @@ async fn run_inner(
                 )
                 .await
                 .unwrap_or_else(|_| {
-                    Err(Failure::new("The clip took too long. Try a shorter range"))
+                    Err(Failure {
+                        alert: true,
+                        ..Failure::new("The clip took too long. Try a shorter range")
+                    })
                 });
                 let duration_ms = started.elapsed().as_millis() as u64;
                 match result {
-                    Ok(bytes) => tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed"),
-                    Err(Failure { message, detail }) => {
+                    Ok(bytes) => {
+                        tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
+                        report(&config, None);
+                    }
+                    Err(Failure { message, detail, alert }) => {
                         let published = mark_failed(&pool, job.id, &message)
                             .await
                             .inspect_err(|error| {
@@ -340,6 +347,9 @@ async fn run_inner(
                             tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
                         } else {
                             tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
+                            if alert {
+                                report(&config, Some(message));
+                            }
                         }
                     }
                 }
@@ -356,6 +366,18 @@ async fn run_inner(
             }
         }
     }
+}
+
+/// Report how a job ended, without making the next one wait.
+fn report(config: &Config, problem: Option<String>) {
+    let Some(url) = config.healthcheck_url.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        if let Err(error) = health::report(&url, problem.as_deref()).await {
+            tracing::warn!(%error, "health not reported");
+        }
+    });
 }
 
 // A timed-out or disconnected COMMIT may already have replaced the job with a

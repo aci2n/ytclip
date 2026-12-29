@@ -5,6 +5,7 @@ mod config;
 mod cookies;
 mod downloads;
 mod failure;
+mod health;
 mod invites;
 mod jobs;
 mod lookup;

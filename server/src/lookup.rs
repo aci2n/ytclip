@@ -184,7 +184,12 @@ impl Inner {
         tokio::fs::create_dir_all(&dir).await?;
         let result = tokio::time::timeout(TIMEOUT, self.look_up(url, &dir))
             .await
-            .unwrap_or_else(|_| Err(Failure::new("YouTube took too long to respond. Try again")));
+            .unwrap_or_else(|_| {
+                Err(Failure {
+                    alert: true,
+                    ..Failure::new("YouTube took too long to respond. Try again")
+                })
+            });
         let _ = tokio::fs::remove_dir_all(&dir).await;
         result
     }

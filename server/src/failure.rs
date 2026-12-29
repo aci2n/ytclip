@@ -4,6 +4,9 @@
 pub struct Failure {
     pub message: String,
     pub detail: String,
+    /// Whether the administrator may have to fix something. Otherwise this was
+    /// about the video or the clip.
+    pub alert: bool,
 }
 
 impl Failure {
@@ -11,6 +14,7 @@ impl Failure {
         Self {
             message: message.into(),
             detail: message.into(),
+            alert: false,
         }
     }
 
@@ -18,6 +22,7 @@ impl Failure {
         Self {
             message: "The server could not create this clip. Try again later".into(),
             detail: detail.to_string(),
+            alert: true,
         }
     }
 }

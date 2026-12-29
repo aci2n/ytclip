@@ -86,7 +86,7 @@ pub async fn run(
                 reason = known.or(reason);
                 if !authenticated {
                     remember_diagnostic(&mut diagnostics, &line);
-                } else if let Some(known) = known {
+                } else if let Some((known, _)) = known {
                     // yt-dlp can include cookie contents in diagnostic errors.
                     // Log only known error categories for authenticated runs.
                     remember_diagnostic(&mut diagnostics, known);
@@ -102,8 +102,9 @@ pub async fn run(
                 let mut failure = Failure::internal(format!(
                     "{program} failed ({status}, authenticated={authenticated}): {diagnostics:?}"
                 ));
-                if let Some(reason) = reason {
-                    failure.message = reason.into();
+                if let Some((message, alert)) = reason {
+                    failure.message = message.into();
+                    failure.alert = alert;
                 }
                 return Err(failure);
             }
@@ -122,29 +123,36 @@ pub async fn run(
     }
 }
 
-/// Explain common failures. Users see these fixed messages.
-fn known_reason(line: &str) -> Option<&'static str> {
+/// Explain common failures with a fixed message for users, and tell whether to
+/// alert the administrator.
+fn known_reason(line: &str) -> Option<(&'static str, bool)> {
     let line = line.to_ascii_lowercase();
     let has = |texts: &[&str]| texts.iter().any(|text| line.contains(text));
     Some(if has(&["confirm your age", "age-restricted"]) {
-        "This video is age-restricted and cannot be clipped"
+        ("This video is age-restricted and cannot be clipped", false)
     } else if has(&["sign in to confirm", "cookies are no longer valid"]) {
-        "YouTube is blocking the server. Tell the administrator"
+        (
+            "YouTube is blocking the server. Tell the administrator",
+            true,
+        )
     } else if has(&["requested format is not available"]) {
-        "This video is not available in the required format"
+        ("This video is not available in the required format", true)
     } else if has(&[
         "not available in your country",
         "not made this video available",
     ]) {
-        "This video is not available in the server's country"
+        ("This video is not available in the server's country", false)
     } else if has(&["private video", "video unavailable", "members-only"]) {
-        "This video is private or unavailable"
+        ("This video is private or unavailable", false)
     } else if has(&["http error 429"]) {
-        "YouTube is limiting the server's requests. Try again later"
+        (
+            "YouTube is limiting the server's requests. Try again later",
+            true,
+        )
     } else if has(&["http error 403", "403 forbidden"]) {
-        "YouTube refused the download. Try again later"
+        ("YouTube refused the download. Try again later", true)
     } else if has(&["timed out"]) {
-        "The connection to YouTube timed out. Try again"
+        ("The connection to YouTube timed out. Try again", true)
     } else {
         return None;
     })
@@ -203,7 +211,7 @@ mod tests {
                 Some("This video is age-restricted and cannot be clipped"),
             ),
         ] {
-            assert_eq!(known_reason(line), expected);
+            assert_eq!(known_reason(line).map(|(message, _)| message), expected);
         }
     }
 
@@ -294,6 +302,7 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(failure.message, message);
+            assert!(failure.alert);
             assert!(failure.detail.contains("exit status: 7"));
             assert!(!failure.detail.contains("secret"));
             assert_eq!(failure.detail.contains("private"), !authenticated);
