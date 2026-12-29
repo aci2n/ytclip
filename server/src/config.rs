@@ -29,8 +29,9 @@ pub struct Config {
     pub max_pending_jobs: i64,
     pub storage_bytes: i64,
     pub youtube_cookies: Option<PathBuf>,
-    /// The secret address of a Healthchecks.io check.
-    pub healthcheck_url: Option<String>,
+    /// Secret addresses of Healthchecks.io checks.
+    pub hc_alive_url: Option<String>,
+    pub hc_error_url: Option<String>,
     /// Origin for absolute URLs in link previews.
     pub public_url: String,
 }
@@ -56,7 +57,8 @@ impl Config {
             storage_bytes: 10_000_000_000,
             public_url: public_url(variable("PUBLIC_URL"))?,
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
-            healthcheck_url: variable("HEALTHCHECK_URL"),
+            hc_alive_url: variable("HC_ALIVE_URL"),
+            hc_error_url: variable("HC_ERROR_URL"),
         })
     }
 }

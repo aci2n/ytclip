@@ -98,7 +98,8 @@ Jobs are queued, running, completed or failed. Progress is null when unknown, fo
 | `PUBLIC_URL` | required; HTTPS origin, such as `https://clips.example`, or loopback HTTP origin for development. Used in invitations and link previews |
 | `RUST_LOG` | tracing filter |
 | `YOUTUBE_COOKIES_FILE` | optional YouTube-only Netscape cookie file in a private writable directory; updated after each lookup |
-| `HEALTHCHECK_URL` | optional secret address of a [Healthchecks.io](https://healthchecks.io) check, without a trailing slash. Each clip reports success, or the reason if it failed because of the server, yt-dlp or YouTube, and the server repeats the latest result every hour and starts with success. The service sends an email when clips start failing, when they work again and when the server is down. Give the check a period of one hour |
+| `HC_ALIVE_URL` | optional secret address of a [Healthchecks.io](https://healthchecks.io) check, which gets a report at startup and every hour while the worker and database work. Give it a period of one hour and a grace time of two |
+| `HC_ERROR_URL` | the same for another check, where each clip reports success, or the reason if it failed because of the server, yt-dlp or YouTube. Give it the longest period, 365 days, because no reports are normal without clips |
 
 Fixed limits:
 

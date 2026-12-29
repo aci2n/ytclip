@@ -158,7 +158,8 @@ async fn download(
         .lines()
         .find_map(|line| line.strip_prefix("CLIP_READY "));
     reported.map(Into::into).ok_or_else(|| {
-        Failure::new("The video must be public, not live, and contain the requested range")
+        // yt-dlp may also have failed to find that out.
+        Failure::alert("The video must be public, not live, and contain the requested range")
     })
 }
 
@@ -306,12 +307,9 @@ async fn run_inner(
         tokio::fs::remove_dir_all(&base).await?;
     }
     tokio::fs::create_dir_all(&base).await?;
-    let (health, latest) = watch::channel(None);
-    if let Some(url) = config.healthcheck_url.clone() {
-        tokio::spawn(health::run(url, latest, Duration::from_secs(3600)));
-    }
     let mut tasks = tokio::task::JoinSet::new();
     let mut check = tokio::time::interval(Duration::from_secs(10));
+    let mut alive = tokio::time::interval(Duration::from_secs(3600));
     loop {
         while tasks.len() < config.active_downloads {
             let Some(job) = next_job(&pool).await? else {
@@ -321,7 +319,6 @@ async fn run_inner(
             let downloader = downloader.clone();
             let config = config.clone();
             let lookups = lookups.clone();
-            let health = health.clone();
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
                 let started = std::time::Instant::now();
@@ -331,16 +328,13 @@ async fn run_inner(
                 )
                 .await
                 .unwrap_or_else(|_| {
-                    Err(Failure {
-                        alert: true,
-                        ..Failure::new("The clip took too long. Try a shorter range")
-                    })
+                    Err(Failure::alert("The clip took too long. Try a shorter range"))
                 });
                 let duration_ms = started.elapsed().as_millis() as u64;
                 match result {
                     Ok(bytes) => {
                         tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
-                        health.send_replace(None);
+                        health::report(&config.hc_error_url, None);
                     }
                     Err(Failure { message, detail, alert }) => {
                         let published = mark_failed(&pool, job.id, &message)
@@ -353,7 +347,7 @@ async fn run_inner(
                         } else {
                             tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
                             if alert {
-                                health.send_replace(Some(message));
+                                health::report(&config.hc_error_url, Some(message));
                             }
                         }
                     }
@@ -368,6 +362,10 @@ async fn run_inner(
             // Stop if the connection that holds the lock is gone.
             _ = check.tick() => {
                 sqlx::query("SELECT 1").execute(&mut *lock).await?;
+            }
+            _ = alive.tick() => {
+                sqlx::query("SELECT 1").execute(&mut *lock).await?;
+                health::report(&config.hc_alive_url, None);
             }
         }
     }

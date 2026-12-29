@@ -18,6 +18,14 @@ impl Failure {
         }
     }
 
+    /// A failure that the administrator may have to fix.
+    pub fn alert(message: &str) -> Self {
+        Self {
+            alert: true,
+            ..Self::new(message)
+        }
+    }
+
     pub fn internal(detail: impl ToString) -> Self {
         Self {
             message: "The server could not create this clip. Try again later".into(),

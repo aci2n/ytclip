@@ -135,6 +135,11 @@ fn known_reason(line: &str) -> Option<(&'static str, bool)> {
             "YouTube is blocking the server. Tell the administrator",
             true,
         )
+    } else if has(&["http error 429", "rate-limited by youtube"]) {
+        (
+            "YouTube is limiting the server's requests. Try again later",
+            true,
+        )
     } else if has(&["requested format is not available"]) {
         ("This video is not available in the required format", true)
     } else if has(&[
@@ -144,11 +149,6 @@ fn known_reason(line: &str) -> Option<(&'static str, bool)> {
         ("This video is not available in the server's country", false)
     } else if has(&["private video", "video unavailable", "members-only"]) {
         ("This video is private or unavailable", false)
-    } else if has(&["http error 429"]) {
-        (
-            "YouTube is limiting the server's requests. Try again later",
-            true,
-        )
     } else if has(&["http error 403", "403 forbidden"]) {
         ("YouTube refused the download. Try again later", true)
     } else if has(&["timed out"]) {
@@ -205,6 +205,10 @@ mod tests {
             (
                 "ERROR: Sign in to confirm you're not a bot, cookie private",
                 Some("YouTube is blocking the server. Tell the administrator"),
+            ),
+            (
+                "ERROR: Video unavailable. The current session has been rate-limited by YouTube",
+                Some("YouTube is limiting the server's requests. Try again later"),
             ),
             (
                 "ERROR: Sign in to confirm your age",
