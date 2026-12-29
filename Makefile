@@ -43,6 +43,8 @@ push: SHELL := /bin/bash
 push: .SHELLFLAGS := -e -o pipefail -c
 push: container
 	podman save $(IMAGE):$(TAG) | ssh $(SSH_OPTS) $(HOST) podman load
+deploy: push
+	ssh $(SSH_OPTS) $(HOST) systemctl --user restart ytclip
 test-db:
 	sh server/test-db.sh
 
