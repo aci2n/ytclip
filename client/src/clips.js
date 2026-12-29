@@ -15,7 +15,16 @@ function createClips() {
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
-  const finished = element("div");
+  // The stylesheet only shows some of them at first, and the button if there are
+  // more.
+  const finished = element("div", { id: "ytclip-finished" });
+  const more = action(
+    {
+      id: "ytclip-more",
+      onclick: () => finished.classList.add("ytclip-all"),
+    },
+    "Show more",
+  );
   // Why the clips could not be loaded.
   const problem = element("div", { id: "ytclip-problem" });
   // The stylesheet hides this while there is anything else.
@@ -36,6 +45,7 @@ function createClips() {
     failed,
     problem,
     finished,
+    more,
     empty,
   );
 

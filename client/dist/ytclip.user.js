@@ -368,6 +368,9 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
+  #ytclip-finished:not(.ytclip-all) > :nth-child(n + 11),
+  #ytclip-finished.ytclip-all + #ytclip-more,
+  #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
   #ytclip-refusal:empty {
     display: none;
   }
@@ -463,7 +466,8 @@ const STYLES = `
   }
 
   #ytclip-list[open]::details-content {
-    max-height: min(200px, var(--space, 100vh) - 48px);
+    /* Half a row tells that there are more. */
+    max-height: min(153px, var(--space, 100vh) - 48px);
     margin: 8px -10px 0 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1092,7 +1096,16 @@ function createClips() {
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
-  const finished = element("div");
+  // The stylesheet only shows some of them at first, and the button if there are
+  // more.
+  const finished = element("div", { id: "ytclip-finished" });
+  const more = action(
+    {
+      id: "ytclip-more",
+      onclick: () => finished.classList.add("ytclip-all"),
+    },
+    "Show more",
+  );
   // Why the clips could not be loaded.
   const problem = element("div", { id: "ytclip-problem" });
   // The stylesheet hides this while there is anything else.
@@ -1113,6 +1126,7 @@ function createClips() {
     failed,
     problem,
     finished,
+    more,
     empty,
   );
 

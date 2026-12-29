@@ -29,6 +29,9 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
+  #ytclip-finished:not(.ytclip-all) > :nth-child(n + 11),
+  #ytclip-finished.ytclip-all + #ytclip-more,
+  #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
   #ytclip-refusal:empty {
     display: none;
   }
@@ -124,7 +127,8 @@ const STYLES = `
   }
 
   #ytclip-list[open]::details-content {
-    max-height: min(200px, var(--space, 100vh) - 48px);
+    /* Half a row tells that there are more. */
+    max-height: min(153px, var(--space, 100vh) - 48px);
     margin: 8px -10px 0 0;
     overflow-y: auto;
     overscroll-behavior: contain;

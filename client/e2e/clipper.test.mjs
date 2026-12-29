@@ -205,7 +205,7 @@ const lists = (...expected) =>
   becomes(
     () =>
       firefox.run(() =>
-        [...document.querySelectorAll("#ytclip-list > [id], .ytclip-clip")]
+        [...document.querySelectorAll("#ytclip-problem, .ytclip-clip, #ytclip-empty")]
           .filter((row) => row.checkVisibility())
           .map((row) => {
             const progress = row.querySelector("progress");
@@ -846,7 +846,7 @@ test("the list has the latest clips and what to do with them", async () => {
   assert.deepEqual(link, { href: `${origin}/c/a`, title: "Boats (1 view)" });
   // Screen readers tell the buttons apart.
   const descriptions = await firefox.run(() =>
-    [...document.querySelectorAll("#ytclip-list button")].map(
+    [...document.querySelectorAll(".ytclip-clip button")].map(
       ({ ariaDescription }) => ariaDescription,
     ),
   );
@@ -908,6 +908,28 @@ test("the list is loaded once, before the trimmer opens", async (t) => {
   await lists("Boats0:00–0:09CopyDelete");
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(requests.filter(({ method }) => method === "GET").length, 0);
+});
+
+test("the list shows ten finished clips until asked for more", async () => {
+  jobs = Array.from({ length: 12 }, (_, index) => ({
+    id: `clip${index}`,
+    share_url: `/c/clip${index}`,
+    state: "completed",
+    title: `Clip ${index}`,
+    views: 0,
+    start_ms: 0,
+    end_ms: 9000,
+  }));
+  const rows = jobs.map(({ title }) => `${title}0:00–0:09CopyDelete`);
+  const more = () => document.querySelector("#ytclip-more").checkVisibility();
+  await clickButton();
+  await lists(...rows.slice(0, 10));
+  await firefox.run(() =>
+    document.querySelector("#ytclip-more").scrollIntoView(),
+  );
+  await click("Show more");
+  await lists(...rows);
+  assert.equal(await firefox.run(more), false);
 });
 
 test("a list that failed to load is requested again", async () => {
