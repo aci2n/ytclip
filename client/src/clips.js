@@ -12,6 +12,20 @@ function createClips() {
   // Whether the list was requested, which is only done once.
   let loaded = false;
 
+  // Load the image of a clip once its row is in view, before it is needed.
+  const images = new IntersectionObserver((changes) => {
+    for (const { isIntersecting, target } of changes) {
+      if (!isIntersecting) continue;
+      images.unobserve(target);
+      const { clip, image } = target;
+      // Without one, the list still works.
+      loadImage(clip).then(
+        (src) => (image.src = src),
+        () => {},
+      );
+    }
+  });
+
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
@@ -150,7 +164,10 @@ function createClips() {
       },
       "Delete",
     );
-    const row = describe(clip, link, copy, remove);
+    const image = element("img", { alt: "" });
+    const row = describe(clip, link, copy, remove, image);
+    Object.assign(row, { clip, image });
+    images.observe(row);
     return row;
   }
 

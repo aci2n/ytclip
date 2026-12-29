@@ -121,6 +121,26 @@ function shareLink({ share_url }) {
   return getServer() + share_url;
 }
 
+// The first frame of a clip, as an address for this page only. With the server's
+// own address, YouTube's content security policy would report the clip to Google.
+function loadImage({ share_url }) {
+  return new Promise((resolve, reject) => {
+    GM_xmlhttpRequest({
+      method: "GET",
+      url: `${getServer()}${share_url}/image.jpg`,
+      responseType: "blob",
+      anonymous: true,
+      timeout: 15000,
+      onload({ status, response }) {
+        if (status === 200) resolve(URL.createObjectURL(response));
+        else reject(serverError(status));
+      },
+      onerror: reject,
+      ontimeout: reject,
+    });
+  });
+}
+
 // Let the server look a video up before it is clipped, which saves time. Clips
 // work without this, so the only failure that matters is a rejected key.
 async function prepareClip(url) {

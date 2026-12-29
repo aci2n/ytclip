@@ -66,7 +66,8 @@ const STYLES = `
     width: auto;
     margin: 0;
     padding: 0 16px 16px;
-    overflow: clip;
+    /* The image of a clip is beside it. */
+    overflow: visible;
     border: 0;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
@@ -112,6 +113,11 @@ const STYLES = `
     margin: 0 -16px 10px;
     color: #aaa;
     cursor: pointer;
+  }
+
+  /* At the top of the clipper, which has round corners. */
+  #ytclip-list:not([open]) summary {
+    border-radius: 20px 20px 0 0;
   }
 
   #ytclip-list summary:hover {
@@ -177,6 +183,21 @@ const STYLES = `
     text-decoration: underline;
   }
 
+  /* Beside the list, whose scrolling part does not cut it off. */
+  .ytclip-clip img {
+    position: absolute;
+    right: calc(100% + 8px);
+    bottom: 0;
+    display: none;
+    max-width: 320px;
+    max-height: 320px;
+    border-radius: 12px;
+  }
+
+  .ytclip-clip a:hover ~ img[src] {
+    display: block;
+  }
+
   .ytclip-clip span {
     color: #aaa;
     white-space: nowrap;
@@ -209,6 +230,11 @@ const STYLES = `
   /* "Copied" is wider than "Copy". */
   .ytclip-clip button {
     min-width: 66px;
+  }
+
+  /* Its text is in line with the titles. */
+  #ytclip-more {
+    margin-left: -10px;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */

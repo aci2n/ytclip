@@ -23,6 +23,8 @@ let requests;
 // What the server answers: its jobs, or an error instead of accepting a clip.
 let jobs;
 let refusal;
+// The images that were requested.
+let images;
 // Whether it fails to list them.
 let down;
 
@@ -66,6 +68,14 @@ storage.credentials.key = "${savedKey}";`);
   if (url === "/ytclip.user.js") {
     response.setHeader("content-type", "text/javascript");
     return response.end(script);
+  }
+  if (url.endsWith("/image.jpg")) {
+    images.push(url);
+    if (url.includes("missing")) return response.writeHead(404).end();
+    response.setHeader("content-type", "image/svg+xml");
+    return response.end(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"/>',
+    );
   }
   if (!url.startsWith("/api/")) return response.writeHead(404).end();
   let body = "";
@@ -123,6 +133,7 @@ beforeEach(async () => {
   requests = [];
   jobs = [];
   refusal = "";
+  images = [];
   down = false;
   firefox.answer(undefined);
   await open("/watch?v=abcdefghijk");
@@ -930,6 +941,36 @@ test("the list shows ten finished clips until asked for more", async () => {
   await click("Show more");
   await lists(...rows);
   assert.equal(await firefox.run(more), false);
+});
+
+test("the image of a clip is beside the clipper on hover", async () => {
+  const clip = { state: "completed", title: "Boats", views: 0 };
+  const times = { start_ms: 0, end_ms: 9000 };
+  jobs = ["a", "missing"].map((id) => ({
+    ...clip,
+    ...times,
+    id,
+    share_url: `/c/${id}`,
+  }));
+  await clickButton();
+  const loaded = () => document.querySelector(".ytclip-clip img[src]");
+  await firefox.wait(loaded);
+  assert.deepEqual(images.sort(), ["/c/a/image.jpg", "/c/missing/image.jpg"]);
+  const visible = () => {
+    const trimmer = document.querySelector("#ytclip-trimmer");
+    const { left } = trimmer.getBoundingClientRect();
+    return [...document.querySelectorAll(".ytclip-clip img")]
+      .filter((image) => image.checkVisibility())
+      .map((image) => {
+        const { right, width, height } = image.getBoundingClientRect();
+        return [image.src.split(":")[0], left - right, width, height];
+      });
+  };
+  assert.deepEqual(await firefox.run(visible), []);
+  await firefox.hover(await find('.ytclip-clip a[href$="/a"]'));
+  await becomes(() => firefox.run(visible), [["blob", 8, 320, 180]]);
+  await firefox.hover(await find('.ytclip-clip a[href$="/missing"]'));
+  await becomes(() => firefox.run(visible), []);
 });
 
 test("a list that failed to load is requested again", async () => {

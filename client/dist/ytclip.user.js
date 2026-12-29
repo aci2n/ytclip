@@ -220,6 +220,26 @@ function shareLink({ share_url }) {
   return getServer() + share_url;
 }
 
+// The first frame of a clip, as an address for this page only. With the server's
+// own address, YouTube's content security policy would report the clip to Google.
+function loadImage({ share_url }) {
+  return new Promise((resolve, reject) => {
+    GM_xmlhttpRequest({
+      method: "GET",
+      url: `${getServer()}${share_url}/image.jpg`,
+      responseType: "blob",
+      anonymous: true,
+      timeout: 15000,
+      onload({ status, response }) {
+        if (status === 200) resolve(URL.createObjectURL(response));
+        else reject(serverError(status));
+      },
+      onerror: reject,
+      ontimeout: reject,
+    });
+  });
+}
+
 // Let the server look a video up before it is clipped, which saves time. Clips
 // work without this, so the only failure that matters is a rejected key.
 async function prepareClip(url) {
@@ -405,7 +425,8 @@ const STYLES = `
     width: auto;
     margin: 0;
     padding: 0 16px 16px;
-    overflow: clip;
+    /* The image of a clip is beside it. */
+    overflow: visible;
     border: 0;
     border-radius: 20px;
     background: rgb(28 28 28 / 90%);
@@ -451,6 +472,11 @@ const STYLES = `
     margin: 0 -16px 10px;
     color: #aaa;
     cursor: pointer;
+  }
+
+  /* At the top of the clipper, which has round corners. */
+  #ytclip-list:not([open]) summary {
+    border-radius: 20px 20px 0 0;
   }
 
   #ytclip-list summary:hover {
@@ -516,6 +542,21 @@ const STYLES = `
     text-decoration: underline;
   }
 
+  /* Beside the list, whose scrolling part does not cut it off. */
+  .ytclip-clip img {
+    position: absolute;
+    right: calc(100% + 8px);
+    bottom: 0;
+    display: none;
+    max-width: 320px;
+    max-height: 320px;
+    border-radius: 12px;
+  }
+
+  .ytclip-clip a:hover ~ img[src] {
+    display: block;
+  }
+
   .ytclip-clip span {
     color: #aaa;
     white-space: nowrap;
@@ -548,6 +589,11 @@ const STYLES = `
   /* "Copied" is wider than "Copy". */
   .ytclip-clip button {
     min-width: 66px;
+  }
+
+  /* Its text is in line with the titles. */
+  #ytclip-more {
+    margin-left: -10px;
   }
 
   /* The handles are outside of the selection, so leave space at both ends. */
@@ -1093,6 +1139,20 @@ function createClips() {
   // Whether the list was requested, which is only done once.
   let loaded = false;
 
+  // Load the image of a clip once its row is in view, before it is needed.
+  const images = new IntersectionObserver((changes) => {
+    for (const { isIntersecting, target } of changes) {
+      if (!isIntersecting) continue;
+      images.unobserve(target);
+      const { clip, image } = target;
+      // Without one, the list still works.
+      loadImage(clip).then(
+        (src) => (image.src = src),
+        () => {},
+      );
+    }
+  });
+
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
@@ -1231,7 +1291,10 @@ function createClips() {
       },
       "Delete",
     );
-    const row = describe(clip, link, copy, remove);
+    const image = element("img", { alt: "" });
+    const row = describe(clip, link, copy, remove, image);
+    Object.assign(row, { clip, image });
+    images.observe(row);
     return row;
   }
 
