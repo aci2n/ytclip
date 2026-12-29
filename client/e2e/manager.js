@@ -13,6 +13,7 @@ const GM_notification = ({ title, text, onclick }) => {
   notified.push([title, text]);
   notificationClicks.push(onclick);
 };
+const GM_info = { script: { version: "1.2.3" } };
 const GM_openInTab = (url) => opened.push(url);
 async function GM_xmlhttpRequest({ url, method, headers, data, onload, onerror }) {
   try {

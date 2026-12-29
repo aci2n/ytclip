@@ -79,6 +79,28 @@ function videoTitle() {
   return document.title.replace(/^\(\d+\+?\) /, "").replace(/ - YouTube$/, "");
 }
 
+// What this file finds on the page, to fix it when YouTube changes something that
+// others do not see.
+function describePage() {
+  const name = ({ localName, id, classList }) =>
+    [localName, id && `#${id}`, ...[...classList].map((c) => `.${c}`)].join("");
+  const video = findVideo();
+  const path = [];
+  for (let node = video; node; node = node.parentElement) path.push(name(node));
+  const controls = [...document.querySelectorAll(`.${BUTTON_CLASS}`)].map(
+    ({ parentElement }) => name(parentElement),
+  );
+  const count = (selector) =>
+    `${selector}: ${document.querySelectorAll(selector).length}`;
+  return [
+    `Page: ${currentPage()}`,
+    `Ad: ${adPlaying()}`,
+    ...[WATCH_PLAYER, SHORTS_PLAYER, ...BUTTON_GROUPS].map(count),
+    `Buttons in: ${[...new Set(controls)].join(", ")}`,
+    `Video in: ${path.join(" < ")}`,
+  ].join("\n");
+}
+
 // The place for a button in the watch player's control bar, if it is visible.
 function findControls() {
   if (!currentPage().startsWith("watch:")) return null;
@@ -1548,6 +1570,17 @@ function setupApp() {
     }
   }
 
+  function copyDiagnostics() {
+    const { version } = GM_info.script;
+    GM_setClipboard(
+      `ytclip ${version}\n${navigator.userAgent}\n${describePage()}`,
+    );
+    GM_notification({
+      title: "Diagnostics copied",
+      text: "Send them to whoever maintains ytclip. They include the address of this video, but not your key.",
+    });
+  }
+
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
     // Holding Escape in a time field only ends typing there.
@@ -1583,6 +1616,7 @@ function setupApp() {
   }
 
   GM_registerMenuCommand("Add a device", addDevice);
+  GM_registerMenuCommand("Copy diagnostics", copyDiagnostics);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
   // Capture them, because the page can stop them on their way up.

@@ -174,6 +174,17 @@ function setupApp() {
     }
   }
 
+  function copyDiagnostics() {
+    const { version } = GM_info.script;
+    GM_setClipboard(
+      `ytclip ${version}\n${navigator.userAgent}\n${describePage()}`,
+    );
+    GM_notification({
+      title: "Diagnostics copied",
+      text: "Send them to whoever maintains ytclip. They include the address of this video, but not your key.",
+    });
+  }
+
   // Like YouTube's own shortcuts, these work everywhere except while typing.
   function shortcut(event) {
     // Holding Escape in a time field only ends typing there.
@@ -209,6 +220,7 @@ function setupApp() {
   }
 
   GM_registerMenuCommand("Add a device", addDevice);
+  GM_registerMenuCommand("Copy diagnostics", copyDiagnostics);
   document.head.append(element("style", { textContent: STYLES }));
   document.addEventListener("keydown", shortcut);
   // Capture them, because the page can stop them on their way up.

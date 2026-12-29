@@ -66,4 +66,6 @@ The [functional specification](SPEC.md) describes how the clipper behaves. These
 
 ## Debugging
 
+YouTube tries new layouts on some users. If the scissors are in the corner or an ad confuses the clipper, ask for the text of **Copy diagnostics** in the userscript manager's menu, and adapt `youtube.js`.
+
 To debug Firefox requests, open `about:debugging`, select This Firefox, inspect the userscript manager, and check its Network and Console panels. Server diagnostics are described in the [server guide](../server/README.md).

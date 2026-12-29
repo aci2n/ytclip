@@ -50,6 +50,28 @@ function videoTitle() {
   return document.title.replace(/^\(\d+\+?\) /, "").replace(/ - YouTube$/, "");
 }
 
+// What this file finds on the page, to fix it when YouTube changes something that
+// others do not see.
+function describePage() {
+  const name = ({ localName, id, classList }) =>
+    [localName, id && `#${id}`, ...[...classList].map((c) => `.${c}`)].join("");
+  const video = findVideo();
+  const path = [];
+  for (let node = video; node; node = node.parentElement) path.push(name(node));
+  const controls = [...document.querySelectorAll(`.${BUTTON_CLASS}`)].map(
+    ({ parentElement }) => name(parentElement),
+  );
+  const count = (selector) =>
+    `${selector}: ${document.querySelectorAll(selector).length}`;
+  return [
+    `Page: ${currentPage()}`,
+    `Ad: ${adPlaying()}`,
+    ...[WATCH_PLAYER, SHORTS_PLAYER, ...BUTTON_GROUPS].map(count),
+    `Buttons in: ${[...new Set(controls)].join(", ")}`,
+    `Video in: ${path.join(" < ")}`,
+  ].join("\n");
+}
+
 // The place for a button in the watch player's control bar, if it is visible.
 function findControls() {
   if (!currentPage().startsWith("watch:")) return null;
