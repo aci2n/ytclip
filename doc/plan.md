@@ -67,7 +67,7 @@ What can be seen today:
 
 - [x] **Failures first:** add `ytclip status`, and `make status` to run it on the server. It shows, for the last 24 hours and 7 days, the failures grouped by message with the latest time, and the most recent failed jobs with ID, account, video and time. IDs lead to the details in the logs.
 - [x] Also show there the queue, the age of the oldest waiting job, and the stored total against the limit.
-- [x] Log one line per finished job with its ID, duration and size, and one when YouTube logs the session out. Add the job ID to lookup failures where a job caused them. Never log cookies, signed addresses, titles or keys.
+- [x] Log one line per finished job with its ID, duration and size, and one when YouTube logs the session out. Add the job ID to lookup failures where a job caused them. Keep bounded, URL-redacted stderr for unauthenticated media runs and safe categories for authenticated runs. Never log cookies, signed addresses or keys.
 - [ ] Then decide with the user, from real use, whether to go further: a success rate, which needs outcomes that outlive deleted jobs and evicted clips, or a notification when several clips fail in a row.
 
 No metrics server or dashboards: too much for one instance.

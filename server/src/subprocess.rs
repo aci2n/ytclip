@@ -1,5 +1,5 @@
 use crate::failure::Failure;
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -28,8 +28,8 @@ impl Drop for Group {
 }
 
 /// Run a media program in `dir` and return its standard output. Fail if the
-/// directory grows beyond four times `limit` bytes. Use safe categories for
-/// stderr, which can contain titles, signed addresses and session credentials.
+/// directory grows beyond four times `limit` bytes. For `authenticated` runs, which
+/// handle a YouTube session, failures omit the details.
 pub async fn run(
     program: &str,
     args: &[String],
@@ -55,6 +55,7 @@ pub async fn run(
     let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
     let (mut stdout_open, mut stderr_open) = (true, true);
     let mut output = String::new();
+    let mut diagnostics = VecDeque::new();
     let mut reason = None;
     let mut watchdog = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -81,7 +82,17 @@ pub async fn run(
                         continue;
                     }
                 }
-                reason = known_reason(&line).or(reason);
+                let known = known_reason(&line);
+                reason = known.or(reason);
+                if !authenticated {
+                    remember_diagnostic(&mut diagnostics, &line);
+                } else if let Some(known) = known {
+                    // yt-dlp can include cookie contents in diagnostic errors.
+                    // Log only known error categories for authenticated runs.
+                    remember_diagnostic(&mut diagnostics, known);
+                } else if line.starts_with("ERROR:") {
+                    remember_diagnostic(&mut diagnostics, "yt-dlp error (details omitted)");
+                }
             }
             status = child.wait(), if !stdout_open && !stderr_open => {
                 let status = status?;
@@ -89,8 +100,7 @@ pub async fn run(
                     return Ok(output);
                 }
                 let mut failure = Failure::internal(format!(
-                    "{program} failed ({status}, authenticated={authenticated}): {}",
-                    reason.unwrap_or("unclassified media error")
+                    "{program} failed ({status}, authenticated={authenticated}): {diagnostics:?}"
                 ));
                 if let Some(reason) = reason {
                     failure.message = reason.into();
@@ -140,6 +150,30 @@ fn known_reason(line: &str) -> Option<&'static str> {
     })
 }
 
+// Keep a small diagnostic tail for operator logs. Ignore FFmpeg progress records
+// and redact URL tokens, which can contain signed media URLs or credentials.
+fn remember_diagnostic(tail: &mut VecDeque<String>, line: &str) {
+    if line.is_empty()
+        || line.split_once('=').is_some_and(|(key, _)| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+    {
+        return;
+    }
+    let redacted = line
+        .split_whitespace()
+        .map(|word| if word.contains("://") { "[URL]" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if tail.len() == 16 {
+        tail.pop_front();
+    }
+    tail.push_back(redacted.chars().take(512).collect());
+}
+
 // FFmpeg's machine-readable progress reports output time in microseconds.
 fn ffmpeg_progress(line: &str, seconds: f64) -> Option<f64> {
     let micros = line.strip_prefix("out_time_us=")?.parse::<i64>().ok()?;
@@ -171,6 +205,23 @@ mod tests {
         ] {
             assert_eq!(known_reason(line), expected);
         }
+    }
+
+    #[test]
+    fn diagnostic_tail_is_bounded_and_redacts_urls() {
+        let mut tail = VecDeque::new();
+        for _ in 0..20 {
+            remember_diagnostic(&mut tail, "old warning");
+        }
+        remember_diagnostic(&mut tail, "out_time_us=1234");
+        remember_diagnostic(
+            &mut tail,
+            "ERROR: HTTP 403 https://example.test/signed-token",
+        );
+        assert_eq!(tail.len(), 16);
+        assert_eq!(tail.back().unwrap(), "ERROR: HTTP 403 [URL]");
+        remember_diagnostic(&mut tail, &"x".repeat(1000));
+        assert_eq!(tail.back().unwrap().len(), 512);
     }
 
     #[test]
@@ -213,7 +264,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failures_explain_known_reasons_and_hide_sensitive_text() {
+    async fn failures_explain_known_reasons_and_hide_details() {
         let dir = temporary_directory();
         for (error, message, authenticated) in [
             (
@@ -245,7 +296,7 @@ mod tests {
             assert_eq!(failure.message, message);
             assert!(failure.detail.contains("exit status: 7"));
             assert!(!failure.detail.contains("secret"));
-            assert!(!failure.detail.contains("private"));
+            assert_eq!(failure.detail.contains("private"), !authenticated);
         }
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

@@ -84,7 +84,7 @@ Everything under `/c` and the `/invite` guide are public. All endpoints under `/
 
 Media and images use private one-day caching, so a deleted clip can remain in a browser that played it. Pages and API responses use no-store. Downloads are named after the video title.
 
-Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or failed clips and for media that is not ready, or deleting another account's job; `413` for large request bodies; `429` for creation quota/capacity limits or full download slots; `503` for the page of an unfinished clip, or when 64 requests are already being handled. Quota messages name the limit that was reached. Quota, capacity and pending-clip responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; safe diagnostic details appear in the logs.
+Errors: `400` for invalid ranges/source input; `401` for missing, invalid or revoked creation keys; `404` for missing or failed clips and for media that is not ready, or deleting another account's job; `413` for large request bodies; `429` for creation quota/capacity limits or full download slots; `503` for the page of an unfinished clip, or when 64 requests are already being handled. Quota messages name the limit that was reached. Quota, capacity and pending-clip responses include `Retry-After`. Retrying can still fail until a rolling quota window clears. Failed jobs report a fixed, readable message; diagnostic details appear in the logs.
 
 Jobs are queued, running, completed or failed. Progress is null when unknown, for example during a lookup. Lookup results stay in memory for an hour, at most 20 videos; a video made private can still be clipped from an earlier result within that hour.
 
@@ -162,7 +162,7 @@ Issue new invitations afterwards with `make invite-issue NAME=personal`. The inv
 
 Run `make status` (or `make run RUN_ARGS=status` against a development database) to see the queue, its oldest waiting job, stored bytes against the limit, failures grouped by message over 24 hours and seven days, and the 20 most recent failed jobs within seven days. Use job IDs to find details in the service logs. Deleted jobs and expired failures are absent.
 
-Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Log entries include processing duration in milliseconds, published bytes, and subprocess exit status. Job-triggered lookup failures carry a job ID. Collect these diagnostics after updating the server image and reproducing the error.
+Run `make dump-logs` (optionally `HOST=i2n@i2nvps LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Log entries include processing duration in milliseconds, published bytes, and subprocess exit status. Job-triggered lookup failures carry a job ID. Failed unauthenticated media runs include up to 16 lines of stderr with URL tokens redacted. Authenticated runs report only safe error categories. Collect these diagnostics after updating the server image and reproducing the error.
 
 ## Optional YouTube session
 
