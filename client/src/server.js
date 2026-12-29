@@ -13,19 +13,15 @@ function getServer() {
   return getCredentials().origin;
 }
 
-function validateOrigin(value) {
-  const { protocol, hostname, origin, href } = new URL(value.trim());
+// Keys must not travel unencrypted, except to a server on this device.
+function requireSecure(origin) {
+  const { hostname, protocol } = new URL(origin);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
-  const secure = protocol === "https:" || (protocol === "http:" && loopback);
-  if (!secure || href !== `${origin}/`) {
-    throw Error("Use an HTTPS origin, or HTTP on loopback");
-  }
-  return origin;
+  if (protocol !== "https:" && !loopback) throw Error("This server needs HTTPS");
 }
 
 // The key for an invite, saved before the server knows it. If its answer gets
-// lost, activating the invite again sends the same key, even after a reload. It
-// stays saved, so that opening a used invite again does no harm.
+// lost, activating the invite again sends the same key, even after a reload.
 function inviteKey(origin, code) {
   const pending = GM_getValue("invite", null);
   if (pending?.origin === origin && pending.code === code) return pending.key;
@@ -70,7 +66,7 @@ function send({ headers, data, ...details }) {
 // Register a new key with an invite, without sending the existing one. Replace
 // that only after the server has accepted the new one.
 async function redeemInvite(origin, code) {
-  origin = validateOrigin(origin);
+  requireSecure(origin);
   const key = inviteKey(origin, code);
   const { status, body } = await send({
     method: "POST",

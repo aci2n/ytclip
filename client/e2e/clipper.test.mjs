@@ -54,7 +54,8 @@ const server = createServer(async (request, response) => {
       body: JSON.parse(body),
     });
     if (inviteRefusal) {
-      return response.writeHead(503).end(JSON.stringify({ error: inviteRefusal }));
+      const { status, error } = inviteRefusal;
+      return response.writeHead(status).end(JSON.stringify({ error }));
     }
     return response.writeHead(201).end("{}");
   }
@@ -1219,48 +1220,73 @@ test("a refused clip stays selected with the reason", async () => {
   await lists(`${clip} 42%`, clip + reason);
 });
 
-test("the invite guide detects installation and activates only on a real click", async () => {
-  const redeemed = () => requests.filter(({ url }) => url === "/api/invites/redeem");
+test("the invite page shows what to do next, and activates on a real click", async () => {
+  const redeemed = () =>
+    requests.filter(({ url }) => url === "/api/invites/redeem");
+  const savedKey = () => firefox.run(() => storage.credentials.key);
+  const activate = async () => firefox.click(await find("#activate"));
+  // The visible section and the problem.
+  const shows = (...expected) =>
+    becomes(
+      () =>
+        firefox.run(() => [
+          document.querySelector("section:not([hidden])")?.id,
+          document.querySelector("#problem")?.textContent,
+        ]),
+      expected,
+    );
   scriptInstalled = false;
-  inviteRefusal = "";
+  inviteRefusal = null;
   await firefox.open(`${origin}/invite#${inviteCode}`);
-  assert.equal(await firefox.run(() => document.querySelector("#ytclip-invite-activate").disabled), true);
-  assert.equal(await firefox.run(() => document.querySelector("#refresh").checkVisibility()), true);
-  assert.equal(redeemed().length, 0);
+  await shows("install", "");
+  // Coming back after installing the script is enough.
   scriptInstalled = true;
-  await firefox.click(await find("#refresh"));
-  await firefox.wait(() => !document.querySelector("#ytclip-invite-activate").disabled);
-  assert.equal(await firefox.run(() => document.querySelector("#refresh").checkVisibility()), false);
-  assert.equal(await firefox.run(() => location.hash), `#${inviteCode}`);
-  await firefox.run(() => document.querySelector("#ytclip-invite-activate").click());
+  await firefox.run(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await shows("ready", "");
+  await firefox.run(() => document.querySelector("#activate").click());
   assert.equal(redeemed().length, 0);
   // Declining replacement keeps the invite and the previous credentials.
   await firefox.run(() => {
     storage.credentials = { origin: location.origin, key: "previous" };
   });
-  await firefox.click(await find("#ytclip-invite-activate"));
+  await activate();
   assert.equal(redeemed().length, 0);
-  assert.equal(await firefox.run(() => storage.credentials.key), "previous");
+  await shows("ready", "");
   firefox.answer("");
-  inviteRefusal = "The server is busy";
-  await firefox.click(await find("#ytclip-invite-activate"));
-  await firefox.wait(() => document.querySelector("#ytclip-invite-status").textContent.includes("The server is busy"));
-  assert.equal(await firefox.run(() => storage.credentials.key), "previous");
+  inviteRefusal = { status: 503, error: "The server is busy" };
+  await activate();
+  await shows("ready", "The server is busy. Try again.");
+  assert.equal(await savedKey(), "previous");
   assert.equal(await firefox.run(() => location.hash), `#${inviteCode}`);
-  inviteRefusal = "";
-  await firefox.click(await find("#ytclip-invite-activate"));
-  await firefox.wait(() => !document.querySelector("#ytclip-invite-success").hidden);
-  const inviteKey = await firefox.run(() => storage.credentials.key);
-  assert.match(inviteKey, /^[a-f0-9]{64}$/);
+  inviteRefusal = null;
+  await activate();
+  await shows("done", "");
+  const key = await savedKey();
+  assert.match(key, /^[a-f0-9]{64}$/);
   // Trying again sends the same key.
-  assert.deepEqual(redeemed(), Array.from({ length: 2 }, () => ({
+  const request = {
     method: "POST",
     url: "/api/invites/redeem",
     key: undefined,
-    body: { code: inviteCode, key: inviteKey },
-  })));
+    body: { code: inviteCode, key },
+  };
+  assert.deepEqual(redeemed(), [request, request]);
   assert.equal(await firefox.run(() => storage.credentials.origin), origin);
   assert.equal(await firefox.run(() => location.hash), "");
-  assert.equal(await firefox.run((key) => document.documentElement.outerHTML.includes(key), inviteKey), false);
+  const html = await firefox.run(() => document.documentElement.outerHTML);
+  assert.equal(html.includes(key), false);
+  // Another link in the same tab, which cannot work.
+  inviteRefusal = { status: 410, error: "This invite has expired" };
+  await firefox.run(() => (location.hash = "b".repeat(64)));
+  await shows("ready", "");
+  await activate();
+  await shows(null, "This invite has expired. Ask for a new link.");
+  await firefox.run(() => (location.hash = "incomplete"));
+  await shows(
+    null,
+    "This link is incomplete. Open the whole link you received.",
+  );
   assert.deepEqual(firefox.errors, []);
 });

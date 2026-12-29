@@ -112,19 +112,15 @@ function getServer() {
   return getCredentials().origin;
 }
 
-function validateOrigin(value) {
-  const { protocol, hostname, origin, href } = new URL(value.trim());
+// Keys must not travel unencrypted, except to a server on this device.
+function requireSecure(origin) {
+  const { hostname, protocol } = new URL(origin);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
-  const secure = protocol === "https:" || (protocol === "http:" && loopback);
-  if (!secure || href !== `${origin}/`) {
-    throw Error("Use an HTTPS origin, or HTTP on loopback");
-  }
-  return origin;
+  if (protocol !== "https:" && !loopback) throw Error("This server needs HTTPS");
 }
 
 // The key for an invite, saved before the server knows it. If its answer gets
-// lost, activating the invite again sends the same key, even after a reload. It
-// stays saved, so that opening a used invite again does no harm.
+// lost, activating the invite again sends the same key, even after a reload.
 function inviteKey(origin, code) {
   const pending = GM_getValue("invite", null);
   if (pending?.origin === origin && pending.code === code) return pending.key;
@@ -169,7 +165,7 @@ function send({ headers, data, ...details }) {
 // Register a new key with an invite, without sending the existing one. Replace
 // that only after the server has accepted the new one.
 async function redeemInvite(origin, code) {
-  origin = validateOrigin(origin);
+  requireSecure(origin);
   const key = inviteKey(origin, code);
   const { status, body } = await send({
     method: "POST",
@@ -1334,83 +1330,47 @@ function createClips() {
   load();
   return { node, badge, open, fit, forget, add, fail };
 }
-// The invite page and userscript communicate through the guide's DOM. Only
-// this privileged script sees the API key, which it generates.
+// The invite page and userscript communicate through the page's DOM. Only this
+// privileged script sees the API key, which it generates.
 
 function setupInvite() {
-  const guide = document.getElementById("ytclip-invite");
-  const button = document.getElementById("ytclip-invite-activate");
-  const status = document.getElementById("ytclip-invite-status");
-  const success = document.getElementById("ytclip-invite-success");
-  if (!guide || !button || !status || !success) return;
-  const origin = validateOrigin(location.origin);
-  const code = () => location.hash.slice(1);
-  const valid = () => /^[a-f0-9]{64}$/i.test(code());
-  let busy = false;
+  const { hash, origin, pathname } = location;
+  const code = hash.slice(1);
 
-  function update() {
-    if (busy) return;
-    const configured = getServer() === origin && Boolean(getKey());
-    success.hidden = true;
-    button.hidden = false;
-    button.disabled = !valid();
-    if (valid()) {
-      status.textContent = "Click Activate invite to configure ytclip automatically.";
-    } else if (code()) {
-      status.textContent = "This invitation link is invalid. Get a new one from your administrator or another device.";
-    } else if (configured) {
-      status.textContent = "ytclip is configured for this server.";
-      button.hidden = true;
-      success.hidden = false;
-    } else {
-      status.textContent = "Open the complete invitation link you received.";
+  // The page has a section for each state, except for failures.
+  function show(state, problem = "") {
+    for (const section of document.querySelectorAll("section")) {
+      section.hidden = section.id !== state;
     }
+    document.getElementById("problem").textContent = problem;
   }
 
-  button.addEventListener("click", async (event) => {
-    if (!event.isTrusted || busy || !valid()) return;
-    if (
-      getKey() &&
-      !confirm(
-        `Activate the invite from ${origin}? If this browser uses another ytclip account, you can then only manage the clips of that account on its other devices.`,
-      )
-    ) return;
-    const invite = code();
-    busy = true;
-    button.disabled = true;
-    status.textContent = "Activating your invitation…";
+  document.getElementById("activate").addEventListener("click", async (event) => {
+    if (!event.isTrusted) return;
+    const question =
+      "ytclip is already set up here. Use this invite instead? If it is for another account, you can then only manage your current clips on your other devices.";
+    if (getKey() && !confirm(question)) return;
+    show("activating");
     try {
-      await redeemInvite(origin, invite);
-    } catch (error) {
-      const advice = error.status === 404 || error.status === 410
-        ? "Get a new link from your administrator or another device."
-        : "Try again.";
-      status.textContent = `${error.message}. ${advice}`;
-      busy = false;
-      if (code() !== invite) update();
-      else button.disabled = !valid();
+      await redeemInvite(origin, code);
+    } catch ({ message, status }) {
+      if (status === 404 || status === 410) {
+        show("failed", `${message}. Ask for a new link.`);
+      } else {
+        show("ready", `${message}. Try again.`);
+      }
       return;
     }
-    busy = false;
-    if (code() !== invite) {
-      update();
-      return;
-    }
-    // Keep the fragment during installation so a refresh works. Once used,
-    // remove it from this history entry when the browser permits it.
-    try {
-      history.replaceState(null, "", location.pathname + location.search);
-    } catch {
-      // The credentials are already saved; history cleanup is best effort.
-    }
-    status.textContent = "Invitation activated. Your API key has been saved.";
-    button.hidden = true;
-    success.hidden = false;
+    show("done");
+    // Until now, the code had to survive reloading the page.
+    history.replaceState(null, "", pathname);
   });
-  window.addEventListener("hashchange", update);
-  status.hidden = false;
-  guide.dataset.ytclipInvite = "1";
-  update();
+  // Opening another invite in this tab does not load the page again.
+  window.addEventListener("hashchange", () => location.reload());
+
+  if (/^[a-f0-9]{64}$/i.test(code)) show("ready");
+  else if (!code && getKey() && getServer() === origin) show("done");
+  else show("failed", "This link is incomplete. Open the whole link you received.");
 }
 // One button in YouTube's player. It opens a trimmer with some seconds around
 // the current moment, which can be adjusted before they become a clip. Another

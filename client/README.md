@@ -41,7 +41,7 @@ The server and API key come from an invite. The userscript stores both together 
 
 The metadata matches the `/invite` guide of the default server and of the HTTP loopback hosts `localhost` and `127.0.0.1`. For a custom origin, the guide explains how to add its `/invite` URL to ytclip's user matches in the userscript manager.
 
-1. The script signals its presence to the guide through a DOM attribute and enables the button. The invite code stays in the URL fragment, so it survives installing the script and reloading.
+1. The guide has a section for each state, and shows how to install the script until the script switches to another. It loads again when the user comes back to its tab, because new scripts only run then. The invite code stays in the URL fragment, so it survives installing the script and reloading.
 2. On a click, it reads the code and asks for confirmation if that replaces existing credentials.
 3. It generates a new key and saves it in GM storage before sending it with the code to `/api/invites/redeem`, without the existing key. If the response is lost, activating the invite again in the same browser sends the same key and succeeds.
 4. Once the server accepts the key, it replaces the credentials and removes the fragment from the current history entry.

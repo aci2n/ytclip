@@ -771,10 +771,12 @@ async fn check_invites(pool: PgPool) {
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()["cache-control"], "no-store");
     assert_eq!(page.headers()["referrer-policy"], "no-referrer");
+    let policy = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'none'"));
     let page = to_bytes(page.into_body(), 64 * 1024).await.unwrap();
     assert!(std::str::from_utf8(&page)
         .unwrap()
-        .contains("ytclip-invite-activate"));
+        .contains("id=\"activate\""));
     let token = auth::generate_token();
     for (code, key, expected) in [
         ("invalid", token.as_str(), StatusCode::NOT_FOUND),

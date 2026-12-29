@@ -4,9 +4,9 @@ Create short clips of YouTube videos and share a link that plays directly in the
 
 ## Get started
 
-1. Ask your ytclip administrator for an invitation and open the link in the browser you use for YouTube.
-2. Follow the invitation page to install a userscript manager (Violentmonkey on Firefox is recommended) and the ytclip userscript. If you already have ytclip installed, update it if prompted.
-3. Return to the invitation page and refresh it if necessary. Click **Activate invite** to configure ytclip automatically.
+1. Ask your ytclip administrator for an invitation and open the link in the browser you use for YouTube, on a computer.
+2. Follow the invitation page to install Violentmonkey, a browser extension, and then ytclip.
+3. Return to the invitation page and click **Activate**. If there is no such button, refresh the page.
 4. Click **Open YouTube** or refresh an existing YouTube tab. You're ready to create clips.
 
 Invitations are single-use and expire. Keep your invitation link private and ask for a new one if it expires or has already been used.

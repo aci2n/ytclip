@@ -10,8 +10,8 @@ const {
   loadImage,
   prepareClip,
   requestClip,
+  requireSecure,
   redeemInvite,
-  validateOrigin,
   waitForClip,
 } = load("server.js", [
   "createDeviceLink",
@@ -21,8 +21,8 @@ const {
   "loadImage",
   "prepareClip",
   "requestClip",
+  "requireSecure",
   "redeemInvite",
-  "validateOrigin",
   "waitForClip",
 ]);
 
@@ -106,22 +106,11 @@ test("nothing is requested before there is a key", async () => {
   assert.equal(requests.length, 0);
 });
 
-test("only trusted server origins are accepted", () => {
-  for (const origin of ["http://127.0.0.1:8080", "http://localhost"]) {
-    assert.equal(validateOrigin(`${origin}/`), origin);
-  }
-  for (const value of [
-    "",
-    "clips.example",
-    "http://clips.example",
-    "ftp://localhost",
-    "https://user:pass@clips.example",
-    "https://clips.example/path",
-    "https://clips.example/?key=x",
-    "https://clips.example/#x",
-  ]) {
-    assert.throws(() => validateOrigin(value));
-  }
+test("keys are only sent to secure servers, or to this device", () => {
+  requireSecure("https://clips.example");
+  requireSecure("http://localhost:8080");
+  requireSecure("http://127.0.0.1:8080");
+  assert.throws(() => requireSecure("http://clips.example"), /HTTPS/);
 });
 
 test("a device link comes from the server", async () => {
