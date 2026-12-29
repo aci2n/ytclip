@@ -58,16 +58,17 @@ function describePage() {
   const video = findVideo();
   const path = [];
   for (let node = video; node; node = node.parentElement) path.push(name(node));
-  const controls = [...document.querySelectorAll(`.${BUTTON_CLASS}`)].map(
-    ({ parentElement }) => name(parentElement),
+  const buttons = document.querySelectorAll(
+    `${playerSelector()} button, .${BUTTON_CLASS}`,
   );
+  const groups = [...buttons].map(({ parentElement }) => name(parentElement));
   const count = (selector) =>
     `${selector}: ${document.querySelectorAll(selector).length}`;
   return [
     `Page: ${currentPage()}`,
     `Ad: ${adPlaying()}`,
-    ...[WATCH_PLAYER, SHORTS_PLAYER, ...BUTTON_GROUPS].map(count),
-    `Buttons in: ${[...new Set(controls)].join(", ")}`,
+    ...["video", WATCH_PLAYER, SHORTS_PLAYER, ...BUTTON_GROUPS].map(count),
+    `Buttons in: ${[...new Set(groups)].join(", ")}`,
     `Video in: ${path.join(" < ")}`,
   ].join("\n");
 }
