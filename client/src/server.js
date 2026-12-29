@@ -145,20 +145,70 @@ function requestClip(details) {
   return request("POST", "/api/jobs", details);
 }
 
-// Do something every second until it returns false. The server may recover from
-// failures, so try less and less often, and give up after a minute.
-async function poll(step) {
-  let delay = 1000;
-  let more = true;
-  while (more) {
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    try {
-      more = await step();
-      delay = 1000;
-    } catch (error) {
-      const refused = error.status < 500 && error.status !== 429;
-      delay *= 2;
-      if (refused || delay > 60000) throw error;
+// Keeps the clips up to date, with one request at a time, so an answer is never
+// older than the one before. While clips are unfinished, this asks for their
+// progress every second, and for the whole list only when others are.
+//
+// `show` gets the whole list and `advance` the progress. `fail` gets an error, and
+// whether this has given up. Otherwise it tries again, less and less often.
+function followClips({ show, advance, fail }) {
+  // The IDs of the unfinished clips.
+  let pending = new Set();
+  // Whether the whole list is needed since the last request.
+  let asked = false;
+  let running = false;
+  let wake;
+
+  // The answers about progress have no states, and only these clips.
+  const unfinished = ({ state }) => state !== "completed" && state !== "failed";
+
+  async function run() {
+    let whole;
+    let delay;
+    while (asked || pending.size) {
+      if (asked) {
+        whole = true;
+        delay = 1000;
+        asked = false;
+      }
+      try {
+        const jobs = await (whole ? listClips() : listPending());
+        // Something has changed since this was requested.
+        if (asked) continue;
+        const ids = new Set(jobs.filter(unfinished).map(({ id }) => id));
+        if (whole) {
+          pending = ids;
+          show(jobs);
+        } else if (pending.symmetricDifference(ids).size) {
+          whole = true;
+          continue;
+        } else advance(jobs);
+        whole = false;
+        delay = 1000;
+      } catch (error) {
+        if (asked) continue;
+        // What was missed can be more than progress.
+        whole = true;
+        delay *= 2;
+        const refused = error.status < 500 && error.status !== 429;
+        if (refused || delay > 60000) pending.clear();
+        fail(error, !pending.size);
+      }
+      await new Promise((resolve) => {
+        wake = resolve;
+        setTimeout(resolve, delay);
+      });
     }
+    running = false;
   }
+
+  // Get the whole list now, for example because this clip was accepted.
+  return function refresh(id) {
+    if (id) pending.add(id);
+    asked = true;
+    wake?.();
+    if (running) return;
+    running = true;
+    run();
+  };
 }
