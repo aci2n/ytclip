@@ -21,11 +21,7 @@ pub struct Download<'a> {
 /// Videos with many audio tracks have long lists of formats.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
-/// The rights that a sandboxed program only has where a rule grants them. Leaving
-/// out `ioctl-dev` lets this work before Linux 6.10.
-const RESTRICTED: &str = "fs:execute,read-file,read-dir,write-file,truncate,\
-                          make-reg,make-dir,make-sym,make-sock,make-fifo,make-char,make-block,\
-                          remove-file,remove-dir,refer";
+/// What the sandbox allows in some places. Everything else is denied.
 const PROGRAMS: &str = "execute,read-file,read-dir";
 const READ: &str = "read-file,read-dir";
 const DEVICES: &str = "read-file,write-file";
@@ -55,7 +51,7 @@ fn sandboxed(program: &str, dir: &Path) -> Command {
     #[cfg(test)]
     rules.extend([PROGRAMS, WORK].map(|rights| (rights, std::env::temp_dir())));
     let mut command = Command::new("setpriv");
-    command.args(["--no-new-privs", "--landlock-access", RESTRICTED]);
+    command.args(["--no-new-privs", "--landlock-access", "fs"]);
     for (rights, path) in rules {
         // It refuses rules for missing paths.
         if path.is_absolute() && path.exists() {
