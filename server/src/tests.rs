@@ -932,6 +932,61 @@ async fn check_devices(pool: PgPool) {
     assert_eq!(server.list(&key).await[0]["id"], clip.to_string());
 }
 
+async fn check_pages(pool: PgPool) {
+    let server = Server::start(&pool).await;
+    let other = add_account(&pool, "other", &auth::generate_token()).await;
+    for (account, count) in [(server.account, 61), (other, 5)] {
+        sqlx::query(
+            r#"
+            INSERT INTO clips (id, account_id, url, start_ms, end_ms, bytes, created_at)
+            SELECT gen_random_uuid(), $1, '', n, n + 1, 1, now() - make_interval(secs => n)
+            FROM generate_series(1, $2) AS n
+            "#,
+        )
+        .bind(account)
+        .bind(count)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    // An unfinished job is on the first page, however old it is.
+    assert_eq!(server.submit().await.status(), StatusCode::ACCEPTED);
+    sqlx::query("UPDATE jobs SET created_at = now() - INTERVAL '1 day'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = async |path: String| {
+        let response = server
+            .send(request("GET", &path, Some(&server.token), ""))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let starts: Vec<_> = body["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|job| job["start_ms"].as_i64().unwrap())
+            .collect();
+        (starts, body["next"].clone())
+    };
+    let (starts, next) = page("/api/jobs".into()).await;
+    assert_eq!(starts, (1..=10).chain([0]).collect::<Vec<_>>());
+    // The clip where the next page starts can be deleted in the meantime.
+    sqlx::query("DELETE FROM clips WHERE start_ms = 11")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (starts, next) = page(format!("/api/jobs?from={next}")).await;
+    assert_eq!(starts, (12..=61).collect::<Vec<_>>());
+    assert_eq!(next, Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; run make test-db"]
+async fn all_clips_can_be_listed() {
+    with_database(check_pages).await;
+}
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL; run make test-db"]
 async fn video_only_migration_preserves_video_and_quotas() {

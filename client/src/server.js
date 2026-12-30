@@ -96,10 +96,10 @@ async function request(method, path, data) {
   throw serverError(status, NO_KEY);
 }
 
-// The latest clips of the account, including those that are not finished.
-async function listClips() {
-  const { jobs } = await request("GET", "/api/jobs");
-  return jobs;
+// The latest clips of the account and those that are not finished, or older clips
+// from where the page before says that the next one starts.
+function listClips(from) {
+  return request("GET", from ? `/api/jobs?from=${from}` : "/api/jobs");
 }
 
 // A link that lets another device use this account.

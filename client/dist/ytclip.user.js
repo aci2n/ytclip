@@ -218,10 +218,10 @@ async function request(method, path, data) {
   throw serverError(status, NO_KEY);
 }
 
-// The latest clips of the account, including those that are not finished.
-async function listClips() {
-  const { jobs } = await request("GET", "/api/jobs");
-  return jobs;
+// The latest clips of the account and those that are not finished, or older clips
+// from where the page before says that the next one starts.
+function listClips(from) {
+  return request("GET", from ? `/api/jobs?from=${from}` : "/api/jobs");
 }
 
 // A link that lets another device use this account.
@@ -402,8 +402,7 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-finished:has(+ #ytclip-more) > :nth-child(n + 11),
-  #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
+  #ytclip-more[hidden],
   #ytclip-refusal:empty {
     display: none;
   }
@@ -1150,19 +1149,15 @@ function createClips() {
   const followed = new Set();
   // How they ended while the trimmer was closed: ✓, or ! if one failed.
   let news = "";
-  // Whether the list was requested, which is only done once.
+  // Whether the start of the list was requested, which is only done once.
   let loaded = false;
 
   const badge = element("span", { id: "ytclip-badge" });
   const unfinished = element("div");
   const failed = element("div");
-  // The stylesheet only shows the first ones while there is a button for more, and
-  // the button only if there are more.
-  const finished = element("div", { id: "ytclip-finished" });
-  const more = action(
-    { id: "ytclip-more", onclick: () => more.remove() },
-    "Show more",
-  );
+  const finished = element("div");
+  // Only there while the server has older ones.
+  const more = action({ id: "ytclip-more", hidden: true }, "Show more");
   // Why the clips could not be loaded.
   const problem = element("div", { id: "ytclip-problem" });
   // The stylesheet hides this while there is anything else.
@@ -1181,8 +1176,8 @@ function createClips() {
     ),
     unfinished,
     failed,
-    problem,
     finished,
+    problem,
     more,
     empty,
   );
@@ -1215,27 +1210,32 @@ function createClips() {
   function open() {
     news = "";
     count();
-    load();
+    if (!loaded) load();
   }
 
-  async function load() {
-    if (loaded) return;
+  // Load the start of the list, or older clips below it.
+  async function load(from) {
     loaded = true;
+    more.disabled = true;
     problem.textContent = "";
     try {
-      const jobs = await listClips();
-      for (const job of jobs.reverse()) {
-        // This page can have made some before it got the list.
-        if (followed.has(job.id) || job.state === "failed") continue;
-        if (job.state === "completed") finished.prepend(withLink(job));
-        else follow(job);
+      const { jobs, next } = await listClips(from);
+      // This page can have made some before it got the list.
+      const others = jobs.filter(({ id }) => !followed.has(id));
+      const done = others.filter(({ state }) => state === "completed");
+      finished.append(...done.map(withLink));
+      for (const job of others.reverse()) {
+        if (!["completed", "failed"].includes(job.state)) follow(job);
       }
+      more.hidden = !next;
+      more.onclick = () => load(next);
       empty.hidden = false;
     } catch ({ message, status }) {
       // Try again when the trimmer opens. That already says if there is no key.
-      loaded = false;
+      if (!from) loaded = false;
       if (status !== 401) problem.textContent = message;
     }
+    more.disabled = false;
   }
 
   const name = ({ title }) => title || "Untitled video";

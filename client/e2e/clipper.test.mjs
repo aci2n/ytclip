@@ -95,9 +95,13 @@ storage.credentials.key = "${savedKey}";`);
     const link = `${origin}/invite#${inviteCode}`;
     return response.writeHead(201).end(JSON.stringify({ url: link }));
   }
-  if (url === "/api/jobs") {
+  if (url === "/api/jobs" || url.startsWith("/api/jobs?from=")) {
     if (down) return response.writeHead(502).end();
-    return response.end(JSON.stringify({ jobs }));
+    // Ten at a time.
+    const from = Number(url.split("=")[1] ?? 0);
+    const next = from + 10 < jobs.length ? from + 10 : null;
+    const page = jobs.slice(from, from + 10);
+    return response.end(JSON.stringify({ jobs: page, next }));
   }
   const index = jobs.findIndex(({ id }) => url === `/api/jobs/${id}`);
   if (index < 0) {
@@ -918,7 +922,7 @@ test("the list is loaded once, before the trimmer opens", async (t) => {
   assert.equal(requests.filter(({ method }) => method === "GET").length, 0);
 });
 
-test("the list shows ten finished clips until asked for more", async () => {
+test("older clips are loaded when asked for", async () => {
   jobs = Array.from({ length: 12 }, (_, index) => ({
     id: `clip${index}`,
     share_url: `/c/clip${index}`,
@@ -936,12 +940,21 @@ test("the list shows ten finished clips until asked for more", async () => {
     document.querySelector(`.ytclip-clip:nth-child(${row}) img[src]`);
   await firefox.wait(image, 1);
   assert.equal(await firefox.run(image, 10), null);
-  await firefox.run(() =>
-    document.querySelector("#ytclip-more").scrollIntoView(),
-  );
-  await click("Show more");
+  const showMore = async () => {
+    await firefox.run(() =>
+      document.querySelector("#ytclip-more").scrollIntoView(),
+    );
+    await click("Show more");
+  };
+  // It can be tried again after a failure.
+  down = true;
+  await showMore();
+  await lists(...rows.slice(0, 10), "Server error (HTTP 502)");
+  down = false;
+  await showMore();
   await lists(...rows);
-  assert.equal(await find("#ytclip-more"), null);
+  const more = () => document.querySelector("#ytclip-more").checkVisibility();
+  assert.equal(await firefox.run(more), false);
 });
 
 test("the image of a clip is beside the clipper on hover", async () => {

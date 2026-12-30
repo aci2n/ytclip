@@ -29,8 +29,7 @@ const STYLES = `
   #ytclip-badge:empty,
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
-  #ytclip-finished:has(+ #ytclip-more) > :nth-child(n + 11),
-  #ytclip-finished:not(:has(> :nth-child(11))) + #ytclip-more,
+  #ytclip-more[hidden],
   #ytclip-refusal:empty {
     display: none;
   }

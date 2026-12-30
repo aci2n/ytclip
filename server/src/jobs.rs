@@ -4,7 +4,7 @@ use crate::{
     auth::Caller,
 };
 use axum::{
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::StatusCode,
     response::IntoResponse,
     Json,
@@ -218,12 +218,14 @@ fn share_url(id: Uuid) -> String {
 /// All jobs and clips of an account, which is the first parameter.
 const JOBS: &str = r#"
     SELECT id, state, progress, error, NULL::bigint AS views,
-           title, start_ms, end_ms, created_at
+           title, start_ms, end_ms,
+           (extract(epoch FROM created_at) * 1000000)::bigint AS created_us
     FROM jobs
     WHERE account_id = $1
     UNION ALL
     SELECT id, 'completed'::text, 100::double precision, NULL::text, views,
-           title, start_ms, end_ms, created_at
+           title, start_ms, end_ms,
+           (extract(epoch FROM created_at) * 1000000)::bigint
     FROM clips
     WHERE account_id = $1
 "#;
@@ -243,15 +245,45 @@ fn job_json(row: &PgRow) -> serde_json::Value {
     })
 }
 
-/// List the latest 100 jobs and clips of the caller's account, newest first.
-pub async fn list(State(app): State<App>, caller: Caller) -> ApiResult {
-    let rows = sqlx::query(&format!("{JOBS} ORDER BY created_at DESC, id LIMIT 100"))
-        .bind(caller.account)
-        .fetch_all(&app.pool)
-        .await
-        .map_err(internal)?;
+#[derive(Deserialize)]
+pub struct Page {
+    /// Where to continue: `next` of the page before. The first page has none.
+    from: Option<i64>,
+}
+
+/// List the caller's jobs and latest clips, newest first. Further pages have older
+/// clips only.
+pub async fn list(State(app): State<App>, caller: Caller, Query(page): Query<Page>) -> ApiResult {
+    let limit = if page.from.is_none() { 10 } else { 50 };
+    let mut rows = sqlx::query(&format!(
+        r#"
+        WITH entries AS ({JOBS})
+        SELECT * FROM entries
+        WHERE state <> 'completed' AND $2::bigint IS NULL
+        UNION ALL (
+            SELECT * FROM entries
+            WHERE state = 'completed' AND ($2 IS NULL OR created_us <= $2)
+            ORDER BY created_us DESC, id
+            LIMIT $3
+        )
+        ORDER BY created_us DESC, id
+        "#
+    ))
+    .bind(caller.account)
+    .bind(page.from)
+    // One more tells whether there is another page, and where that starts.
+    .bind(limit + 1)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(internal)?;
+    let is_clip = |row: &PgRow| row.get::<&str, _>("state") == "completed";
+    let mut next = None;
+    if rows.iter().filter(|row| is_clip(row)).count() as i64 > limit {
+        let oldest = rows.iter().rposition(is_clip).unwrap();
+        next = Some(rows.remove(oldest).get::<i64, _>("created_us"));
+    }
     let jobs: Vec<_> = rows.iter().map(job_json).collect();
-    Ok(Json(json!({ "jobs": jobs })).into_response())
+    Ok(Json(json!({ "jobs": jobs, "next": next })).into_response())
 }
 
 /// One job or clip of the caller's account, to follow its progress.
