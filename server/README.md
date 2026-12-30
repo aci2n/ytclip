@@ -162,6 +162,17 @@ separately.
 
 Each image has the newest nightly build of yt-dlp from the day it was built, so `make deploy` is the usual fix. If an image was already built that day, add `PATCH_DATE=$(date +%s)` for a newer one. If a nightly build is broken itself, pin another version in `Containerfile`.
 
+## Backup
+
+`make backup` saves the deployed database in `backups/`, which git ignores, without the videos: it has the accounts, digests of keys, and details and thumbnails of clips. It uses the container `ytclip-postgres`. Keep the file private.
+
+To restore one, stop ytclip, restore into an empty database that belongs to the `ytclip` role, and delete the clips, which have no video anymore:
+
+```sh
+pg_restore --no-owner --role=ytclip --exit-on-error -d ytclip ytclip.dump
+psql -d ytclip -c 'DELETE FROM clips'
+```
+
 ## Debugging deployed jobs
 
 Run `make status` (or `make run RUN_ARGS=status` against a development database) to see the queue, its oldest waiting job, stored bytes against the limit, failures grouped by message over 24 hours and seven days, and the 20 most recent failed jobs within seven days. Use job IDs to find details in the service logs. Deleted jobs and expired failures are absent.

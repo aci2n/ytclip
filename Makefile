@@ -15,7 +15,7 @@ CLIENT_BUNDLE := client/dist/ytclip.user.js
 .PHONY: build bundle run check clean \
         test test-client test-browser test-db \
         container push deploy \
-        status dump-logs ytclip-cookies invite-issue
+        status backup dump-logs ytclip-cookies invite-issue
 
 build:
 	$(MAKE) bundle
@@ -65,6 +65,15 @@ deploy:
 	ssh $(SSH_OPTS) $(HOST) systemctl --user restart ytclip
 status:
 	ssh $(SSH_OPTS) $(HOST) podman exec ytclip ytclip status
+
+# Everything but the videos. An interrupted dump leaves no file that looks complete.
+backup:
+	mkdir -p backups
+	@umask 077; file=backups/ytclip-$$(date +%Y%m%d-%H%M%S).dump; \
+	  trap 'rm -f "$$file.tmp"' EXIT; \
+	  ssh $(SSH_OPTS) $(HOST) 'podman exec ytclip-postgres pg_dump -U postgres -d ytclip -Fc --exclude-table-data=clip_chunks' > "$$file.tmp" \
+	  && mv "$$file.tmp" "$$file" \
+	  && echo "Saved $$file"
 
 dump-logs:
 	mkdir -p server/logs

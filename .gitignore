@@ -4,6 +4,7 @@
 !/client/dist/ytclip.user.js
 .env
 /server/logs/
+/backups/
 **/cookies.txt
 **/youtube-cookies.txt
 /target/
