@@ -403,6 +403,7 @@ const STYLES = `
   #ytclip-problem:empty,
   #ytclip-list:has(.ytclip-clip) #ytclip-empty,
   #ytclip-more[hidden],
+  #ytclip-more:not([hidden]) + #ytclip-empty,
   #ytclip-refusal:empty {
     display: none;
   }

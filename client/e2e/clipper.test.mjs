@@ -923,7 +923,7 @@ test("the list is loaded once, before the trimmer opens", async (t) => {
 });
 
 test("older clips are loaded when asked for", async () => {
-  jobs = Array.from({ length: 12 }, (_, index) => ({
+  jobs = Array.from({ length: 22 }, (_, index) => ({
     id: `clip${index}`,
     share_url: `/c/clip${index}`,
     state: "completed",
@@ -952,7 +952,14 @@ test("older clips are loaded when asked for", async () => {
   await lists(...rows.slice(0, 10), "Server error (HTTP 502)");
   down = false;
   await showMore();
-  await lists(...rows);
+  await lists(...rows.slice(0, 20));
+  // Without the loaded ones, the list is not empty yet.
+  await firefox.run(() =>
+    document.querySelectorAll(".ytclip-clip").forEach((row) => row.remove()),
+  );
+  await lists();
+  await showMore();
+  await lists(...rows.slice(20));
   const more = () => document.querySelector("#ytclip-more").checkVisibility();
   assert.equal(await firefox.run(more), false);
 });
