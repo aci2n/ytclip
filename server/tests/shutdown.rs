@@ -49,7 +49,7 @@ async fn check_shutdown(pool: PgPool, database: url::Url) {
 case "$*" in
     *--version*) exit 0 ;;
     *--load-info-json*)
-        echo $$ > '{dir}/pid'
+        echo $$ > pid
         for i in $(seq 400); do
             [ -d '{dir}' ] && [ ! -f '{dir}/release' ] || break
             sleep 0.05
@@ -97,6 +97,8 @@ esac
     .unwrap();
 
     let first = Uuid::new_v4();
+    // Its downloader can only write to the directory of the job.
+    let pid_file = dir.join(format!("ytclip-jobs/{first}/pid"));
     let second = Uuid::new_v4();
     sqlx::query(
         r#"
@@ -153,7 +155,7 @@ esac
         download.read_exact(&mut response).await.unwrap();
         assert!(response.starts_with(b"HTTP/1.1 200"));
         let pid: u32 = loop {
-            if let Ok(contents) = std::fs::read_to_string(dir.join("pid")) {
+            if let Ok(contents) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = contents.trim().parse() {
                     break pid;
                 }

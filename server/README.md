@@ -6,7 +6,7 @@ The server implements the HTTP API, durable queue and clip storage described in 
 
 Run commands from the repository root. See [client development](../client/README.md) for userscript details.
 
-Install stable Rust, PostgreSQL 18 through Podman, FFmpeg 8.1 or newer (including FFprobe, H.264 and AAC support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. The server image always gets the newest yt-dlp when it is built; runtime remote component downloads are disabled.
+Install stable Rust, PostgreSQL 18 through Podman, FFmpeg 8.1 or newer (including FFprobe, H.264 and AAC support), and yt-dlp with its default dependencies and Deno, plus Node.js 22.7+ for the client tests. The sandbox for yt-dlp and FFmpeg needs Linux 6.2 or newer with Landlock enabled, and `setpriv` from util-linux 2.41 or newer. In it, programs can only be in `/usr`, `/opt` or a directory in `PATH`, and only read files there and in `/etc`. The server image always gets the newest yt-dlp when it is built; runtime remote component downloads are disabled.
 
 ```
 make build

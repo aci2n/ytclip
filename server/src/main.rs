@@ -60,16 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             "--version"
         };
-        if !tokio::process::Command::new(program)
-            .arg(flag)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await?
-            .success()
-        {
-            return Err(format!("{program} unavailable").into());
-        }
+        // This also finds out whether the sandbox works.
+        let dir = std::env::temp_dir();
+        subprocess::run(program, &[flag.into()], &dir, u64::MAX, false, None)
+            .await
+            .map_err(|failure| format!("{program} unavailable: {}", failure.detail))?;
     }
     let submitted = Arc::new(Notify::new());
     let lookups = lookup::Lookups::new(

@@ -1,5 +1,10 @@
 use crate::failure::Failure;
-use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -15,6 +20,61 @@ pub struct Download<'a> {
 
 /// Videos with many audio tracks have long lists of formats.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+/// The rights that a sandboxed program only has where a rule grants them. Leaving
+/// out `ioctl-dev` lets this work before Linux 6.10.
+const RESTRICTED: &str = "fs:execute,read-file,read-dir,write-file,truncate,\
+                          make-reg,make-dir,make-sym,make-sock,make-fifo,make-char,make-block,\
+                          remove-file,remove-dir,refer";
+const PROGRAMS: &str = "execute,read-file,read-dir";
+const READ: &str = "read-file,read-dir";
+const DEVICES: &str = "read-file,write-file";
+/// Without `truncate`, yt-dlp could not refresh the cookies.
+const WORK: &str = "read-file,read-dir,write-file,truncate,make-reg,make-dir,\
+                    remove-file,remove-dir,refer";
+
+/// A command that runs `program` with access to its directory and the system's
+/// programs only. It has the same user as the server, but can read neither its
+/// secrets nor its environment. If the kernel does not support this, the command
+/// fails.
+fn sandboxed(program: &str, dir: &Path) -> Command {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut rules: Vec<(&str, PathBuf)> = vec![
+        (PROGRAMS, "/usr".into()),
+        // The image has yt-dlp here.
+        (PROGRAMS, "/opt".into()),
+        // Certificates and DNS.
+        (READ, "/etc".into()),
+        // Landlock itself protects other processes there.
+        (READ, "/proc".into()),
+        (DEVICES, "/dev".into()),
+        (WORK, dir.into()),
+    ];
+    rules.extend(std::env::split_paths(&path).map(|dir| (PROGRAMS, dir)));
+    // Fake downloaders are in temporary directories, and leave notes there.
+    #[cfg(test)]
+    rules.extend([PROGRAMS, WORK].map(|rights| (rights, std::env::temp_dir())));
+    let mut command = Command::new("setpriv");
+    command.args(["--no-new-privs", "--landlock-access", RESTRICTED]);
+    for (rights, path) in rules {
+        // It refuses rules for missing paths.
+        if path.is_absolute() && path.exists() {
+            let mut rule = std::ffi::OsString::from(format!("path-beneath:{rights}:"));
+            rule.push(path);
+            command.arg("--landlock-rule").arg(rule);
+        }
+    }
+    command
+        .arg("--")
+        .arg(program)
+        .current_dir(dir)
+        // Downloaders handle untrusted input: hide secrets such as DATABASE_URL.
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", dir)
+        .env("TMPDIR", dir);
+    command
+}
 
 /// Kill the whole process group when a job finishes, fails or is dropped.
 struct Group(u32);
@@ -38,13 +98,8 @@ pub async fn run(
     authenticated: bool,
     download: Option<Download<'_>>,
 ) -> Result<String, Failure> {
-    let mut child = Command::new(program)
+    let mut child = sandboxed(program, dir)
         .args(args)
-        .current_dir(dir)
-        // Downloaders handle untrusted input: hide secrets such as DATABASE_URL.
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir)
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -334,7 +389,33 @@ mod tests {
             .filter_map(|line| Some(line.split_once('=')?.0))
             .collect();
         names.sort();
-        assert_eq!(names, ["HOME", "PATH"]);
+        assert_eq!(names, ["HOME", "PATH", "TMPDIR"]);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn programs_only_have_access_to_their_directory() {
+        let dir = temporary_directory();
+        // The user of the tests can do all of this without the sandbox.
+        let outside = concat!(env!("CARGO_MANIFEST_DIR"), "/target");
+        for (script, allowed) in [
+            ("echo old > file && echo new > file && mv file new", true),
+            ("mkdir sub && mv new sub && rm -r sub", true),
+            ("cat /etc/passwd && echo > /dev/null", true),
+            (
+                concat!("cat ", env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+                false,
+            ),
+            (&format!("touch {outside}/sandbox-test"), false),
+            (&format!("cat /proc/{}/environ", std::process::id()), false),
+        ] {
+            let args = ["-c".into(), script.into()];
+            let result = run("/bin/sh", &args, &dir, 1000, false, None).await;
+            assert_eq!(result.is_ok(), allowed, "{script}: {result:?}");
+            if let Err(failure) = result {
+                assert!(failure.detail.contains("Permission denied"), "{failure:?}");
+            }
+        }
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
