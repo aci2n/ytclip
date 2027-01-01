@@ -85,3 +85,29 @@ fn every_event_is_counted() {
         .text()
         .contains(r#"ytclip_downloader_info{version="2027.01.01"} 1"#));
 }
+
+#[tokio::test]
+async fn an_unreachable_database_leaves_gaps_only_in_its_own_metrics() {
+    let metrics = Victoria::new("2027.01.01");
+    let sources = Sources {
+        pool: sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(50))
+            .connect_lazy("postgresql://127.0.0.1:1/none")
+            .unwrap(),
+        storage_limit: 100,
+        requests: Arc::new(Semaphore::new(3)),
+        max_requests: 4,
+        downloads: Downloads::new(1),
+        downloader_version: String::new(),
+    };
+    metrics.sample(&sources);
+    assert!(metrics.sample_database(&sources).await.is_err());
+    let text = metrics.text();
+    for expected in [
+        "jobs_queued NaN",
+        "storage_limit_bytes 100.0",
+        "http_requests_active 1.0",
+    ] {
+        assert!(text.contains(&format!("\nytclip_{expected}\n")), "{text}");
+    }
+}

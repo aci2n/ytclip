@@ -156,24 +156,24 @@ impl Lookups {
         state.entries.insert(url.into(), entry);
         let lookups = self.clone();
         let url = url.to_string();
+        let trigger = if job_id.is_some() {
+            Trigger::Job
+        } else {
+            Trigger::Advance
+        };
         // Not tied to the request or job: its result can serve the next one.
         tokio::spawn(async move {
-            let started = Instant::now();
             let mut stop = lookups.0.stop.subscribe();
             let result = tokio::select! {
                 biased;
                 _ = stop.wait_for(|stopped| *stopped) => return,
-                result = lookups.0.run(&url) => result,
+                result = lookups.0.run(&url, trigger) => result,
             };
-            let metrics = &lookups.0.metrics;
-            let trigger = if job_id.is_some() {
-                Trigger::Job
-            } else {
-                Trigger::Advance
-            };
-            metrics.record(Event::LookupEnded(trigger, started.elapsed()));
             if let Err(failure) = &result {
-                metrics.record(Event::LookupFailed(failure.reason));
+                lookups
+                    .0
+                    .metrics
+                    .record(Event::LookupFailed(failure.reason));
                 tracing::warn!(?job_id, detail = failure.detail, "lookup failed");
             }
             sender.send_replace(Some(result.map(Arc::new)));
@@ -200,13 +200,16 @@ async fn finished(mut outcome: watch::Receiver<Outcome>) -> Result<Arc<Info>, Fa
 }
 
 impl Inner {
-    async fn run(&self, url: &str) -> Result<Info, Failure> {
+    async fn run(&self, url: &str, trigger: Trigger) -> Result<Info, Failure> {
         let _session = self.session.lock().await;
+        let started = Instant::now();
         let dir = self.base.join(Uuid::new_v4().to_string());
         tokio::fs::create_dir_all(&dir).await?;
         let result = tokio::time::timeout(TIMEOUT, self.look_up(url, &dir))
             .await
             .unwrap_or_else(|_| Err(Failure::new(Reason::LookupTimedOut)));
+        self.metrics
+            .record(Event::LookupEnded(trigger, started.elapsed()));
         let _ = tokio::fs::remove_dir_all(&dir).await;
         result
     }

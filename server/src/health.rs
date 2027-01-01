@@ -17,7 +17,8 @@ pub fn report(metrics: &Arc<dyn Metrics>, url: &Option<String>, problem: Option<
     let metrics = metrics.clone();
     tokio::spawn(async move {
         if let Err(error) = send(&url, problem.as_deref()).await {
-            tracing::warn!(%error, "health not reported");
+            let error = network::describe(&error);
+            tracing::warn!(error, "health not reported");
             metrics.record(Event::HealthReportFailed);
         }
     });
@@ -36,8 +37,7 @@ async fn send(url: &str, problem: Option<&str>) -> reqwest::Result<()> {
             .and_then(reqwest::Response::error_for_status);
         match result {
             Ok(_) => return Ok(()),
-            // The address is a secret.
-            Err(error) if attempt == ATTEMPTS => return Err(error.without_url()),
+            Err(error) if attempt == ATTEMPTS => return Err(error),
             Err(_) => tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await,
         }
         attempt += 1;

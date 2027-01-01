@@ -15,6 +15,7 @@ use std::{
 use tokio::{sync::Semaphore, time::Instant};
 
 const PUSH_INTERVAL: Duration = Duration::from_secs(15);
+const DATABASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A fixed set of values for a label.
 pub trait Label: Copy + 'static {
@@ -185,8 +186,8 @@ pub struct Sources {
 type Number = Gauge<f64, AtomicU64>;
 type Labels<const N: usize> = [(&'static str, String); N];
 
-/// One metric for each value of a label. All exist from the start: a counter that
-/// first appears with its first event would hide that event after a restart.
+/// One metric for each value of a label. All exist from the start, so that charts
+/// show zero instead of nothing.
 struct By<L, M> {
     key: &'static str,
     family: Family<Labels<1>, M, fn() -> M>,
@@ -311,7 +312,13 @@ impl Victoria {
                 "Deleted jobs and clips",
                 Counter::default,
             ),
-            pages: By::new(r, "kind", "pages", "Opened share links", Counter::default),
+            pages: By::new(
+                r,
+                "kind",
+                "pages",
+                "Responses of share pages",
+                Counter::default,
+            ),
             transfers: By::new(
                 r,
                 "outcome",
@@ -453,7 +460,10 @@ impl Victoria {
     /// Push to the VictoriaMetrics server at this address from now on.
     pub fn start(url: &str, sources: Sources) -> reqwest::Result<Arc<Self>> {
         let client = network::client()?;
-        let url = format!("{url}/api/v1/import/prometheus");
+        // Without its own series for each start, a counter that is back at its old
+        // value by the first push would hide what happened since.
+        let start = chrono::Utc::now().timestamp();
+        let url = format!("{url}/api/v1/import/prometheus?extra_label=start={start}");
         let metrics = Arc::new(Self::new(&sources.downloader_version));
         let pushed = metrics.clone();
         tokio::spawn(async move { pushed.push_forever(&client, &url, &sources).await });
@@ -468,14 +478,16 @@ impl Victoria {
         loop {
             interval.tick().await;
             self.uptime.set(started.elapsed().as_secs_f64());
-            let result = match self.sample(sources).await {
-                Ok(()) => self.push(client, url).await.map_err(|e| e.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
+            self.sample(sources);
+            if let Err(error) = self.sample_database(sources).await {
+                tracing::warn!(error, "metrics lack the state of the database");
+            }
+            let result = self.push(client, url).await;
             // Counters are cumulative, so the next push makes up for a lost one.
             if let Err(error) = &result {
                 self.push_failures.inc();
                 if working {
+                    let error = network::describe(error);
                     tracing::warn!(error, "metrics not pushed");
                 }
             }
@@ -483,15 +495,7 @@ impl Victoria {
         }
     }
 
-    async fn sample(&self, sources: &Sources) -> Result<(), sqlx::Error> {
-        let summary = status::summary(&sources.pool).await?;
-        self.jobs_queued.set(summary.queued as f64);
-        self.jobs_running.set(summary.running as f64);
-        self.oldest_queued
-            .set(summary.oldest_seconds.unwrap_or(0) as f64);
-        self.accounts.set(summary.accounts as f64);
-        self.clips.set(summary.clips as f64);
-        self.stored.set(summary.stored as f64);
+    fn sample(&self, sources: &Sources) {
         self.storage_limit.set(sources.storage_limit as f64);
         self.database_connections.set(sources.pool.size().into());
         self.database_idle.set(sources.pool.num_idle() as f64);
@@ -499,7 +503,28 @@ impl Victoria {
         self.requests_active
             .set((sources.max_requests - free) as f64);
         self.downloads_active.set(sources.downloads.active() as f64);
-        Ok(())
+    }
+
+    /// A busy database must not keep the other metrics from being pushed.
+    async fn sample_database(&self, sources: &Sources) -> Result<(), String> {
+        let summary = tokio::time::timeout(DATABASE_TIMEOUT, status::summary(&sources.pool))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|summary| summary.map_err(|error| error.to_string()));
+        let known = summary.as_ref().ok();
+        // Old values must not look current.
+        let set = |gauge: &Number, value: fn(&status::Summary) -> i64| {
+            gauge.set(known.map_or(f64::NAN, |summary| value(summary) as f64));
+        };
+        set(&self.jobs_queued, |summary| summary.queued);
+        set(&self.jobs_running, |summary| summary.running);
+        set(&self.oldest_queued, |summary| {
+            summary.oldest_seconds.unwrap_or(0)
+        });
+        set(&self.accounts, |summary| summary.accounts);
+        set(&self.clips, |summary| summary.clips);
+        set(&self.stored, |summary| summary.stored);
+        summary.map(|_| ())
     }
 
     async fn push(&self, client: &reqwest::Client, url: &str) -> reqwest::Result<()> {

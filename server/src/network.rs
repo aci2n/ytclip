@@ -10,6 +10,21 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
+/// The error with its causes, which it does not mention itself. Leaves out the
+/// address, which can be secret.
+pub fn describe(error: &reqwest::Error) -> String {
+    let mut description = match error.status() {
+        Some(status) => format!("status {status}"),
+        None => "request failed".into(),
+    };
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        description.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    description
+}
+
 /// Abort stalled socket writes even when the HTTP response body is not polled.
 pub struct TimedListener {
     listener: TcpListener,
@@ -45,6 +60,17 @@ impl Listener for TimedListener {
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn errors_tell_causes_but_not_addresses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let request = client().unwrap().get(format!("http://{address}/secret"));
+        let error = describe(&request.send().await.unwrap_err());
+        assert!(error.contains("refused"), "{error}");
+        assert!(!error.contains("secret"), "{error}");
+    }
 
     #[tokio::test]
     async fn stalled_connection_times_out() {
