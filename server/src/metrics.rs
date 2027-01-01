@@ -463,7 +463,9 @@ impl Victoria {
         // Without its own series for each start, a counter that is back at its old
         // value by the first push would hide what happened since.
         let start = chrono::Utc::now().timestamp();
-        let url = format!("{url}/api/v1/import/prometheus?extra_label=start={start}");
+        // VictoriaMetrics' page to explore metrics only lists those with a job.
+        let labels = format!("extra_label=job=ytclip&extra_label=start={start}");
+        let url = format!("{url}/api/v1/import/prometheus?{labels}");
         let metrics = Arc::new(Self::new(&sources.downloader_version));
         let pushed = metrics.clone();
         tokio::spawn(async move { pushed.push_forever(&client, &url, &sources).await });
