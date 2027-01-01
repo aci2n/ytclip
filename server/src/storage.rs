@@ -1,5 +1,8 @@
 //! Stores finished clips and makes room for new ones.
-use crate::failure::Failure;
+use crate::{
+    failure::{Failure, Reason},
+    metrics::{Deletion, Event, Metrics},
+};
 use sqlx::{PgConnection, PgPool};
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
@@ -14,7 +17,13 @@ pub struct Clip {
 }
 
 /// Replace a job with its finished clip, atomically.
-pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result<i64, Failure> {
+pub async fn publish(
+    pool: &PgPool,
+    id: Uuid,
+    clip: &Clip,
+    limit: i64,
+    metrics: &dyn Metrics,
+) -> Result<i64, Failure> {
     let mut file = tokio::fs::File::open(&clip.path).await?;
     let size = file.metadata().await?.len() as i64;
     let mut tx = pool.begin().await?;
@@ -33,7 +42,7 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
     .execute(&mut *tx)
     .await?;
     if published.rows_affected() == 0 {
-        return Err(Failure::new("The clip was cancelled"));
+        return Err(Failure::new(Reason::Cancelled));
     }
     for n in 0.. {
         let mut chunk = Vec::with_capacity(CHUNK_BYTES);
@@ -58,12 +67,11 @@ pub async fn publish(pool: &PgPool, id: Uuid, clip: &Clip, limit: i64) -> Result
         .fetch_one(&mut *tx)
         .await?;
     if !kept {
-        return Err(Failure::new(
-            "Not enough storage for this clip. Choose a shorter range",
-        ));
+        return Err(Failure::new(Reason::StorageFull));
     }
     tx.commit().await?;
     if deleted > 0 {
+        metrics.record(Event::Deleted(Deletion::ClipForRoom, deleted));
         tracing::info!(deleted, "deleted clips to make room");
         // Lets the next clip reuse the space. Autovacuum can fall behind, and the
         // table then grows well beyond the limit.

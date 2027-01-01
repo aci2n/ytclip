@@ -3,6 +3,7 @@ use crate::{
     api::{error, internal, read_body, too_many, ApiResult, App},
     auth::{self, Caller},
     config,
+    metrics::{Event, Invite, Limit},
 };
 use axum::{
     extract::{Request, State},
@@ -133,6 +134,7 @@ pub async fn add_device(State(app): State<App>, caller: Caller) -> ApiResult {
     .await
     .map_err(internal)?;
     if recent >= DEVICE_LINKS_PER_HOUR {
+        app.metrics.record(Event::Refused(Limit::DeviceLinks));
         return Ok(too_many(
             3600,
             "Too many device links. Try again in an hour",
@@ -142,6 +144,7 @@ pub async fn add_device(State(app): State<App>, caller: Caller) -> ApiResult {
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    app.metrics.record(Event::Invite(Invite::Created));
     Ok((StatusCode::CREATED, Json(json!({ "url": url }))).into_response())
 }
 
@@ -207,6 +210,7 @@ pub async fn redeem(State(app): State<App>, request: Request) -> ApiResult {
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    app.metrics.record(Event::Invite(Invite::Redeemed));
     Ok(created())
 }
 

@@ -1,4 +1,4 @@
-use crate::failure::Failure;
+use crate::failure::{Failure, Reason};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -137,10 +137,10 @@ pub async fn run(
                 reason = known.or(reason);
                 if !authenticated {
                     remember_diagnostic(&mut diagnostics, &line);
-                } else if let Some((known, _)) = known {
+                } else if let Some(known) = known {
                     // yt-dlp can include cookie contents in diagnostic errors.
                     // Log only known error categories for authenticated runs.
-                    remember_diagnostic(&mut diagnostics, known);
+                    remember_diagnostic(&mut diagnostics, known.message());
                 } else if line.starts_with("ERROR:") {
                     remember_diagnostic(&mut diagnostics, "yt-dlp error (details omitted)");
                 }
@@ -153,9 +153,8 @@ pub async fn run(
                 let mut failure = Failure::internal(format!(
                     "{program} failed ({status}, authenticated={authenticated}): {diagnostics:?}"
                 ));
-                if let Some((message, alert)) = reason {
-                    failure.message = message.into();
-                    failure.alert = alert;
+                if let Some(reason) = reason {
+                    failure.reason = reason;
                 }
                 return Err(failure);
             }
@@ -174,40 +173,33 @@ pub async fn run(
     }
 }
 
-/// Explain common failures with a fixed message for users, and tell whether to
-/// alert the administrator.
-fn known_reason(line: &str) -> Option<(&'static str, bool)> {
+/// Recognize common failures.
+fn known_reason(line: &str) -> Option<Reason> {
     let line = line.to_ascii_lowercase();
     let has = |texts: &[&str]| texts.iter().any(|text| line.contains(text));
     Some(if has(&["confirm your age", "age-restricted"]) {
-        ("This video is age-restricted and cannot be clipped", false)
+        Reason::AgeRestricted
     } else if has(&[
         "sign in to confirm",
         "cookies are no longer valid",
         "captcha challenge",
     ]) {
-        (
-            "YouTube is blocking the server. Tell the administrator",
-            true,
-        )
+        Reason::Blocked
     } else if has(&["http error 429", "rate-limited by youtube"]) {
-        (
-            "YouTube is limiting the server's requests. Try again later",
-            true,
-        )
+        Reason::RateLimited
     } else if has(&["requested format is not available"]) {
-        ("This video is not available in the required format", true)
+        Reason::NoFormat
     } else if has(&[
         "not available in your country",
         "not made this video available",
     ]) {
-        ("This video is not available in the server's country", false)
+        Reason::RegionLocked
     } else if has(&["private video", "video unavailable", "members-only"]) {
-        ("This video is private or unavailable", false)
+        Reason::Unavailable
     } else if has(&["http error 403", "403 forbidden"]) {
-        ("YouTube refused the download. Try again later", true)
+        Reason::Refused
     } else if has(&["timed out"]) {
-        ("The connection to YouTube timed out. Try again", true)
+        Reason::ConnectionTimedOut
     } else {
         return None;
     })
@@ -254,26 +246,20 @@ mod tests {
     }
 
     #[test]
-    fn known_reasons_are_fixed_messages() {
+    fn known_reasons_are_recognized() {
         for (line, expected) in [
             ("WARNING: invalid cookie SESSION=private", None),
             (
                 "ERROR: Sign in to confirm you're not a bot, cookie private",
-                Some((
-                    "YouTube is blocking the server. Tell the administrator",
-                    true,
-                )),
+                Some(Reason::Blocked),
             ),
             (
                 "ERROR: Video unavailable. The current session has been rate-limited by YouTube",
-                Some((
-                    "YouTube is limiting the server's requests. Try again later",
-                    true,
-                )),
+                Some(Reason::RateLimited),
             ),
             (
                 "ERROR: Sign in to confirm your age",
-                Some(("This video is age-restricted and cannot be clipped", false)),
+                Some(Reason::AgeRestricted),
             ),
         ] {
             assert_eq!(known_reason(line), expected);
@@ -339,22 +325,10 @@ mod tests {
     #[tokio::test]
     async fn failures_explain_known_reasons_and_hide_details() {
         let dir = temporary_directory();
-        for (error, message, authenticated) in [
-            (
-                "private",
-                "The server could not create this clip. Try again later",
-                true,
-            ),
-            (
-                "HTTP Error 403 private",
-                "YouTube refused the download. Try again later",
-                true,
-            ),
-            (
-                "HTTP Error 403 private",
-                "YouTube refused the download. Try again later",
-                false,
-            ),
+        for (error, reason, authenticated) in [
+            ("private", Reason::Internal, true),
+            ("HTTP Error 403 private", Reason::Refused, true),
+            ("HTTP Error 403 private", Reason::Refused, false),
         ] {
             let script = format!("echo 'ERROR: {error} https://example.test/secret' >&2; exit 7");
             let (progress, _) = watch::channel(None);
@@ -366,8 +340,8 @@ mod tests {
             let failure = run("/bin/sh", &args, &dir, 100, authenticated, Some(download))
                 .await
                 .unwrap_err();
-            assert_eq!(failure.message, message);
-            assert!(failure.alert);
+            assert_eq!(failure.reason, reason);
+            assert!(reason.alert());
             assert!(failure.detail.contains("exit status: 7"));
             assert!(!failure.detail.contains("secret"));
             assert_eq!(failure.detail.contains("private"), !authenticated);

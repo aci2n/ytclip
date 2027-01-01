@@ -1,3 +1,4 @@
+use crate::metrics::Session as Outcome;
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
@@ -29,19 +30,20 @@ impl Session {
     /// Write cookies refreshed by the lookup back to the file: YouTube rejects
     /// reused older values. Skip jars that YouTube logged out, and never replace
     /// a file uploaded while the lookup was running.
-    pub async fn save(&self, directory: &Path) -> Result<(), String> {
+    pub async fn save(&self, directory: &Path) -> Result<Outcome, String> {
         let jar = tokio::fs::read_to_string(directory.join("cookies.txt"))
             .await
             .map_err(|_| "cannot read refreshed YouTube cookies")?;
         let refreshed = youtube_only(&jar);
         if read_source(&self.source).await?.as_ref() != Some(&self.content) {
-            return Ok(());
+            return Ok(Outcome::Kept);
         }
         if !validate(&refreshed)? || !logged_in(&refreshed) {
             if logged_in(&self.content) {
                 tracing::warn!("YouTube ended the configured session");
+                return Ok(Outcome::Ended);
             }
-            return Ok(());
+            return Ok(Outcome::Kept);
         }
         let temporary = self
             .source
@@ -54,7 +56,7 @@ impl Session {
             let _ = tokio::fs::remove_file(&temporary).await;
             return Err("cannot save refreshed YouTube cookies".into());
         }
-        Ok(())
+        Ok(Outcome::Refreshed)
     }
 }
 

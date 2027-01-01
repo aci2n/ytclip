@@ -1,4 +1,5 @@
 use super::*;
+use crate::metrics::Noop;
 use std::os::unix::fs::PermissionsExt;
 
 const URL: &str = "https://www.youtube.com/watch?v=abcdefghijk";
@@ -13,7 +14,12 @@ fn setup(script: &str, config: Config) -> (Lookups, PathBuf) {
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     let program = program.to_string_lossy().into_owned();
-    let lookups = Lookups::new(program, root.join("lookups"), Arc::new(config));
+    let lookups = Lookups::new(
+        program,
+        root.join("lookups"),
+        Arc::new(config),
+        Arc::new(Noop),
+    );
     (lookups, root)
 }
 
@@ -47,7 +53,7 @@ async fn failures_are_not_kept() {
     assert!(lookups.prepare(Uuid::new_v4(), URL));
     assert!(lookups.saved(URL).await.is_none());
     let failure = lookups.fresh(URL, Uuid::nil()).await.err().unwrap();
-    assert_eq!(failure.message, "This video is private or unavailable");
+    assert_eq!(failure.reason, Reason::Unavailable);
     assert_eq!(runs(&root), 2);
     std::fs::remove_dir_all(root).unwrap();
 }

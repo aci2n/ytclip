@@ -56,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !args.is_empty() {
         return Err("usage: ytclip [account | invite | status]".into());
     }
+    let mut downloader_version = String::new();
     for program in ["yt-dlp", "ffmpeg", "ffprobe", "deno"] {
         let flag = if program == "ffmpeg" || program == "ffprobe" {
             "-version"
@@ -64,16 +65,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         // This also finds out whether the sandbox works.
         let dir = std::env::temp_dir();
-        subprocess::run(program, &[flag.into()], &dir, u64::MAX, false, None)
+        let version = subprocess::run(program, &[flag.into()], &dir, u64::MAX, false, None)
             .await
             .map_err(|failure| format!("{program} unavailable: {}", failure.detail))?;
+        if program == "yt-dlp" {
+            downloader_version = version.trim().into();
+        }
     }
     let submitted = Arc::new(Notify::new());
-    let lookups = lookup::Lookups::new(
-        "yt-dlp".into(),
-        std::env::temp_dir().join("ytclip-lookups"),
-        config.clone(),
-    );
     let downloads = downloads::Downloads::new(config.max_downloads);
     let requests = Arc::new(Semaphore::new(config.max_requests));
     let metrics: Arc<dyn Metrics> = match &config.metrics_url {
@@ -84,11 +83,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 requests: requests.clone(),
                 max_requests: config.max_requests,
                 downloads: downloads.clone(),
+                downloader_version,
             };
             metrics::Victoria::start(url, sources)?
         }
         None => Arc::new(metrics::Noop),
     };
+    let lookups = lookup::Lookups::new(
+        "yt-dlp".into(),
+        std::env::temp_dir().join("ytclip-lookups"),
+        config.clone(),
+        metrics.clone(),
+    );
     let app = api::App {
         pool,
         config: config.clone(),
@@ -97,6 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         requests,
         submitted: submitted.clone(),
         lookups: lookups.clone(),
+        metrics: metrics.clone(),
     };
     // Public requests must not starve the worker of connections. It needs one for
     // its lock, one for the queue and one per job.

@@ -1,7 +1,9 @@
 //! Everything a share link makes public. Never show account or key details here.
 use crate::{
     api::{error, internal, too_many, ApiError, ApiResult, App},
+    downloads::Slot,
     media::CONTENT_TYPE,
+    metrics::{Event, Limit, Metrics, Page, Transfer},
     storage::CHUNK_BYTES,
 };
 use axum::{
@@ -10,6 +12,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use sqlx::Row;
+use std::sync::Arc;
 use uuid::Uuid;
 
 const POLICY: &str =
@@ -47,8 +50,15 @@ pub async fn page(
             .await
             .map_err(internal)?;
     if let Some((state, title)) = job {
+        let page = if state == "failed" {
+            Page::Failed
+        } else {
+            Page::Unfinished
+        };
+        app.metrics.record(Event::PageShown(page));
         return Ok(unfinished_page(&state, title.as_deref()));
     }
+    let preview = is_preview(&headers);
     let row = sqlx::query(
         r#"
         UPDATE clips
@@ -59,10 +69,16 @@ pub async fn page(
         "#,
     )
     .bind(id)
-    .bind(!is_preview(&headers))
+    .bind(!preview)
     .fetch_optional(&app.pool)
     .await
     .map_err(internal)?;
+    let page = match &row {
+        Some(_) if preview => Page::Preview,
+        Some(_) => Page::View,
+        None => Page::Missing,
+    };
+    app.metrics.record(Event::PageShown(page));
     let (status, html) = match row {
         Some(row) => {
             let title: Option<String> = row.get("title");
@@ -124,6 +140,40 @@ pub async fn image(State(app): State<App>, Path(id): Path<Uuid>) -> Result<Respo
     Ok((headers, image).into_response())
 }
 
+/// Reports a response with clip data when its body is dropped.
+struct Sending {
+    metrics: Arc<dyn Metrics>,
+    length: u64,
+    sent: u64,
+    /// Unless everything was sent.
+    outcome: Transfer,
+    _slot: Slot,
+}
+
+impl Sending {
+    fn end(&mut self, outcome: Transfer) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        // The body of a HEAD request is never read.
+        if self.sent == 0 && self.outcome == Transfer::CutOff {
+            return;
+        }
+        let outcome = if self.sent == self.length {
+            Transfer::Finished
+        } else {
+            self.outcome
+        };
+        self.metrics.record(Event::Transferred {
+            outcome,
+            bytes: self.sent,
+        });
+    }
+}
+
 /// Serve the media file, with single byte ranges.
 pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> ApiResult {
     let row = sqlx::query("SELECT bytes, title FROM clips WHERE id = $1")
@@ -134,6 +184,7 @@ pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "clip not found"))?;
     let size = row.get::<i64, _>("bytes") as u64;
     let Some(slot) = app.downloads.acquire(id) else {
+        app.metrics.record(Event::Refused(Limit::Downloads));
         return Ok(too_many(5, "download capacity reached"));
     };
     let range = headers.get("range");
@@ -155,14 +206,22 @@ pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
         (0, size - 1)
     };
     let pool = app.pool.clone();
+    let body = Sending {
+        metrics: app.metrics.clone(),
+        length: end - start + 1,
+        sent: 0,
+        outcome: Transfer::CutOff,
+        _slot: slot,
+    };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
-    let stream = futures_util::stream::try_unfold((start, slot), move |(offset, slot)| {
+    let stream = futures_util::stream::try_unfold((start, body), move |(offset, mut body)| {
         let pool = pool.clone();
         async move {
             if offset > end {
                 return Ok::<_, std::io::Error>(None);
             }
             if tokio::time::Instant::now() >= deadline {
+                body.end(Transfer::TimedOut);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     "download timed out",
@@ -170,7 +229,7 @@ pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
             }
             let chunk = CHUNK_BYTES as u64;
             let count = (end - offset + 1).min(chunk - offset % chunk);
-            let bytes: Vec<u8> = tokio::time::timeout_at(
+            let read = tokio::time::timeout_at(
                 deadline,
                 sqlx::query_scalar(
                     r#"
@@ -185,13 +244,21 @@ pub async fn clip(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
                 .bind(count as i32)
                 .fetch_one(&pool),
             )
-            .await
-            .map_err(std::io::Error::other)?
-            .map_err(std::io::Error::other)?;
+            .await;
+            body.end(match &read {
+                Ok(Ok(_)) => Transfer::CutOff,
+                Ok(Err(_)) => Transfer::Failed,
+                Err(_) => Transfer::TimedOut,
+            });
+            let bytes: Vec<u8> = read
+                .map_err(std::io::Error::other)?
+                .map_err(std::io::Error::other)?;
             if bytes.len() != count as usize {
+                body.end(Transfer::Failed);
                 return Err(std::io::Error::other("clip deleted during download"));
             }
-            Ok(Some((bytes, (offset + count, slot))))
+            body.sent += count;
+            Ok(Some((bytes, (offset + count, body))))
         }
     });
     let mut response = (

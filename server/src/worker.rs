@@ -1,16 +1,22 @@
 use crate::{
     config::Config,
     cookies,
-    failure::Failure,
+    failure::{Failure, Reason},
     health,
     lookup::{Info, Lookups},
     media,
-    metrics::Metrics,
+    metrics::{Event, JobOutcome, Metrics, Reuse, Step},
     storage::{self, Clip},
     subprocess::{self, Download},
 };
 use sqlx::{postgres::PgRow, PgPool, Row};
-use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    future::Future,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
@@ -22,6 +28,8 @@ struct Job {
     /// Seconds from the beginning of the video.
     start: f64,
     end: f64,
+    /// Seconds in the queue.
+    waited: f64,
 }
 
 impl From<PgRow> for Job {
@@ -31,6 +39,7 @@ impl From<PgRow> for Job {
             url: row.get("url"),
             start: row.get::<i64, _>("start_ms") as f64 / 1000.0,
             end: row.get::<i64, _>("end_ms") as f64 / 1000.0,
+            waited: row.get("waited"),
         }
     }
 }
@@ -61,7 +70,7 @@ async fn monitor(
                 .await?
         };
         if !exists {
-            return Err(Failure::new("The clip was cancelled"));
+            return Err(Failure::new(Reason::Cancelled));
         }
     }
 }
@@ -130,9 +139,7 @@ async fn check_size(path: &Path, limit: u64) -> Result<(), Failure> {
         return Err(Failure::internal("empty media file"));
     }
     if size > limit {
-        return Err(Failure::new(
-            "The clip is too large. Choose a shorter range",
-        ));
+        return Err(Failure::new(Reason::TooLarge));
     }
     Ok(())
 }
@@ -158,11 +165,23 @@ async fn download(
     let reported = output
         .lines()
         .find_map(|line| line.strip_prefix("CLIP_READY "));
-    reported.map(Into::into).ok_or_else(|| Failure {
+    reported.map(Into::into).ok_or_else(|| {
         // Without this, yt-dlp could not tell whether the video is public.
-        alert: !info.json.contains(r#""availability": ""#),
-        ..Failure::new("The video must be public, not live, and contain the requested range")
+        let known = info.json.contains(r#""availability": ""#);
+        Failure::new(if known {
+            Reason::Unsuitable
+        } else {
+            Reason::UnknownAvailability
+        })
     })
+}
+
+/// Report how long a step takes, unless it is dropped.
+async fn timed<T>(metrics: &dyn Metrics, step: Step, work: impl Future<Output = T>) -> T {
+    let started = Instant::now();
+    let result = work.await;
+    metrics.record(Event::StepEnded(step, started.elapsed()));
+    result
 }
 
 /// Download, trim and verify a clip.
@@ -173,44 +192,57 @@ async fn create(
     config: &Config,
     lookups: &Lookups,
     progress: &watch::Sender<Option<f64>>,
+    metrics: &dyn Metrics,
 ) -> Result<Clip, Failure> {
     let limit = config.clip_bytes;
     let seconds = job.end - job.start;
-    let reported = match lookups.saved(&job.url).await {
-        Some(info) => match download(job, dir, downloader, limit, &info, progress).await {
+    let download = async |info: &Info| {
+        let work = download(job, dir, downloader, limit, info, progress);
+        timed(metrics, Step::Download, work).await
+    };
+    let saved = lookups.saved(&job.url).await;
+    metrics.record(Event::LookupReuse(if saved.is_some() {
+        Reuse::Hit
+    } else {
+        Reuse::Miss
+    }));
+    let reported = match saved {
+        Some(info) => match download(&info).await {
             Ok(reported) => reported,
             // The addresses may have stopped working, or a live stream ended.
             Err(failure) => {
                 tracing::warn!(job_id = %job.id, detail = failure.detail, "retrying");
+                metrics.record(Event::JobRetried);
                 tokio::fs::remove_dir_all(dir).await?;
                 tokio::fs::create_dir(dir).await?;
                 progress.send_replace(None);
                 let info = lookups.fresh(&job.url, job.id).await?;
-                download(job, dir, downloader, limit, &info, progress).await?
+                download(&info).await?
             }
         },
         None => {
             let info = lookups.fresh(&job.url, job.id).await?;
-            download(job, dir, downloader, limit, &info, progress).await?
+            download(&info).await?
         }
     };
     let path = dir.join(media::SOURCE_FILE);
     check_size(&path, limit).await?;
     progress.send_replace(None);
-    let path = media::trim(&path, seconds, limit).await?;
+    let path = timed(metrics, Step::Trim, media::trim(&path, seconds, limit)).await?;
     check_size(&path, limit).await?;
-    let probe = media::probe(&path, limit).await?;
+    let probe = timed(metrics, Step::Probe, media::probe(&path, limit)).await?;
     // YouTube reports whole seconds, so its last second can be incomplete.
     let at_end = reported
         .parse::<f64>()
         .is_ok_and(|reported| job.end > reported - 1.);
     media::verify(&probe, seconds, at_end)?;
     // A clip without a preview image is still useful.
-    let thumbnail = media::thumbnail(&path, limit)
+    let thumbnail = timed(metrics, Step::Thumbnail, media::thumbnail(&path, limit))
         .await
-        .inspect_err(
-            |error| tracing::warn!(job_id = %job.id, detail = error.detail, "no thumbnail"),
-        )
+        .inspect_err(|error| {
+            tracing::warn!(job_id = %job.id, detail = error.detail, "no thumbnail");
+            metrics.record(Event::ThumbnailMissing);
+        })
         .ok();
     Ok(Clip { path, thumbnail })
 }
@@ -237,7 +269,7 @@ async fn next_job(pool: &PgPool) -> Result<Option<Job>, sqlx::Error> {
         SET state = 'running'
         FROM next
         WHERE jobs.id = next.id
-        RETURNING jobs.*
+        RETURNING jobs.*, extract(epoch FROM now() - jobs.created_at)::float8 AS waited
         "#,
     )
     .fetch_optional(pool)
@@ -252,15 +284,17 @@ async fn process(
     downloader: &str,
     config: &Config,
     lookups: &Lookups,
+    metrics: &dyn Metrics,
 ) -> Result<i64, Failure> {
     tokio::fs::create_dir(dir).await?;
     let (progress, updates) = watch::channel(None);
     // Dropping the unfinished branch also kills its subprocesses.
     let clip = tokio::select! {
-        clip = create(job, dir, downloader, config, lookups, &progress) => clip?,
+        clip = create(job, dir, downloader, config, lookups, &progress, metrics) => clip?,
         Err(failure) = monitor(pool, job.id, updates) => return Err(failure),
     };
-    storage::publish(pool, job.id, &clip, config.storage_bytes).await
+    let publish = storage::publish(pool, job.id, &clip, config.storage_bytes, metrics);
+    timed(metrics, Step::Publish, publish).await
 }
 
 /// Run jobs until an error occurs. `submitted` wakes the worker for new ones.
@@ -302,17 +336,20 @@ async fn run_inner(
     if !acquired {
         return Err("another server worker is active".into());
     }
-    sqlx::query(
+    let interrupted = sqlx::query(
         r#"
         UPDATE jobs
         SET state = 'failed',
-            error = 'The server restarted while making this clip. Try again',
+            error = $1,
             failed_at = now()
         WHERE state = 'running'
         "#,
     )
+    .bind(Reason::Interrupted.message())
     .execute(&pool)
-    .await?;
+    .await?
+    .rows_affected();
+    metrics.record(Event::JobsFailed(Reason::Interrupted, interrupted));
     if base.exists() {
         tokio::fs::remove_dir_all(&base).await?;
     }
@@ -332,32 +369,47 @@ async fn run_inner(
             let metrics = metrics.clone();
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
-                let started = std::time::Instant::now();
+                metrics.record(Event::JobStarted { waited: job.waited });
+                let started = Instant::now();
                 let result = tokio::time::timeout(
                     config.job_timeout,
-                    process(&pool, &job, &dir, &downloader, &config, &lookups),
+                    process(&pool, &job, &dir, &downloader, &config, &lookups, &*metrics),
                 )
                 .await
                 .unwrap_or_else(|_| {
-                    Err(Failure::alert("The clip took too long. Try a shorter range"))
+                    Err(Failure::new(Reason::TooLong))
                 });
-                let duration_ms = started.elapsed().as_millis() as u64;
+                let duration = started.elapsed();
+                let duration_ms = duration.as_millis() as u64;
+                let completed = |bytes| {
+                    tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
+                    metrics.record(Event::JobEnded(JobOutcome::Completed, duration));
+                    metrics.record(Event::Published { bytes });
+                };
                 match result {
                     Ok(bytes) => {
-                        tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
+                        completed(bytes);
                         health::report(&metrics, &config.hc_clips_url, None);
                     }
-                    Err(Failure { message, detail, alert }) => {
-                        let published = mark_failed(&pool, job.id, &message)
+                    Err(Failure { reason, detail }) => {
+                        let published = mark_failed(&pool, job.id, reason.message())
                             .await
                             .inspect_err(|error| {
                                 tracing::warn!(job_id = %job.id, duration_ms, detail, %error, "job outcome unknown");
                             })?;
                         if let Some(bytes) = published {
-                            tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
+                            completed(bytes);
                         } else {
                             tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
-                            if alert {
+                            let outcome = if reason == Reason::Cancelled {
+                                JobOutcome::Cancelled
+                            } else {
+                                metrics.record(Event::JobsFailed(reason, 1));
+                                JobOutcome::Failed
+                            };
+                            metrics.record(Event::JobEnded(outcome, duration));
+                            if reason.alert() {
+                                let message = reason.message().into();
                                 health::report(&metrics, &config.hc_clips_url, Some(message));
                             }
                         }

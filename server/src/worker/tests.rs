@@ -1,5 +1,5 @@
 use super::*;
-use crate::metrics::Noop;
+use crate::metrics::{Recorder, Session};
 use crate::tests::{add_account, with_database};
 use std::path::PathBuf;
 use tokio::process::Command;
@@ -11,6 +11,7 @@ fn arguments_keep_safety_filters() {
         url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
         start: 42.817,
         end: 50.5,
+        waited: 0.,
     };
     let arguments = |authenticated| arguments(&job, 1000, authenticated).join(" ");
     let anonymous = arguments(false);
@@ -206,7 +207,13 @@ esac
     // Saved lookups that stopped working are replaced.
     let config = Arc::new(Config::default());
     let downloader = script.to_string_lossy().into_owned();
-    let lookups = Lookups::new(downloader.clone(), root.join("lookups"), config.clone());
+    let metrics = Arc::new(Recorder::default());
+    let lookups = Lookups::new(
+        downloader.clone(),
+        root.join("lookups"),
+        config.clone(),
+        metrics.clone(),
+    );
     for url in [
         "https://youtu.be/refuserefus",
         "https://youtu.be/streamended",
@@ -234,7 +241,7 @@ esac
         config,
         submitted.clone(),
         lookups,
-        Arc::new(Noop),
+        metrics.clone(),
     ));
     struct AbortWorker(tokio::task::AbortHandle);
     impl Drop for AbortWorker {
@@ -325,6 +332,24 @@ esac
             .unwrap();
     })
     .await;
+    for event in [
+        Event::JobsFailed(Reason::Interrupted, 1),
+        Event::JobsFailed(Reason::Internal, 1),
+        Event::LookupFailed(Reason::Internal),
+        Event::LookupReuse(Reuse::Hit),
+        Event::LookupReuse(Reuse::Miss),
+        Event::Session(Session::Absent),
+    ] {
+        assert!(metrics.has(event.clone()), "{event:?}");
+    }
+    let ended = |outcome| {
+        metrics.count(|event| matches!(event, Event::JobEnded(ended, _) if *ended == outcome))
+    };
+    assert_eq!(ended(JobOutcome::Completed), 3);
+    assert_eq!(ended(JobOutcome::Cancelled), 1);
+    assert_eq!(metrics.count(|event| *event == Event::JobRetried), 2);
+    let published = |event: &Event| matches!(event, Event::Published { .. });
+    assert_eq!(metrics.count(published), 3);
     worker.abort();
     let _ = worker.await;
     tokio::fs::remove_dir_all(root).await.unwrap();

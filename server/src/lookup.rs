@@ -1,6 +1,12 @@
 //! Finds a video's formats and addresses with yt-dlp, possibly before a clip is
 //! requested. Results stay in memory for a while.
-use crate::{config::Config, cookies, failure::Failure, subprocess};
+use crate::{
+    config::Config,
+    cookies,
+    failure::{Failure, Reason},
+    metrics::{Event, Metrics, Session, Trigger},
+    subprocess,
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -57,10 +63,16 @@ struct Inner {
     /// Concurrent lookups would overwrite each other's refreshed cookies.
     session: tokio::sync::Mutex<()>,
     stop: watch::Sender<bool>,
+    metrics: Arc<dyn Metrics>,
 }
 
 impl Lookups {
-    pub fn new(downloader: String, base: PathBuf, config: Arc<Config>) -> Self {
+    pub fn new(
+        downloader: String,
+        base: PathBuf,
+        config: Arc<Config>,
+        metrics: Arc<dyn Metrics>,
+    ) -> Self {
         // A crash can leave copies of the YouTube session behind.
         let _ = std::fs::remove_dir_all(&base);
         Self(Arc::new(Inner {
@@ -70,6 +82,7 @@ impl Lookups {
             state: Mutex::default(),
             session: tokio::sync::Mutex::default(),
             stop: watch::channel(false).0,
+            metrics,
         }))
     }
 
@@ -145,13 +158,22 @@ impl Lookups {
         let url = url.to_string();
         // Not tied to the request or job: its result can serve the next one.
         tokio::spawn(async move {
+            let started = Instant::now();
             let mut stop = lookups.0.stop.subscribe();
             let result = tokio::select! {
                 biased;
                 _ = stop.wait_for(|stopped| *stopped) => return,
                 result = lookups.0.run(&url) => result,
             };
+            let metrics = &lookups.0.metrics;
+            let trigger = if job_id.is_some() {
+                Trigger::Job
+            } else {
+                Trigger::Advance
+            };
+            metrics.record(Event::LookupEnded(trigger, started.elapsed()));
             if let Err(failure) = &result {
+                metrics.record(Event::LookupFailed(failure.reason));
                 tracing::warn!(?job_id, detail = failure.detail, "lookup failed");
             }
             sender.send_replace(Some(result.map(Arc::new)));
@@ -184,11 +206,7 @@ impl Inner {
         tokio::fs::create_dir_all(&dir).await?;
         let result = tokio::time::timeout(TIMEOUT, self.look_up(url, &dir))
             .await
-            .unwrap_or_else(|_| {
-                Err(Failure::alert(
-                    "YouTube took too long to respond. Try again",
-                ))
-            });
+            .unwrap_or_else(|_| Err(Failure::new(Reason::LookupTimedOut)));
         let _ = tokio::fs::remove_dir_all(&dir).await;
         result
     }
@@ -206,11 +224,14 @@ impl Inner {
         let output =
             subprocess::run(&self.downloader, &args, dir, limit, authenticated, None).await;
         // yt-dlp also refreshes cookies when it fails.
-        if let Some(session) = &session {
-            if let Err(error) = session.save(dir).await {
+        let session = match &session {
+            Some(session) => session.save(dir).await.unwrap_or_else(|error| {
                 tracing::warn!(%error, "YouTube session not updated");
-            }
-        }
+                Session::Failed
+            }),
+            None => Session::Absent,
+        };
+        self.metrics.record(Event::Session(session));
         Ok(Info {
             json: output?,
             authenticated,

@@ -1,4 +1,7 @@
-use crate::api::{error, internal, ApiError, App};
+use crate::{
+    api::{error, internal, ApiError, App},
+    metrics::{Event, KeyProblem},
+};
 use axum::{
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
@@ -70,14 +73,20 @@ impl FromRequestParts<App> for Caller {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .filter(|v| valid_token(v))
-            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "API key required"))?;
+            .ok_or_else(|| {
+                app.metrics.record(Event::KeyRejected(KeyProblem::Missing));
+                error(StatusCode::UNAUTHORIZED, "API key required")
+            })?;
         let key =
             sqlx::query("SELECT id, account_id FROM api_keys WHERE digest = $1 AND NOT revoked")
                 .bind(digest(token))
                 .fetch_optional(&app.pool)
                 .await
                 .map_err(internal)?
-                .ok_or_else(invalid_key)?;
+                .ok_or_else(|| {
+                    app.metrics.record(Event::KeyRejected(KeyProblem::Invalid));
+                    invalid_key()
+                })?;
         Ok(Self {
             account: key.get("account_id"),
             key: key.get("id"),

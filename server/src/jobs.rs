@@ -2,6 +2,7 @@
 use crate::{
     api::{error, internal, read_body, too_many, ApiResult, App},
     auth::Caller,
+    metrics::{Deletion, Event, Limit},
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -91,6 +92,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     // Limit admissions before they can occupy database connections.
     let wait = tokio::time::timeout(Duration::from_secs(1), app.admissions.acquire());
     let Ok(_permit) = wait.await else {
+        app.metrics.record(Event::Refused(Limit::Admissions));
         return Ok(too_many(
             1,
             "Too many clips are being submitted. Try again in a moment",
@@ -135,6 +137,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
     .map_err(internal)?;
     let duration = request.end_ms - request.start_ms;
     if usage.get::<i64, _>("recent") >= app.config.account_jobs_per_minute {
+        app.metrics.record(Event::Refused(Limit::JobsPerMinute));
         let limit = app.config.account_jobs_per_minute;
         return Ok(too_many(
             60,
@@ -142,6 +145,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
         ));
     }
     if pending >= app.config.account_pending_jobs {
+        app.metrics.record(Event::Refused(Limit::PendingJobs));
         let limit = app.config.account_pending_jobs;
         return Ok(too_many(
             60,
@@ -149,6 +153,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
         ));
     }
     if usage.get::<i64, _>("duration") + duration > app.config.account_daily_ms {
+        app.metrics.record(Event::Refused(Limit::DailyDuration));
         let minutes = app.config.account_daily_ms / 60_000;
         return Ok(too_many(
             3600,
@@ -161,6 +166,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
             .await
             .map_err(internal)?;
     if queued >= app.config.max_pending_jobs {
+        app.metrics.record(Event::Refused(Limit::ServerQueue));
         return Ok(too_many(
             60,
             "Too many clips are waiting on the server. Try again later",
@@ -191,6 +197,7 @@ pub async fn create(State(app): State<App>, caller: Caller, request: Request) ->
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     app.submitted.notify_one();
+    app.metrics.record(Event::Submitted { clip_ms: duration });
     let job = json!({ "id": id, "share_url": share_url(id) });
     Ok((StatusCode::ACCEPTED, Json(job)).into_response())
 }
@@ -205,6 +212,7 @@ pub async fn prepare(State(app): State<App>, caller: Caller, request: Request) -
     let request: LookupRequest = read_body(request).await?;
     let url = video_url(&request.url).map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
     if !app.lookups.prepare(caller.account, &url) {
+        app.metrics.record(Event::Refused(Limit::Lookups));
         return Ok(too_many(60, "too many lookups"));
     }
     Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
@@ -303,17 +311,25 @@ pub async fn get(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
 pub async fn delete(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> ApiResult {
     let mut deleted = 0;
     // In this order, because finishing a job replaces it with a clip.
-    for query in [
-        "DELETE FROM jobs WHERE id = $1 AND account_id = $2",
-        "DELETE FROM clips WHERE id = $1 AND account_id = $2",
+    for (query, kind) in [
+        (
+            "DELETE FROM jobs WHERE id = $1 AND account_id = $2",
+            Deletion::JobByUser,
+        ),
+        (
+            "DELETE FROM clips WHERE id = $1 AND account_id = $2",
+            Deletion::ClipByUser,
+        ),
     ] {
-        deleted += sqlx::query(query)
+        let count = sqlx::query(query)
             .bind(id)
             .bind(caller.account)
             .execute(&app.pool)
             .await
             .map_err(internal)?
             .rows_affected();
+        app.metrics.record(Event::Deleted(kind, count));
+        deleted += count;
     }
     if deleted == 0 {
         return Err(error(StatusCode::NOT_FOUND, "The clip was already deleted"));

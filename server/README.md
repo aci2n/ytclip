@@ -180,6 +180,12 @@ Run `make status` (or `make run RUN_ARGS=status` against a development database)
 
 Run `make dump-logs` (optionally with `LOG_LINES=500`) after reproducing a failure. It saves recent service journal and container logs, along with media tool versions, in ignored `server/logs/` files. Log entries include processing duration in milliseconds, published bytes, and subprocess exit status. Job-triggered lookup failures carry a job ID. Failed unauthenticated media runs include up to 16 lines of stderr with URL tokens redacted. Authenticated runs report only safe error categories. Collect these diagnostics after updating the server image and reproducing the error.
 
+## Metrics
+
+With `METRICS_URL`, the server pushes metrics about requests, submissions, jobs, lookups, share links, storage and its database connections. Their names start with `ytclip_`. They count from the start of the server and never include accounts, videos, clips or addresses. Events of the last seconds before a restart can be missing, and so are invites issued on the command line. Use `make status` to find out about single jobs.
+
+Code reports an `Event` to the `Metrics` interface in `src/metrics.rs`, which knows all names and labels. Without `METRICS_URL`, it ignores events.
+
 ## Optional YouTube session
 
 The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A missing file, or one with only the Netscape header, keeps downloads unauthenticated. yt-dlp saves cookies only when it exits, so a lookup that times out after two minutes keeps the old ones. The file is replaced by renaming, so mount its directory.

@@ -6,6 +6,7 @@ use crate::{
     downloads::Downloads,
     invites,
     lookup::Lookups,
+    metrics::{Deletion, Event, Invite, KeyProblem, Limit, Page, Recorder, Transfer},
     storage, worker,
 };
 use axum::{
@@ -14,6 +15,7 @@ use axum::{
     response::Response,
     Router,
 };
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
@@ -65,6 +67,7 @@ pub(crate) async fn add_account(pool: &PgPool, name: &str, token: &str) -> Uuid 
 /// The API on a test database, with one account.
 struct Server {
     app: App,
+    metrics: Arc<Recorder>,
     router: Router,
     lookups_dir: PathBuf,
     account: Uuid,
@@ -80,18 +83,21 @@ impl Server {
             ..Config::default()
         });
         let lookups_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let metrics = Arc::new(Recorder::default());
         let app = App {
             pool: pool.clone(),
             config: config.clone(),
-            lookups: Lookups::new("true".into(), lookups_dir.clone(), config),
+            lookups: Lookups::new("true".into(), lookups_dir.clone(), config, metrics.clone()),
             downloads: Downloads::new(1),
             admissions: Arc::new(Semaphore::new(16)),
             requests: Arc::new(Semaphore::new(64)),
             submitted: Arc::default(),
+            metrics: metrics.clone(),
         };
         Self {
             router: router(app.clone()),
             app,
+            metrics,
             lookups_dir,
             account,
             token,
@@ -184,7 +190,9 @@ async fn publish(pool: &PgPool, id: Uuid, content: &[u8]) {
         path,
         thumbnail: Some(b"image".to_vec()),
     };
-    storage::publish(pool, id, &clip, i64::MAX).await.unwrap();
+    storage::publish(pool, id, &clip, i64::MAX, &Recorder::default())
+        .await
+        .unwrap();
     tokio::fs::remove_file(clip.path).await.unwrap();
 }
 
@@ -307,6 +315,14 @@ async fn check_submissions(pool: PgPool) {
     }
     let response = server.submit().await;
     assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(server.metrics.has(Event::Submitted { clip_ms: 1000 }));
+    let accepted = |event: &Event| {
+        matches!(
+            event,
+            Event::Request { method: "POST", route, status: 202, .. } if route == "/api/jobs"
+        )
+    };
+    assert_eq!(server.metrics.count(accepted), 1);
     let rows: (i64, i64) =
         sqlx::query_as("SELECT (SELECT count(*) FROM submissions), (SELECT count(*) FROM jobs)")
             .fetch_one(&pool)
@@ -445,6 +461,18 @@ async fn check_jobs(pool: PgPool) {
         StatusCode::NOT_FOUND
     );
     assert_eq!(server.list(other).await.len(), 1);
+    for event in [
+        Event::KeyRejected(KeyProblem::Missing),
+        Event::PageShown(Page::View),
+        Event::PageShown(Page::Missing),
+        Event::Deleted(Deletion::JobByUser, 1),
+        Event::Deleted(Deletion::ClipByUser, 1),
+    ] {
+        assert!(server.metrics.has(event.clone()), "{event:?}");
+    }
+    // IDs are secret, and must not end up in metrics.
+    let leak = |event: &Event| format!("{event:?}").contains(&id.to_string());
+    assert_eq!(server.metrics.count(leak), 0);
 }
 
 #[tokio::test]
@@ -540,7 +568,30 @@ async fn check_media(pool: PgPool) {
     );
     let refused = server.get(&path).await;
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
-    drop(held);
+    assert!(server.metrics.has(Event::Refused(Limit::Downloads)));
+    // The client leaves after the first chunk.
+    let mut stream = held.into_body().into_data_stream();
+    stream.next().await.unwrap().unwrap();
+    drop(stream);
+    assert!(server.metrics.has(Event::Transferred {
+        outcome: Transfer::CutOff,
+        bytes: chunk as u64,
+    }));
+    assert!(server.metrics.has(Event::Transferred {
+        outcome: Transfer::Finished,
+        bytes: size as u64,
+    }));
+    // The body of a HEAD request is not sent.
+    let transfers = || {
+        server
+            .metrics
+            .count(|event| matches!(event, Event::Transferred { .. }))
+    };
+    let before = transfers();
+    let response = server.send(request("HEAD", &path, None, "")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(response);
+    assert_eq!(transfers(), before);
     let response = server.get_with(&path, "range", "bytes=99999999-").await;
     assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(
@@ -719,7 +770,11 @@ async fn check_storage(pool: PgPool) {
         path,
         thumbnail: None,
     };
-    storage::publish(pool, id, &clip, 50).await.unwrap();
+    let metrics = Recorder::default();
+    storage::publish(pool, id, &clip, 50, &metrics)
+        .await
+        .unwrap();
+    assert!(metrics.has(Event::Deleted(Deletion::ClipForRoom, 1)));
     let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM clips ORDER BY bytes")
         .fetch_all(pool)
         .await
@@ -728,7 +783,9 @@ async fn check_storage(pool: PgPool) {
     // A clip that cannot stay fails, and leaves its job and other clips alone.
     let large = add_job(pool, b).await;
     tokio::fs::write(&clip.path, [0; 45]).await.unwrap();
-    assert!(storage::publish(pool, large, &clip, 50).await.is_err());
+    assert!(storage::publish(pool, large, &clip, 50, &metrics)
+        .await
+        .is_err());
     let left: (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM clips), (SELECT count(*) FROM jobs WHERE id = $1)",
     )
@@ -738,7 +795,7 @@ async fn check_storage(pool: PgPool) {
     .unwrap();
     assert_eq!(left, (2, 1));
     // A job deleted meanwhile must not become a clip.
-    let cancelled = storage::publish(pool, Uuid::new_v4(), &clip, 50).await;
+    let cancelled = storage::publish(pool, Uuid::new_v4(), &clip, 50, &metrics).await;
     assert!(cancelled.is_err());
     tokio::fs::remove_file(clip.path).await.unwrap();
 }
@@ -839,6 +896,9 @@ async fn check_invites(pool: PgPool) {
     assert!(accounts::revoke(&pool, account).await.unwrap());
     let repeated = server.redeem(&code, token).await;
     assert_eq!(repeated.status(), StatusCode::GONE);
+    // Repeated requests did not count.
+    let redeemed = |event: &Event| *event == Event::Invite(Invite::Redeemed);
+    assert_eq!(server.metrics.count(redeemed), 1);
 }
 
 #[tokio::test]

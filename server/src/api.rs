@@ -1,14 +1,21 @@
-use crate::{config::Config, downloads::Downloads, invites, jobs, lookup::Lookups, share};
+use crate::{
+    config::Config,
+    downloads::Downloads,
+    invites, jobs,
+    lookup::Lookups,
+    metrics::{Event, Limit, Metrics},
+    share,
+};
 use axum::{
-    extract::{DefaultBodyLimit, FromRequest, State},
-    http::{HeaderValue, StatusCode},
+    extract::{DefaultBodyLimit, FromRequest, MatchedPath, State},
+    http::{HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde_json::json;
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 use tokio::sync::{Notify, Semaphore};
 
 const BODY_LIMIT: usize = 16 * 1024;
@@ -24,6 +31,7 @@ pub struct App {
     /// Tells the worker about new jobs.
     pub submitted: Arc<Notify>,
     pub lookups: Lookups,
+    pub metrics: Arc<dyn Metrics>,
 }
 
 pub type ApiError = (StatusCode, Json<serde_json::Value>);
@@ -68,10 +76,36 @@ async fn limit_requests(
     next: axum::middleware::Next,
 ) -> Response {
     let Ok(_permit) = app.requests.try_acquire() else {
+        app.metrics.record(Event::Refused(Limit::Requests));
         let (status, body) = error(StatusCode::SERVICE_UNAVAILABLE, "The server is busy");
         return (status, [("retry-after", "1")], body).into_response();
     };
     next.run(request).await
+}
+
+async fn count_requests(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let started = Instant::now();
+    let method = match *request.method() {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::DELETE => "DELETE",
+        _ => "other",
+    };
+    let route = request.extensions().get::<MatchedPath>();
+    let route = route.map_or("other", MatchedPath::as_str).to_string();
+    let response = next.run(request).await;
+    app.metrics.record(Event::Request {
+        method,
+        route,
+        status: response.status().as_u16(),
+        duration: started.elapsed(),
+    });
+    response
 }
 
 pub fn router(app: App) -> Router {
@@ -102,6 +136,10 @@ pub fn router(app: App) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             limit_requests,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            count_requests,
         ))
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
