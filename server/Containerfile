@@ -18,7 +18,7 @@ FROM docker.io/library/debian:forky-slim AS runtime
 # changes of YouTube.
 ARG PATCH_DATE=unset
 RUN echo "Packages as of ${PATCH_DATE}" \
-    && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 python3-venv libstdc++6 \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg python3 python3-venv libstdc++6 \
     && python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]>=2026.12.12.dev0" \
     && rm -rf /var/lib/apt/lists/* \

@@ -3,6 +3,13 @@ use std::{io, net::SocketAddr, pin::Pin, time::Duration};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_io_timeout::TimeoutStream;
 
+/// For the server's own requests to other services.
+pub fn client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+}
+
 /// Abort stalled socket writes even when the HTTP response body is not polled.
 pub struct TimedListener {
     listener: TcpListener,

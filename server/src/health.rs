@@ -1,7 +1,9 @@
 //! Reports to checks of Healthchecks.io, which email the administrator when they
 //! change.
-use std::process::Stdio;
-use tokio::{io::AsyncWriteExt, process::Command};
+use crate::network;
+use std::time::Duration;
+
+const ATTEMPTS: u32 = 6;
 
 /// Report success or a problem to the check at this address, if there is one,
 /// without waiting for it.
@@ -16,28 +18,25 @@ pub fn report(url: &Option<String>, problem: Option<String>) {
     });
 }
 
-async fn send(url: &str, problem: Option<&str>) -> std::io::Result<()> {
+async fn send(url: &str, problem: Option<&str>) -> reqwest::Result<()> {
     let path = if problem.is_some() { "/fail" } else { "" };
-    let mut child = Command::new("curl")
-        .args(["--silent", "--fail", "--max-time", "10"])
-        .args(["--retry", "5", "--retry-all-errors"])
-        .args(["--data-raw", problem.unwrap_or_default()])
-        // Other processes can see arguments, and the address is a secret.
-        .args(["--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut stdin = child.stdin.take().unwrap();
-    stdin
-        .write_all(format!("url = \"{url}{path}\"\n").as_bytes())
-        .await?;
-    drop(stdin);
-    let status = child.wait().await?;
-    if status.success() {
-        return Ok(());
+    let client = network::client()?;
+    let mut attempt = 1;
+    loop {
+        let result = client
+            .post(format!("{url}{path}"))
+            .body(problem.unwrap_or_default().to_string())
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status);
+        match result {
+            Ok(_) => return Ok(()),
+            // The address is a secret.
+            Err(error) if attempt == ATTEMPTS => return Err(error.without_url()),
+            Err(_) => tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await,
+        }
+        attempt += 1;
     }
-    Err(std::io::Error::other(format!("curl failed ({status})")))
 }
 
 #[cfg(test)]
