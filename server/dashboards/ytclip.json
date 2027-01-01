@@ -1,0 +1,363 @@
+{
+  "title": "ytclip",
+  "rows": [
+    {
+      "title": "Overview",
+      "panels": [
+        {
+          "title": "Finished jobs",
+          "description": "Cancelled jobs were deleted while running.",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_job_seconds_count)) by (outcome)"
+          ],
+          "alias": [
+            "{{outcome}}"
+          ]
+        },
+        {
+          "title": "Queue",
+          "width": 4,
+          "expr": [
+            "max(ytclip_jobs_queued)",
+            "max(ytclip_jobs_running)"
+          ],
+          "alias": [
+            "waiting",
+            "running"
+          ]
+        },
+        {
+          "title": "Storage",
+          "unit": "GB",
+          "width": 4,
+          "expr": [
+            "max(ytclip_stored_bytes) / 1e9",
+            "max(ytclip_storage_limit_bytes) / 1e9"
+          ],
+          "alias": [
+            "stored",
+            "limit"
+          ]
+        },
+        {
+          "title": "Opened share links",
+          "description": "Chat apps fetch previews. Pages of unfinished clips reload themselves, so they do not count.",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_pages_total{kind!=\"unfinished\"})) by (kind)"
+          ],
+          "alias": [
+            "{{kind}}"
+          ]
+        },
+        {
+          "title": "Accounts and clips",
+          "width": 4,
+          "expr": [
+            "max(ytclip_accounts)",
+            "max(ytclip_clips)"
+          ],
+          "alias": [
+            "accounts",
+            "clips"
+          ]
+        },
+        {
+          "title": "Uptime",
+          "unit": "h",
+          "width": 4,
+          "expr": [
+            "max(ytclip_uptime_seconds) / 3600"
+          ],
+          "alias": [
+            "uptime"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Jobs",
+      "panels": [
+        {
+          "title": "Failures by reason",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_job_failures_total)) by (reason) > 0"
+          ],
+          "alias": [
+            "{{reason}}"
+          ]
+        },
+        {
+          "title": "Time to make a clip",
+          "description": "Completed jobs of the last hour, without waiting in the queue.",
+          "unit": "s",
+          "width": 6,
+          "expr": [
+            "histogram_quantile(0.5, sum(increase(ytclip_job_seconds_bucket{outcome=\"completed\"}[1h])) by (le))",
+            "histogram_quantile(0.95, sum(increase(ytclip_job_seconds_bucket{outcome=\"completed\"}[1h])) by (le))"
+          ],
+          "alias": [
+            "median",
+            "95%"
+          ]
+        },
+        {
+          "title": "Average time by step",
+          "unit": "s",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_job_step_seconds_sum[1h])) by (step) / sum(increase(ytclip_job_step_seconds_count[1h])) by (step)"
+          ],
+          "alias": [
+            "{{step}}"
+          ]
+        },
+        {
+          "title": "Time in the queue",
+          "unit": "s",
+          "width": 6,
+          "expr": [
+            "histogram_quantile(0.5, sum(increase(ytclip_job_queue_seconds_bucket[1h])) by (le))",
+            "histogram_quantile(0.95, sum(increase(ytclip_job_queue_seconds_bucket[1h])) by (le))",
+            "max(ytclip_oldest_queued_job_seconds)"
+          ],
+          "alias": [
+            "median",
+            "95%",
+            "oldest waiting"
+          ]
+        },
+        {
+          "title": "Requested length",
+          "unit": "s",
+          "width": 4,
+          "expr": [
+            "histogram_quantile(0.5, sum(increase(ytclip_requested_clip_seconds_bucket[1h])) by (le))",
+            "histogram_quantile(0.95, sum(increase(ytclip_requested_clip_seconds_bucket[1h])) by (le))"
+          ],
+          "alias": [
+            "median",
+            "95%"
+          ]
+        },
+        {
+          "title": "Clip size",
+          "unit": "MB",
+          "width": 4,
+          "expr": [
+            "histogram_quantile(0.5, sum(increase(ytclip_published_clip_bytes_bucket[1h])) by (le)) / 1e6",
+            "histogram_quantile(0.95, sum(increase(ytclip_published_clip_bytes_bucket[1h])) by (le)) / 1e6"
+          ],
+          "alias": [
+            "median",
+            "95%"
+          ]
+        },
+        {
+          "title": "Retries and missing previews",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_job_retries_total))",
+            "sum(increase(ytclip_missing_thumbnails_total))"
+          ],
+          "alias": [
+            "retries",
+            "missing previews"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "YouTube",
+      "panels": [
+        {
+          "title": "Failed lookups by reason",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_lookup_failures_total)) by (reason) > 0"
+          ],
+          "alias": [
+            "{{reason}}"
+          ]
+        },
+        {
+          "title": "Average lookup time",
+          "unit": "s",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_lookup_seconds_sum[1h])) by (trigger) / sum(increase(ytclip_lookup_seconds_count[1h])) by (trigger)"
+          ],
+          "alias": [
+            "{{trigger}}"
+          ]
+        },
+        {
+          "title": "Session after lookups",
+          "description": "Ended means that YouTube logged the session out. Upload a new one.",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_youtube_sessions_total)) by (result)"
+          ],
+          "alias": [
+            "{{result}}"
+          ]
+        },
+        {
+          "title": "Jobs with an earlier lookup",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_lookup_reuse_total)) by (result)"
+          ],
+          "alias": [
+            "{{result}}"
+          ]
+        },
+        {
+          "title": "yt-dlp version",
+          "width": 4,
+          "expr": [
+            "max(ytclip_downloader_info) by (version)"
+          ],
+          "alias": [
+            "{{version}}"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Sharing",
+      "panels": [
+        {
+          "title": "Downloads by outcome",
+          "description": "Players often cut a download off and continue with another.",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_transfers_total)) by (outcome)"
+          ],
+          "alias": [
+            "{{outcome}}"
+          ]
+        },
+        {
+          "title": "Data sent",
+          "unit": "MB",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_sent_bytes_total)) / 1e6"
+          ],
+          "alias": [
+            "sent"
+          ]
+        },
+        {
+          "title": "Active downloads",
+          "width": 4,
+          "expr": [
+            "max(ytclip_downloads_active)"
+          ],
+          "alias": [
+            "active"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Requests",
+      "panels": [
+        {
+          "title": "Requests by route",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_http_requests_total)) by (method, route)"
+          ],
+          "alias": [
+            "{{method}} {{route}}"
+          ]
+        },
+        {
+          "title": "Errors",
+          "description": "The page of an unfinished clip responds with 503.",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_http_requests_total{status=~\"4..|5..\"})) by (status, route) > 0"
+          ],
+          "alias": [
+            "{{status}} {{route}}"
+          ]
+        },
+        {
+          "title": "Response time, 95%",
+          "description": "Until the response starts.",
+          "unit": "s",
+          "width": 6,
+          "expr": [
+            "histogram_quantile(0.95, sum(increase(ytclip_http_request_seconds_bucket[1h])) by (le, route))"
+          ],
+          "alias": [
+            "{{route}}"
+          ]
+        },
+        {
+          "title": "Reached limits",
+          "width": 6,
+          "expr": [
+            "sum(increase(ytclip_refusals_total)) by (limit) > 0"
+          ],
+          "alias": [
+            "{{limit}}"
+          ]
+        },
+        {
+          "title": "Active requests and database connections",
+          "width": 4,
+          "expr": [
+            "max(ytclip_http_requests_active)",
+            "max(ytclip_database_connections)",
+            "max(ytclip_database_idle_connections)"
+          ],
+          "alias": [
+            "requests",
+            "connections",
+            "unused connections"
+          ]
+        },
+        {
+          "title": "Keys and invites",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_rejected_keys_total)) by (problem)",
+            "sum(increase(ytclip_invites_total)) by (event)"
+          ],
+          "alias": [
+            "{{problem}}",
+            "{{event}}"
+          ]
+        },
+        {
+          "title": "Deletions",
+          "width": 4,
+          "expr": [
+            "sum(increase(ytclip_deletions_total)) by (kind)"
+          ],
+          "alias": [
+            "{{kind}}"
+          ]
+        },
+        {
+          "title": "Lost reports",
+          "width": 12,
+          "expr": [
+            "sum(increase(ytclip_health_report_failures_total))",
+            "sum(increase(ytclip_metrics_push_failures_total))"
+          ],
+          "alias": [
+            "Healthchecks.io",
+            "metrics"
+          ]
+        }
+      ]
+    }
+  ]
+}

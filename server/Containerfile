@@ -25,6 +25,8 @@ RUN echo "Packages as of ${PATCH_DATE}" \
     && useradd --system --uid 10001 --create-home ytclip
 COPY --from=deno /deno /usr/local/bin/deno
 COPY --from=build /src/target/release/ytclip /usr/local/bin/ytclip
+# VictoriaMetrics mounts this image to read its dashboards.
+COPY server/dashboards /usr/share/ytclip/dashboards
 ENV PATH=/opt/yt-dlp/bin:$PATH LISTEN_ADDR=0.0.0.0:8080
 USER ytclip
 EXPOSE 8080

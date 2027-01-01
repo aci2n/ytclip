@@ -186,6 +186,10 @@ With `METRICS_URL`, the server pushes metrics about requests, submissions, jobs,
 
 Code reports an `Event` to the `Metrics` interface in `src/metrics.rs`, which knows all names and labels. Without `METRICS_URL`, it ignores events.
 
+`dashboards/ytclip.json` is a [dashboard for VictoriaMetrics' web interface](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/app/vmui#predefined-dashboards), which can only read it from a file. The server image has it in `/usr/share/ytclip/dashboards`, so the VictoriaMetrics container can mount that image and set `-vmui.customDashboardsPath`. It reads a new dashboard after a restart with the new image. Each start of the server has its own `start` label: add series up with `sum` or `max` to ignore it. Charts are about 30 seconds late.
+
+Writing to VictoriaMetrics needs no login, so keep it on a private network. A reverse proxy only has to forward `/vmui/*`, `/prometheus/vmui/*`, `/prometheus/api/v1/query` and `/prometheus/api/v1/query_range`.
+
 ## Optional YouTube session
 
 The server accepts a YouTube-only Netscape cookies file via `YOUTUBE_COOKIES_FILE`. A missing file, or one with only the Netscape header, keeps downloads unauthenticated. yt-dlp saves cookies only when it exits, so a lookup that times out after two minutes keeps the old ones. The file is replaced by renaming, so mount its directory.
