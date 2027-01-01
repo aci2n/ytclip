@@ -188,7 +188,7 @@ Code reports an `Event` to the `Metrics` interface in `src/metrics.rs`, which kn
 
 `dashboards/ytclip.json` is a [dashboard for VictoriaMetrics' web interface](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/app/vmui#predefined-dashboards), which can only read it from a file. The server image has it in `/usr/share/ytclip/dashboards`, so the VictoriaMetrics container can mount that image and set `-vmui.customDashboardsPath`. It reads a new dashboard after a restart with the new image. Each start of the server has its own `start` label: add series up with `sum` or `max` to ignore it. Charts are about 30 seconds late.
 
-Writing to VictoriaMetrics needs no login, so keep it on a private network. A reverse proxy only has to forward `/vmui/*`, `/prometheus/vmui/*`, `/prometheus/api/v1/query` and `/prometheus/api/v1/query_range`.
+Writing to VictoriaMetrics needs no login, so keep it on a private network. A reverse proxy only has to forward `/vmui/*`, `/prometheus/vmui/*`, `/prometheus/api/v1/query` and `/prometheus/api/v1/query_range`, but must reject paths with `..`, encoded or not, because VictoriaMetrics reads them differently.
 
 ## Optional YouTube session
 
