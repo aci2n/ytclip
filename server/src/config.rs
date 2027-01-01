@@ -18,6 +18,7 @@ pub fn public_url(value: Option<String>) -> Result<String, String> {
 #[derive(Clone)]
 pub struct Config {
     pub active_downloads: usize,
+    pub max_requests: usize,
     pub max_downloads: usize,
     pub max_clip_ms: i64,
     pub clip_bytes: u64,
@@ -32,6 +33,8 @@ pub struct Config {
     /// Secret addresses of Healthchecks.io checks.
     pub hc_alive_url: Option<String>,
     pub hc_clips_url: Option<String>,
+    /// Origin of a VictoriaMetrics server.
+    pub metrics_url: Option<String>,
     /// Origin for absolute URLs in link previews.
     pub public_url: String,
 }
@@ -44,6 +47,7 @@ impl Config {
     fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         Ok(Self {
             active_downloads: 1,
+            max_requests: 64,
             max_downloads: 16,
             // Keep in sync with LONGEST in client/src/range.js.
             max_clip_ms: 120_000,
@@ -59,6 +63,7 @@ impl Config {
             youtube_cookies: variable("YOUTUBE_COOKIES_FILE").map(PathBuf::from),
             hc_alive_url: variable("HC_ALIVE_URL"),
             hc_clips_url: variable("HC_CLIPS_URL"),
+            metrics_url: variable("METRICS_URL"),
         })
     }
 }
@@ -87,6 +92,7 @@ mod tests {
     fn limits_are_fixed() {
         let config = Config::default();
         assert_eq!(config.active_downloads, 1);
+        assert_eq!(config.max_requests, 64);
         assert_eq!(config.max_downloads, 16);
         assert_eq!(config.max_clip_ms, 120_000);
         assert_eq!(config.clip_bytes, 100_000_000);

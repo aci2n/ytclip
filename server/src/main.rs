@@ -10,6 +10,7 @@ mod invites;
 mod jobs;
 mod lookup;
 mod media;
+mod metrics;
 mod network;
 mod share;
 mod status;
@@ -17,6 +18,7 @@ mod storage;
 mod subprocess;
 mod worker;
 
+use metrics::Metrics;
 use sqlx::postgres::PgPoolOptions;
 use std::{future::IntoFuture, sync::Arc, time::Duration};
 use tokio::sync::{oneshot, Notify, Semaphore};
@@ -72,12 +74,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::temp_dir().join("ytclip-lookups"),
         config.clone(),
     );
+    let downloads = downloads::Downloads::new(config.max_downloads);
+    let requests = Arc::new(Semaphore::new(config.max_requests));
+    let metrics: Arc<dyn Metrics> = match &config.metrics_url {
+        Some(url) => {
+            let sources = metrics::Sources {
+                pool: pool.clone(),
+                storage_limit: config.storage_bytes,
+                requests: requests.clone(),
+                max_requests: config.max_requests,
+                downloads: downloads.clone(),
+            };
+            metrics::Victoria::start(url, sources)?
+        }
+        None => Arc::new(metrics::Noop),
+    };
     let app = api::App {
         pool,
         config: config.clone(),
-        downloads: downloads::Downloads::new(config.max_downloads),
+        downloads,
         admissions: Arc::new(Semaphore::new(4)),
-        requests: Arc::new(Semaphore::new(64)),
+        requests,
         submitted: submitted.clone(),
         lookups: lookups.clone(),
     };
@@ -87,7 +104,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(config.active_downloads as u32 + 2)
         .connect(&url)
         .await?;
-    let mut worker = tokio::spawn(worker::run(worker_pool, config, submitted, lookups.clone()));
+    let mut worker = tokio::spawn(worker::run(
+        worker_pool,
+        config,
+        submitted,
+        lookups.clone(),
+        metrics,
+    ));
     let router = api::router(app);
     let listener = tokio::net::TcpListener::bind(
         std::env::var("LISTEN_ADDR").unwrap_or("127.0.0.1:8080".into()),

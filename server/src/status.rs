@@ -4,29 +4,51 @@ use sqlx::{PgPool, Row};
 use std::fmt::Write;
 use uuid::Uuid;
 
-pub async fn report(pool: &PgPool, storage_limit: i64) -> Result<String, sqlx::Error> {
-    let summary = sqlx::query(
+pub struct Summary {
+    pub queued: i64,
+    pub running: i64,
+    /// Age of the oldest waiting job.
+    pub oldest_seconds: Option<i64>,
+    pub clips: i64,
+    /// Bytes of all clips.
+    pub stored: i64,
+    /// With at least one active key.
+    pub accounts: i64,
+}
+
+pub async fn summary(pool: &PgPool) -> Result<Summary, sqlx::Error> {
+    let row = sqlx::query(
         r#"
         SELECT count(*) FILTER (WHERE state = 'queued') AS queued,
                count(*) FILTER (WHERE state = 'running') AS running,
                extract(epoch FROM now() - min(created_at)
                    FILTER (WHERE state = 'queued'))::bigint AS oldest_seconds,
-               (SELECT coalesce(sum(bytes), 0)::bigint FROM clips) AS stored
+               (SELECT count(*) FROM clips) AS clips,
+               (SELECT coalesce(sum(bytes), 0)::bigint FROM clips) AS stored,
+               (SELECT count(DISTINCT account_id) FROM api_keys WHERE NOT revoked) AS accounts
         FROM jobs
         "#,
     )
     .fetch_one(pool)
     .await?;
+    Ok(Summary {
+        queued: row.get("queued"),
+        running: row.get("running"),
+        oldest_seconds: row.get("oldest_seconds"),
+        clips: row.get("clips"),
+        stored: row.get("stored"),
+        accounts: row.get("accounts"),
+    })
+}
+
+pub async fn report(pool: &PgPool, storage_limit: i64) -> Result<String, sqlx::Error> {
+    let summary = summary(pool).await?;
     let oldest = summary
-        .get::<Option<i64>, _>("oldest_seconds")
+        .oldest_seconds
         .map_or("none".into(), |seconds| format!("{seconds}s"));
     let mut report = format!(
         "Queue: {} waiting, {} running; oldest waiting: {}\nStorage: {} / {} bytes\n",
-        summary.get::<i64, _>("queued"),
-        summary.get::<i64, _>("running"),
-        oldest,
-        summary.get::<i64, _>("stored"),
-        storage_limit,
+        summary.queued, summary.running, oldest, summary.stored, storage_limit,
     );
 
     for hours in [24, 168] {

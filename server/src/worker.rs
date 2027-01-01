@@ -5,6 +5,7 @@ use crate::{
     health,
     lookup::{Info, Lookups},
     media,
+    metrics::Metrics,
     storage::{self, Clip},
     subprocess::{self, Download},
 };
@@ -263,7 +264,13 @@ async fn process(
 }
 
 /// Run jobs until an error occurs. `submitted` wakes the worker for new ones.
-pub async fn run(pool: PgPool, config: Arc<Config>, submitted: Arc<Notify>, lookups: Lookups) {
+pub async fn run(
+    pool: PgPool,
+    config: Arc<Config>,
+    submitted: Arc<Notify>,
+    lookups: Lookups,
+    metrics: Arc<dyn Metrics>,
+) {
     if let Err(e) = run_inner(
         pool,
         std::env::temp_dir().join("ytclip-jobs"),
@@ -271,6 +278,7 @@ pub async fn run(pool: PgPool, config: Arc<Config>, submitted: Arc<Notify>, look
         config,
         submitted,
         lookups,
+        metrics,
     )
     .await
     {
@@ -285,6 +293,7 @@ async fn run_inner(
     config: Arc<Config>,
     submitted: Arc<Notify>,
     lookups: Lookups,
+    metrics: Arc<dyn Metrics>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut lock = pool.acquire().await?;
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(789631)")
@@ -320,6 +329,7 @@ async fn run_inner(
             let downloader = downloader.clone();
             let config = config.clone();
             let lookups = lookups.clone();
+            let metrics = metrics.clone();
             let dir = base.join(job.id.to_string());
             tasks.spawn(async move {
                 let started = std::time::Instant::now();
@@ -335,7 +345,7 @@ async fn run_inner(
                 match result {
                     Ok(bytes) => {
                         tracing::info!(job_id = %job.id, duration_ms, bytes, "job completed");
-                        health::report(&config.hc_clips_url, None);
+                        health::report(&metrics, &config.hc_clips_url, None);
                     }
                     Err(Failure { message, detail, alert }) => {
                         let published = mark_failed(&pool, job.id, &message)
@@ -348,7 +358,7 @@ async fn run_inner(
                         } else {
                             tracing::warn!(job_id = %job.id, duration_ms, bytes = 0, detail, "job failed");
                             if alert {
-                                health::report(&config.hc_clips_url, Some(message));
+                                health::report(&metrics, &config.hc_clips_url, Some(message));
                             }
                         }
                     }
@@ -364,7 +374,7 @@ async fn run_inner(
             _ = check.tick() => {
                 sqlx::query("SELECT 1").execute(&mut *lock).await?;
             }
-            _ = alive.tick() => health::report(&config.hc_alive_url, None),
+            _ = alive.tick() => health::report(&metrics, &config.hc_alive_url, None),
         }
     }
 }

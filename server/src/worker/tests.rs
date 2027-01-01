@@ -1,4 +1,5 @@
 use super::*;
+use crate::metrics::Noop;
 use crate::tests::{add_account, with_database};
 use std::path::PathBuf;
 use tokio::process::Command;
@@ -233,6 +234,7 @@ esac
         config,
         submitted.clone(),
         lookups,
+        Arc::new(Noop),
     ));
     struct AbortWorker(tokio::task::AbortHandle);
     impl Drop for AbortWorker {

@@ -1,19 +1,24 @@
 //! Reports to checks of Healthchecks.io, which email the administrator when they
 //! change.
-use crate::network;
-use std::time::Duration;
+use crate::{
+    metrics::{Event, Metrics},
+    network,
+};
+use std::{sync::Arc, time::Duration};
 
 const ATTEMPTS: u32 = 6;
 
 /// Report success or a problem to the check at this address, if there is one,
 /// without waiting for it.
-pub fn report(url: &Option<String>, problem: Option<String>) {
+pub fn report(metrics: &Arc<dyn Metrics>, url: &Option<String>, problem: Option<String>) {
     let Some(url) = url.clone() else {
         return;
     };
+    let metrics = metrics.clone();
     tokio::spawn(async move {
         if let Err(error) = send(&url, problem.as_deref()).await {
             tracing::warn!(%error, "health not reported");
+            metrics.record(Event::HealthReportFailed);
         }
     });
 }
@@ -42,6 +47,7 @@ async fn send(url: &str, problem: Option<&str>) -> reqwest::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metrics::Noop;
     use axum::{http::Uri, Router};
     use tokio::sync::mpsc;
 
@@ -54,11 +60,16 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Some(format!("http://{}/check", listener.local_addr().unwrap()));
         tokio::spawn(async { axum::serve(listener, router).await });
-        report(&None, None);
-        report(&url, None);
+        let metrics: Arc<dyn Metrics> = Arc::new(Noop);
+        report(&metrics, &None, None);
+        report(&metrics, &url, None);
         let success = ("/check".into(), String::new());
         assert_eq!(requests.recv().await.unwrap(), success);
-        report(&url, Some("YouTube is blocking the server".into()));
+        report(
+            &metrics,
+            &url,
+            Some("YouTube is blocking the server".into()),
+        );
         let failure = (
             "/check/fail".into(),
             "YouTube is blocking the server".into(),

@@ -26,6 +26,10 @@ impl Downloads {
         }
     }
 
+    pub fn active(&self) -> usize {
+        self.active.lock().unwrap().values().sum()
+    }
+
     pub fn acquire(&self, clip: Uuid) -> Option<Slot> {
         let mut active = self.active.lock().unwrap();
         let total: usize = active.values().sum();
