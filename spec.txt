@@ -43,7 +43,7 @@ AGENTS.md defines the development workflow.
 
 - Ignore ad times. The address changes before the video, so never use the times of one for the other.
 - Load the clip list with the page if there is a key, so that it is there at once. Get it once, and again when the trimmer opens only if that failed. Ask the server for an advance lookup when the trimmer opens and ignore failures other than a missing or rejected key.
-- The public invite guide includes the user documentation screenshots, served by the server itself. The server and key come only from activating an invite. Forget a rejected key. Store newly generated invite credentials before sending the redemption request so it can be repeated if the reply is lost.
+- After activation, the public invite guide shows the user documentation screenshots, served by the server itself. The server and key come only from activating an invite. Forget a rejected key. Store newly generated invite credentials before sending the redemption request so it can be repeated if the reply is lost.
 - Derive section download progress from FFmpeg output time.
 - Poll each pending clip by itself, across YouTube navigation until the page loads again. Back off transient failures, give up after a minute of them, and stop on permanent or terminal responses. Do not poll anything else.
 - Firefox with Violentmonkey is primary; retain compatibility with Tampermonkey and Chrome without testing them. Unit tests use generated silent media and fake downloaders, never live YouTube downloads. Browser tests use a mock page and server, and database integration tests use disposable Podman resources.

@@ -1260,42 +1260,27 @@ test("the invite page shows what to do next, and activates on a real click", asy
     requests.filter(({ url }) => url === "/api/invites/redeem");
   const savedKey = () => firefox.run(() => storage.credentials.key);
   const activate = async () => firefox.click(await find("#activate"));
-  // The visible section and the problem.
-  const shows = (...expected) =>
+  // The visible section, the problem and whether the guide is visible.
+  const shows = (state, problem) =>
     becomes(
       () =>
         firefox.run(() => [
           document.querySelector("section:not([hidden])")?.id,
           document.querySelector("#problem")?.textContent,
+          Boolean(document.querySelector("#guide")?.getClientRects().length),
         ]),
-      expected,
+      [state, problem, state === "done"],
     );
   scriptInstalled = false;
   inviteRefusal = null;
   await firefox.open(`${origin}/invite#${inviteCode}`);
   await shows("install", "");
-  await becomes(
-    () => firefox.run(() =>
-      [...document.querySelectorAll("#guide img")].map(
-        (image) => image.complete && image.naturalWidth > 0,
-      ),
-    ),
-    [true, true],
-  );
-  assert.equal(
-    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
-    1,
-  );
   // Coming back after installing the script is enough.
   scriptInstalled = true;
   await firefox.run(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await shows("ready", "");
-  assert.equal(
-    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
-    1,
-  );
   await firefox.run(() => document.querySelector("#activate").click());
   assert.equal(redeemed().length, 0);
   // Declining replacement keeps the invite and the previous credentials.
@@ -1314,9 +1299,13 @@ test("the invite page shows what to do next, and activates on a real click", asy
   inviteRefusal = null;
   await activate();
   await shows("done", "");
-  assert.equal(
-    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
-    1,
+  await becomes(
+    () => firefox.run(() =>
+      [...document.querySelectorAll("#guide img")].map(
+        (image) => image.complete && image.naturalWidth > 0,
+      ),
+    ),
+    [true, true],
   );
   const key = await savedKey();
   assert.match(key, /^[a-f0-9]{64}$/);
@@ -1338,10 +1327,6 @@ test("the invite page shows what to do next, and activates on a real click", asy
   await shows("ready", "");
   await activate();
   await shows(null, "This invite has expired. Ask for a new link.");
-  assert.equal(
-    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
-    0,
-  );
   await firefox.run(() => (location.hash = "incomplete"));
   await shows(
     null,
