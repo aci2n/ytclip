@@ -147,10 +147,16 @@ root of the repository, which git ignores, or pass it to each command:
 HOST ?= user@server
 ```
 
-`make push` builds the image and transfers it through SSH into the
-remote user's Podman image store. `make deploy` builds and pushes the image,
-then restarts the remote user's ytclip service. Deploy the server before publishing its matching
-userscript. Rebuild regularly for Debian testing security updates.
+`make push` builds the image and exports it as an OCI image layout. It uses rsync
+over SSH to synchronize the compressed, content-addressed layers into
+`~/.cache/ytclip/deploy-image/` on the server, then imports the image into the
+remote user's Podman image store. Install rsync on both machines. The first push
+transfers the entire compressed image; later pushes transfer changed layers and
+metadata. The cache retains only the latest layout and can be deleted to reclaim
+space at the cost of a full transfer next time. Run one push at a time.
+`make deploy` builds and pushes the image, then restarts the remote user's ytclip service.
+Deploy the server before publishing its matching userscript. Rebuild regularly for
+Debian testing security updates.
 
 On shutdown, the Quadlet gives systemd 30 seconds to stop the service, and Podman defaults
 to killing the container after 10 seconds, shorter than the public download deadline.

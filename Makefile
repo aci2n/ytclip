@@ -59,7 +59,14 @@ push: SHELL := /bin/bash
 push: .SHELLFLAGS := -e -o pipefail -c
 push:
 	$(MAKE) container
-	podman save $(IMAGE):$(TAG) | ssh $(SSH_OPTS) $(HOST) podman load
+	mkdir -p server/target
+	@layout=$$(mktemp -d server/target/ytclip-push.XXXXXX); \
+	  trap 'rm -rf "$$layout"' EXIT; \
+	  podman save --format oci-archive "$(IMAGE):$(TAG)" | tar -x -C "$$layout"; \
+	  ssh $(SSH_OPTS) $(HOST) 'mkdir -p -m 700 .cache/ytclip/deploy-image'; \
+	  rsync -rt --checksum --delete-delay --stats -e 'ssh $(SSH_OPTS)' \
+	    "$$layout/" "$(HOST):.cache/ytclip/deploy-image/"; \
+	  ssh $(SSH_OPTS) $(HOST) 'bash -o pipefail -c "cd .cache/ytclip/deploy-image && tar -cf - oci-layout index.json blobs | podman load"'
 deploy:
 	$(MAKE) push
 	ssh $(SSH_OPTS) $(HOST) systemctl --user restart ytclip
