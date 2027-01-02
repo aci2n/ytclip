@@ -830,10 +830,34 @@ async fn check_invites(pool: PgPool) {
     assert_eq!(page.headers()["referrer-policy"], "no-referrer");
     let policy = page.headers()["content-security-policy"].to_str().unwrap();
     assert!(policy.contains("frame-ancestors 'none'"));
+    assert!(policy.contains("img-src 'self'"));
     let page = to_bytes(page.into_body(), 64 * 1024).await.unwrap();
     assert!(std::str::from_utf8(&page)
         .unwrap()
         .contains("id=\"activate\""));
+    for (path, expected) in [
+        (
+            "/invite/clipper.webp",
+            include_bytes!("../../doc/clipper.webp").as_slice(),
+        ),
+        (
+            "/invite/clip.webp",
+            include_bytes!("../../doc/clip.webp").as_slice(),
+        ),
+    ] {
+        assert!(std::str::from_utf8(&page).unwrap().contains(path));
+        let image = server.get(path).await;
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()["content-type"], "image/webp");
+        assert_eq!(
+            to_bytes(image.into_body(), expected.len()).await.unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        server.get("/invite/missing.webp").await.status(),
+        StatusCode::NOT_FOUND
+    );
     let token = auth::generate_token();
     for (code, key, expected) in [
         ("invalid", token.as_str(), StatusCode::NOT_FOUND),

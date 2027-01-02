@@ -127,6 +127,7 @@ pub fn router(app: App) -> Router {
         .route("/c/{id}/image.jpg", get(share::image))
         .route("/c/{id}/clip.mp4", get(share::clip))
         .route("/invite", get(invites::page))
+        .route("/invite/{image}", get(invites::screenshot))
         .route("/api/invites", post(invites::add_device))
         .route("/api/invites/redeem", post(invites::redeem))
         .route("/api/jobs", get(jobs::list).post(jobs::create))

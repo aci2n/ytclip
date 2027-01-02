@@ -44,6 +44,12 @@ const server = createServer(async (request, response) => {
       : "";
     return response.end(invitePage.replace("</body>", injected + "</body>"));
   }
+  if (url === "/invite/clipper.webp" || url === "/invite/clip.webp") {
+    response.setHeader("content-type", "image/webp");
+    return response.end(
+      readFileSync(new URL("../../doc/" + url.split("/").pop(), import.meta.url)),
+    );
+  }
   if (method === "POST" && url === "/api/invites/redeem") {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -1268,12 +1274,28 @@ test("the invite page shows what to do next, and activates on a real click", asy
   inviteRefusal = null;
   await firefox.open(`${origin}/invite#${inviteCode}`);
   await shows("install", "");
+  await becomes(
+    () => firefox.run(() =>
+      [...document.querySelectorAll("#guide img")].map(
+        (image) => image.complete && image.naturalWidth > 0,
+      ),
+    ),
+    [true, true],
+  );
+  assert.equal(
+    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
+    1,
+  );
   // Coming back after installing the script is enough.
   scriptInstalled = true;
   await firefox.run(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await shows("ready", "");
+  assert.equal(
+    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
+    1,
+  );
   await firefox.run(() => document.querySelector("#activate").click());
   assert.equal(redeemed().length, 0);
   // Declining replacement keeps the invite and the previous credentials.
@@ -1292,6 +1314,10 @@ test("the invite page shows what to do next, and activates on a real click", asy
   inviteRefusal = null;
   await activate();
   await shows("done", "");
+  assert.equal(
+    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
+    1,
+  );
   const key = await savedKey();
   assert.match(key, /^[a-f0-9]{64}$/);
   // Trying again sends the same key.
@@ -1312,6 +1338,10 @@ test("the invite page shows what to do next, and activates on a real click", asy
   await shows("ready", "");
   await activate();
   await shows(null, "This invite has expired. Ask for a new link.");
+  assert.equal(
+    await firefox.run(() => document.querySelector("#guide").getClientRects().length),
+    0,
+  );
   await firefox.run(() => (location.hash = "incomplete"));
   await shows(
     null,

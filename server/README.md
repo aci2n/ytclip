@@ -57,7 +57,7 @@ The guide at `/invite` explains the installation of ytclip, which then [activate
 
 `invite list` reports the status and the account.
 
-The invite guide is embedded from `templates/invite.html`; no template engine is needed.
+The invite guide is embedded from `templates/invite.html` along with the two screenshots from `doc/` at the repository root. No template engine is needed.
 
 ## HTTP API
 
@@ -78,7 +78,7 @@ Everything under `/c` and the `/invite` guide are public. All endpoints under `/
 - `GET /c/{id}`: public share page with a player and link-preview metadata. It shows the title if there is one, the clip's timestamps and a link to the source video at the start time. Absolute preview URLs use `PUBLIC_URL`. Until the clip is ready, the page returns `503` with `Retry-After`. Failed, deleted and unknown clips return `404`; failed ones have a different message.
 - `GET /c/{id}/image.jpg`: the first frame of a video clip, for link previews and the clipper's list. Decoding it is the only decoding in a job, and a failure does not fail the clip.
 - `GET /c/{id}/clip.mp4`: public inline media with a suggested filename, `Accept-Ranges: bytes`; supports a single closed, open-ended, or suffix byte range (`206`), and `416` for unsatisfiable/multiple ranges. Responses read PostgreSQL in 1 MiB chunks. Public downloads abort after 30 seconds of stalled socket writes or when the next chunk exceeds the 15-minute response deadline.
-- `GET /invite`: public installation guide for invite recipients. It does not consume an invitation.
+- `GET /invite`: public installation guide for invite recipients. It does not consume an invitation. The screenshots are public at `/invite/clipper.webp` and `/invite/clip.webp`.
 - `POST /api/invites`: `Authorization: Bearer KEY`. Returns `201` with `{ "url": "..." }`, an invite link that adds a device to the same account within an hour, or `429` if the account got five invites in the last hour.
 - `POST /api/invites/redeem`: JSON `{ "code": "INVITE_CODE", "key": "API_KEY" }`, with 64 random hexadecimal digits as the new key. Returns `201`, also when repeated with the same key; `400` for malformed keys, `404` for invalid or unknown codes, `410` for revoked or expired invites and those redeemed with another key. The code authorizes this operation, independent of API keys.
 - `GET /healthz` and `GET /readyz`: liveness and PostgreSQL readiness.

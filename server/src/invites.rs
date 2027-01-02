@@ -6,7 +6,7 @@ use crate::{
     metrics::{Event, Invite, Limit},
 };
 use axum::{
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::StatusCode,
     response::{Html, IntoResponse},
     Json,
@@ -219,10 +219,20 @@ pub async fn page() -> impl IntoResponse {
         [(
             "content-security-policy",
             concat!(
-                "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; ",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; ",
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
             ),
         )],
         Html(include_str!("../templates/invite.html")),
     )
+}
+
+/// Serve the same screenshots used in the repository's user guide.
+pub async fn screenshot(Path(name): Path<String>) -> impl IntoResponse {
+    let image: &'static [u8] = match name.as_str() {
+        "clipper.webp" => include_bytes!("../../doc/clipper.webp"),
+        "clip.webp" => include_bytes!("../../doc/clip.webp"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([("content-type", "image/webp")], image).into_response()
 }

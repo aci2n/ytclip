@@ -1,9 +1,10 @@
 FROM docker.io/library/rust:1-trixie AS build
-WORKDIR /src
+WORKDIR /src/server
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/src ./src
 COPY server/migrations ./migrations
 COPY server/templates ./templates
+COPY doc/clipper.webp doc/clip.webp /src/doc/
 RUN cargo build --release --locked --bin ytclip
 
 # yt-dlp runs YouTube's JavaScript in Deno, without access to files, the
@@ -24,7 +25,7 @@ RUN echo "Packages as of ${PATCH_DATE}" \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home ytclip
 COPY --from=deno /deno /usr/local/bin/deno
-COPY --from=build /src/target/release/ytclip /usr/local/bin/ytclip
+COPY --from=build /src/server/target/release/ytclip /usr/local/bin/ytclip
 # VictoriaMetrics mounts this image to read its dashboards.
 COPY server/dashboards /usr/share/ytclip/dashboards
 ENV PATH=/opt/yt-dlp/bin:$PATH LISTEN_ADDR=0.0.0.0:8080

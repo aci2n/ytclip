@@ -63,6 +63,6 @@ Keys do nothing while typing elsewhere, or with Ctrl, Alt or Meta.
 
 ## Setup
 
-- Opening an invite link and clicking **Activate** sets up a device. The invite page only shows what to do next: install the script, activate, or start clipping. There are no settings. Without a working key, the clipper says to open an invite link.
+- Opening an invite link and clicking **Activate** sets up a device. The invite page shows the next setup action (install the script, activate, or start clipping), followed by an illustrated guide to making and sharing a clip. There are no settings. Without a working key, the clipper says to open an invite link.
 - **Add a device**, in the userscript manager's menu, copies a link that sets up another device for the same account.
 - **Report a problem**, in the same menu, copies what the script finds on the page, for the user to send to the maintainer, who can then adapt the script when YouTube changes.

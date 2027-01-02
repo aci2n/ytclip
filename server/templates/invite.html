@@ -10,7 +10,7 @@
       font: 16px/1.55 system-ui, sans-serif;
     }
     main {
-      max-width: 34rem;
+      max-width: 38rem;
       margin: 2rem auto;
       padding: 0 1rem;
     }
@@ -20,6 +20,31 @@
     h2 {
       margin-top: 2rem;
       font-size: 1.25rem;
+    }
+    #guide {
+      display: none;
+      margin-top: 2rem;
+      border-top: 1px solid GrayText;
+    }
+    #install:not([hidden]) ~ #guide,
+    #ready:not([hidden]) ~ #guide,
+    #done:not([hidden]) ~ #guide {
+      display: block;
+    }
+    figure {
+      margin: 1rem 0 1.5rem;
+    }
+    figure img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border-radius: .5rem;
+    }
+    figcaption {
+      margin-top: .5rem;
+    }
+    #problem:not(:empty) {
+      font-weight: 600;
     }
     button, .button {
       display: inline-block;
@@ -42,31 +67,49 @@
   <main>
     <h1>Welcome to ytclip</h1>
     <section id="install">
-      <p>Make and share short clips of YouTube videos. You need Firefox or Chrome on a computer.</p>
+      <p>Make short clips of YouTube videos and share them with anyone using a link. To get started, open this invitation in Firefox or Chrome on the computer you use for YouTube.</p>
       <h2>1. Install Violentmonkey</h2>
-      <p>This browser extension runs ytclip.</p>
+      <p>Install this browser extension to run ytclip. If you already have Violentmonkey, skip to step 2.</p>
       <a class="button" href="https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/" target="_blank" rel="noopener noreferrer">Get it for Firefox</a>
       <a class="button" href="https://chromewebstore.google.com/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag" target="_blank" rel="noopener noreferrer">Get it for Chrome</a>
       <p>In Chrome, also turn on “Allow User Scripts” in the extension’s settings.</p>
       <h2>2. Install ytclip</h2>
+      <p>Open the installer below and confirm the installation in Violentmonkey.</p>
       <a class="button" href="https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js" target="_blank" rel="noopener noreferrer">Install ytclip</a>
       <p id="custom-server" hidden>For this server, also add <code id="match"></code> to ytclip’s user matches in Violentmonkey.</p>
-      <p>Then come back here. If nothing changes, refresh this page.</p>
+      <p>Return to this invitation tab and click <b>Activate</b> when it appears. If you still see these installation steps, refresh the page.</p>
     </section>
     <p id="problem" role="alert"></p>
     <section id="ready" hidden>
-      <p>ytclip is installed. One click left.</p>
+      <h2>3. Activate ytclip</h2>
+      <p>ytclip is installed. Activate your invitation to connect this browser to your account.</p>
       <button type="button" id="activate">Activate</button>
+      <p>Keep your invitation link private. It can be used only once.</p>
     </section>
     <section id="activating" hidden>
       <p role="status">Activating…</p>
     </section>
     <section id="done" hidden>
       <h2>You’re ready to clip!</h2>
-      <p>Open a YouTube video and click the scissors in the player, or press <kbd>X</kbd>. Choose the start and end, then click <b>Clip</b>. The link is copied right away.</p>
-      <p>Refresh any YouTube tabs that are already open.</p>
+      <p>This browser is set up. Open YouTube to make your first clip, or refresh a YouTube tab that is already open.</p>
       <a class="button" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer">Open YouTube</a>
     </section>
+    <aside id="guide">
+      <h2>How to make a clip</h2>
+      <ol>
+        <li>Open a YouTube video and click the scissors in the player, or press <kbd>X</kbd>.</li>
+        <li>Drag the blue handles to choose the start and end of your clip. Click <b>▶</b> to preview it.</li>
+        <li>Click <b>Clip</b>. Paste the copied link into a message or chat, even while the clip is being made.</li>
+      </ol>
+      <figure>
+        <img src="/invite/clipper.webp" width="1134" height="406" alt="The ytclip panel above the YouTube controls, with blue handles and a Clip button">
+        <figcaption>Choose a segment of up to two minutes in the clipper.</figcaption>
+      </figure>
+      <figure>
+        <img src="/invite/clip.webp" width="1134" height="854" alt="A shared clip page with a video player, original video link and download link">
+        <figcaption>Anyone with the link can watch or download the clip in their browser.</figcaption>
+      </figure>
+    </aside>
   </main>
   <script>
     // Userscript managers only run a new script once the page loads again.
