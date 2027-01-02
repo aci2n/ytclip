@@ -581,19 +581,28 @@ test("closing the trimmer leaves the video where it is", async () => {
   await drag("end", 5);
   await selects("0:46", "1:21", "35 s");
   await isAt(81);
-  await click("Cancel");
+  assert.deepEqual(
+    await firefox.run(() =>
+      [...document.querySelectorAll("#ytclip-times button")].map(({ id }) => id),
+    ),
+    ["ytclip-preview", "ytclip-clip-button"],
+  );
+  await clickButton();
+  await selects();
   await isAt(81);
   assert.equal(await firefox.run(() => video.paused), true);
   await clickButton();
   await seek(0.2);
-  await click("Cancel");
+  await firefox.press("Escape");
+  await selects();
   await isAt(0.2);
   // The user can go elsewhere, inside the clip or outside.
   for (const place of [50, 70, 20]) {
     await clickButton();
     await drag("start", -5);
     await seek(place);
-    await click("Cancel");
+    await firefox.press("x");
+    await selects();
     await isAt(place);
   }
   // A playing preview keeps playing from its current position.
@@ -679,7 +688,7 @@ test("the preview plays the clip once", async () => {
   // The user can play on from there, to look for another end.
   await firefox.run(() => video.play());
   await firefox.wait(() => video.currentTime > 175.5);
-  await click("Cancel");
+  await clickButton();
   await selects();
   assert.ok(await firefox.run(() => !video.paused && video.currentTime > 175));
   // A paused video stays where it is, even after the end of the clip.

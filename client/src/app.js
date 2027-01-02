@@ -25,17 +25,14 @@ function setupApp() {
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
   const trimmer = createTrimmer(
     [clips.node, refusal],
-    [
-      action(
-        {
-          id: "ytclip-clip-button",
-          title: "Make the clip and copy its link",
-          onclick: clip,
-        },
-        "Clip",
-      ),
-      action({ title: "Cancel (Esc or X)", onclick: close }, "Cancel"),
-    ],
+    action(
+      {
+        id: "ytclip-clip-button",
+        title: "Make the clip and copy its link",
+        onclick: clip,
+      },
+      "Clip",
+    ),
     press,
   );
 

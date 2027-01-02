@@ -14,8 +14,8 @@ Principles: little on the screen, few concepts, native elements, and instant rea
 
 - It opens above the scissors, or in the corner of the window while these are out of view. It also works in fullscreen, and the Tab key reaches it from the scissors.
 - It starts with 30 seconds: 20 before the current moment and 10 after it, or the first or last 30 of the video near its ends. Shorter videos are selected whole.
-- From top to bottom, it has the list of clips, the reason if the server refused a clip, the bar, and a row with both times, ▶ with the length, **Clip** and **Cancel**.
-- The scissors, **Cancel**, **X**, **Esc**, a click outside the player and the clipper, and another video close it. The video stays where it is, playing or paused.
+- From top to bottom, it has the list of clips, the reason if the server refused a clip, the bar, and a row with both times, ▶ with the length, and **Clip**.
+- The scissors, **X**, **Esc**, a click outside the player and the clipper, and another video close it. The video stays where it is, playing or paused.
 
 ## Choosing the times
 

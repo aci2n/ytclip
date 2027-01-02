@@ -44,7 +44,7 @@ YouTube's own buttons and shortcuts keep working meanwhile, so you can pause or 
 | **Shift+←** or **Shift+→** after clicking a time | Go back or forward by 5 seconds |
 | **P** | Play the clip from its start |
 | **X** | Open or close the clipper |
-| **Esc** | Cancel, or leave fullscreen |
+| **Esc** | Close the clipper, or leave fullscreen |
 
 You can also type a time, such as 1:23 or 1:23.5. **Space** and the letters above still work then.
 

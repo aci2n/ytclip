@@ -4,9 +4,9 @@
 // How far the arrow keys seek, in seconds. This is the same as YouTube's.
 const SEEK = 5;
 
-// Other nodes can be above the bar, and other buttons next to the times. The
+// Other nodes can be above the bar, and the Clip button next to the times. The
 // last function handles letters and returns whether it knows them.
-function createTrimmer(above, buttons, press) {
+function createTrimmer(above, clipButton, press) {
   // While open, the chosen start and end, the page and duration of the video,
   // the view of it in the bar, and whether something there is held.
   let selection = null;
@@ -45,7 +45,7 @@ function createTrimmer(above, buttons, press) {
       "–",
       fields.end,
       playButton,
-      ...buttons,
+      clipButton,
     ),
   );
 

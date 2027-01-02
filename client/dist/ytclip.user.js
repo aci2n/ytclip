@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube clipper
 // @namespace    ytclip
-// @version      0.16.1
+// @version      0.16.2
 // @description  Share short clips of YouTube videos
 // @updateURL    https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
 // @downloadURL  https://github.com/aci2n/ytclip/raw/refs/heads/master/client/dist/ytclip.user.js
@@ -901,9 +901,9 @@ function createPreview(selection) {
 // How far the arrow keys seek, in seconds. This is the same as YouTube's.
 const SEEK = 5;
 
-// Other nodes can be above the bar, and other buttons next to the times. The
+// Other nodes can be above the bar, and the Clip button next to the times. The
 // last function handles letters and returns whether it knows them.
-function createTrimmer(above, buttons, press) {
+function createTrimmer(above, clipButton, press) {
   // While open, the chosen start and end, the page and duration of the video,
   // the view of it in the bar, and whether something there is held.
   let selection = null;
@@ -942,7 +942,7 @@ function createTrimmer(above, buttons, press) {
       "–",
       fields.end,
       playButton,
-      ...buttons,
+      clipButton,
     ),
   );
 
@@ -1423,17 +1423,14 @@ function setupApp() {
   const refusal = element("div", { id: "ytclip-refusal", role: "alert" });
   const trimmer = createTrimmer(
     [clips.node, refusal],
-    [
-      action(
-        {
-          id: "ytclip-clip-button",
-          title: "Make the clip and copy its link",
-          onclick: clip,
-        },
-        "Clip",
-      ),
-      action({ title: "Cancel (Esc or X)", onclick: close }, "Cancel"),
-    ],
+    action(
+      {
+        id: "ytclip-clip-button",
+        title: "Make the clip and copy its link",
+        onclick: clip,
+      },
+      "Clip",
+    ),
     press,
   );
 
