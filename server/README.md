@@ -152,8 +152,10 @@ over SSH to synchronize the compressed, content-addressed layers into
 `~/.cache/ytclip/deploy-image/` on the server, then imports the image into the
 remote user's Podman image store. Install rsync on both machines. The first push
 transfers the entire compressed image; later pushes transfer changed layers and
-metadata. The cache retains only the latest layout and can be deleted to reclaim
-space at the cost of a full transfer next time. Run one push at a time.
+metadata. The push prints each step, rsync transfer progress and statistics, and
+elapsed times. Install `pv` locally for live export throughput. The cache retains
+only the latest layout and can be deleted to reclaim space at the cost of a full
+transfer next time. Run one push at a time.
 `make deploy` builds and pushes the image, then restarts the remote user's ytclip service.
 Deploy the server before publishing its matching userscript. Rebuild regularly for
 Debian testing security updates.

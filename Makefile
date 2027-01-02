@@ -37,6 +37,7 @@ check:
 	cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
 	{ cat $(CLIENT_SOURCES); printf '\n}\n'; } | cmp - $(CLIENT_BUNDLE)
 	node --check $(CLIENT_BUNDLE)
+	bash -n server/push.sh
 clean:
 	cargo clean --manifest-path server/Cargo.toml
 
@@ -55,21 +56,15 @@ test-db:
 container:
 	podman build --pull=always --build-arg PATCH_DATE=$(PATCH_DATE) -t $(IMAGE):$(TAG) -f server/Containerfile .
 
-push: SHELL := /bin/bash
-push: .SHELLFLAGS := -e -o pipefail -c
 push:
+	@printf '\n[1/4] Build %s\n' "$(IMAGE):$(TAG)"
 	$(MAKE) container
-	mkdir -p server/target
-	@layout=$$(mktemp -d server/target/ytclip-push.XXXXXX); \
-	  trap 'rm -rf "$$layout"' EXIT; \
-	  podman save --format oci-archive "$(IMAGE):$(TAG)" | tar -x -C "$$layout"; \
-	  ssh $(SSH_OPTS) $(HOST) 'mkdir -p -m 700 .cache/ytclip/deploy-image'; \
-	  rsync -rt --checksum --delete-delay --stats -e 'ssh $(SSH_OPTS)' \
-	    "$$layout/" "$(HOST):.cache/ytclip/deploy-image/"; \
-	  ssh $(SSH_OPTS) $(HOST) 'bash -o pipefail -c "cd .cache/ytclip/deploy-image && tar -cf - oci-layout index.json blobs | podman load"'
+	@RSYNC_RSH='ssh $(SSH_OPTS)' bash server/push.sh "$(IMAGE):$(TAG)" "$(HOST)" $(SSH_OPTS)
 deploy:
 	$(MAKE) push
+	@printf '\nRestart ytclip service on %s\n' "$(HOST)"
 	ssh $(SSH_OPTS) $(HOST) systemctl --user restart ytclip
+	@printf 'Deployment complete.\n'
 status:
 	ssh $(SSH_OPTS) $(HOST) podman exec ytclip ytclip status
 
